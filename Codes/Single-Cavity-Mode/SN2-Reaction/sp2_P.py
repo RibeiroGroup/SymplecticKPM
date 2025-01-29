@@ -351,7 +351,9 @@ def fd_np(t,g,wc,wk,m,eq):
         k = 0.69
         beta = 1/(k*t)
         hbar = 1
-        fun = np.exp(( 1 / (qlp(t,g,n,wc,wk) * qup(t,g,n,wc,wk))) * (qlp(t,g,n,wc,wk) * dup(t,g,n,wc,wk) + qup(t,g,n,wc,wk) * dlp(t,g,n,wc,wk))) * eq(t) - ((m-n)**(2))/(n**(2))
+        fun = np.exp(( 1 / (qlp(t,g,n,wc,wk) * qup(t,g,n,wc,wk))) \
+                * (qlp(t,g,n,wc,wk) * dup(t,g,n,wc,wk) + qup(t,g,n,wc,wk) * dlp(t,g,n,wc,wk))) * eq(t) \
+                        - ((m-n)**(2))/(n**(2))
         #the ratio of number of products over reactants at equilibirum
         return fun
     n = m - fsolver(fun,2E-10,2E-11,m)
