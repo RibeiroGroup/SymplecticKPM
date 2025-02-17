@@ -1,0 +1,103 @@
+
+Host: MACBOOKs-MacBook-Pro.local
+
+Timers On : Fri Feb  7 17:21:08 2025
+Timers Off: Sat Feb  8 08:09:22 2025
+
+Wall Time:    53293.56 seconds
+
+                                                       Time (seconds)
+Module                                       User      System        Wall        Calls
+DFH: sparsity prep                  :      0.033u      0.000s      0.022w      4 calls
+Libint2ERI::Libint2ERI              :      0.017u      0.017s      0.034w     22 calls
+DFH: initialize()                   :      0.067u      0.017s      0.047w      4 calls
+DFH: AO Construction                :      0.017u      0.000s      0.010w      4 calls
+DFH: AO-Met. Contraction            :      0.000u      0.000s      0.002w      4 calls
+HF: Form core H                     :      0.000u      0.000s      0.003w      3 calls
+HF: Form S/X                        :      0.000u      0.000s      0.001w      3 calls
+HF: Guess                           :      0.117u      0.000s      0.079w      3 calls
+SAD Guess                           :      0.100u      0.000s      0.076w      3 calls
+HF: Form G                          :      0.000u      0.000s      0.005w     31 calls
+JK: D                               :      0.000u      0.000s      0.000w     44 calls
+JK: USO2AO                          :      0.000u      0.000s      0.001w     44 calls
+JK: JK                              :      0.017u      0.000s      0.017w     44 calls
+DFH: compute_JK()                   :      0.017u      0.000s      0.017w     44 calls
+DFH: Grabbing AOs                   :      0.000u      0.000s      0.000w     44 calls
+DFH: compute_J                      :      0.000u      0.000s      0.004w     44 calls
+DFH: compute_K                      :      0.017u      0.000s      0.012w     44 calls
+JK: AO2USO                          :      0.000u      0.000s      0.000w     44 calls
+HF: Form F                          :      0.000u      0.000s      0.000w     31 calls
+HF: Form D                          :      0.000u      0.000s      0.000w     31 calls
+HF: DIIS                            :      0.483u      0.167s     18.566w     28 calls
+HF: Form C                          :      0.017u      0.000s      0.006w     28 calls
+Grad: V T Perturb                   :      0.000u      0.000s      0.000w      1 calls
+Grad: S                             :      0.000u      0.000s      0.000w      1 calls
+Grad: JK                            :      0.033u      0.000s      0.027w      1 calls
+JKGrad: Amn                         :      0.000u      0.000s      0.006w      1 calls
+JKGrad: Awmn                        :      0.000u      0.000s      0.000w      1 calls
+JKGrad: AB                          :      0.017u      0.000s      0.004w      1 calls
+JKGrad: UV                          :      0.000u      0.000s      0.000w      1 calls
+JKGrad: ABx                         :      0.000u      0.000s      0.002w      1 calls
+JKGrad: Amnx                        :      0.017u      0.000s      0.012w      1 calls
+Grad: XC                            :      0.000u      0.000s      0.000w      1 calls
+Hess: XC                            :      0.000u      0.000s      0.000w      1 calls
+Hess: V                             :      0.000u      0.000s      0.001w      1 calls
+Hess: T                             :      0.000u      0.000s      0.000w      1 calls
+Hess: S                             :      0.000u      0.000s      0.000w      1 calls
+Hess: JK                            :      0.200u      0.000s      0.124w      1 calls
+
+--------------------------------------------------------------------------------------
+DFH: sparsity prep                  :      0.033u      0.000s      0.022w      4 calls
+| Libint2ERI::Libint2ERI            :      0.000u      0.000s      0.016w      4 calls
+DFH: initialize()                   :      0.067u      0.017s      0.047w      4 calls
+| Libint2ERI::Libint2ERI            :      0.000u      0.017s      0.009w      8 calls
+| DFH: AO Construction              :      0.017u      0.000s      0.010w      4 calls
+| DFH: AO-Met. Contraction          :      0.000u      0.000s      0.002w      4 calls
+HF: Form core H                     :      0.000u      0.000s      0.003w      3 calls
+HF: Form S/X                        :      0.000u      0.000s      0.001w      3 calls
+HF: Guess                           :      0.117u      0.000s      0.079w      3 calls
+| SAD Guess                         :      0.100u      0.000s      0.076w      3 calls
+HF: Form G                          :      0.000u      0.000s      0.005w     31 calls
+| JK: D                             :      0.000u      0.000s      0.000w     31 calls
+| JK: USO2AO                        :      0.000u      0.000s      0.000w     31 calls
+| JK: JK                            :      0.000u      0.000s      0.003w     31 calls
+| | DFH: compute_JK()               :      0.000u      0.000s      0.003w     31 calls
+| | | DFH: Grabbing AOs             :      0.000u      0.000s      0.000w     31 calls
+| | | DFH: compute_J                :      0.000u      0.000s      0.001w     31 calls
+| | | DFH: compute_K                :      0.000u      0.000s      0.002w     31 calls
+| JK: AO2USO                        :      0.000u      0.000s      0.000w     31 calls
+HF: Form F                          :      0.000u      0.000s      0.000w     31 calls
+HF: Form D                          :      0.000u      0.000s      0.000w     31 calls
+HF: DIIS                            :      0.483u      0.167s     18.566w     28 calls
+HF: Form C                          :      0.017u      0.000s      0.006w     28 calls
+Grad: V T Perturb                   :      0.000u      0.000s      0.000w      1 calls
+Grad: S                             :      0.000u      0.000s      0.000w      1 calls
+Grad: JK                            :      0.033u      0.000s      0.027w      1 calls
+| JKGrad: Amn                       :      0.000u      0.000s      0.006w      1 calls
+| | Libint2ERI::Libint2ERI          :      0.000u      0.000s      0.002w      1 calls
+| JKGrad: Awmn                      :      0.000u      0.000s      0.000w      1 calls
+| JKGrad: AB                        :      0.017u      0.000s      0.004w      1 calls
+| | Libint2ERI::Libint2ERI          :      0.000u      0.000s      0.000w      1 calls
+| JKGrad: UV                        :      0.000u      0.000s      0.000w      1 calls
+| JKGrad: ABx                       :      0.000u      0.000s      0.002w      1 calls
+| | Libint2ERI::Libint2ERI          :      0.000u      0.000s      0.000w      1 calls
+| JKGrad: Amnx                      :      0.017u      0.000s      0.012w      1 calls
+| | Libint2ERI::Libint2ERI          :      0.000u      0.000s      0.003w      1 calls
+Grad: XC                            :      0.000u      0.000s      0.000w      1 calls
+Hess: XC                            :      0.000u      0.000s      0.000w      1 calls
+Hess: V                             :      0.000u      0.000s      0.001w      1 calls
+Hess: T                             :      0.000u      0.000s      0.000w      1 calls
+Hess: S                             :      0.000u      0.000s      0.000w      1 calls
+Hess: JK                            :      0.200u      0.000s      0.124w      1 calls
+| Libint2ERI::Libint2ERI            :      0.017u      0.000s      0.004w      3 calls
+Libint2ERI::Libint2ERI              :      0.000u      0.000s      0.002w      3 calls
+JK: D                               :      0.000u      0.000s      0.000w     13 calls
+JK: USO2AO                          :      0.000u      0.000s      0.000w     13 calls
+JK: JK                              :      0.017u      0.000s      0.014w     13 calls
+| DFH: compute_JK()                 :      0.017u      0.000s      0.013w     13 calls
+| | DFH: Grabbing AOs               :      0.000u      0.000s      0.000w     13 calls
+| | DFH: compute_J                  :      0.000u      0.000s      0.003w     13 calls
+| | DFH: compute_K                  :      0.017u      0.000s      0.010w     13 calls
+JK: AO2USO                          :      0.000u      0.000s      0.000w     13 calls
+
+**************************************************************************************
