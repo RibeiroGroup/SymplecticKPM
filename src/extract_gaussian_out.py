@@ -49,6 +49,12 @@ def read_gaussian_out(PATH):
             numbers_in_rottemp_line = re.findall(number_pattern, line)
             rotational_temperature = [float(num) for num in numbers_in_rottemp_line]
 
+        if 'Molecular mass' in line:
+            numbers_in_line = re.findall(number_pattern, line)
+            assert len(numbers_in_line) == 1
+            molecular_mass = float(numbers_in_line[0])
+
+
     assert len(numbers_in_SCF_done_line) <= 3
     if len(numbers_in_SCF_done_line) == 3:
         scf_energy = float(numbers_in_SCF_done_line[1])
@@ -60,7 +66,8 @@ def read_gaussian_out(PATH):
         'reduced_mass':red_masses,
         'dipole_strength':dip_strength,
         'dipole_moment':dip_trans_moment,
-        'rotational_temperature':rotational_temperature
+        'rotational_temperature':rotational_temperature,
+        'molecular_mass':molecular_mass
         }
 
     return result
@@ -74,6 +81,7 @@ if __name__ == '__main__':
 
     result = read_gaussian_out(args.path)
     print('Final SCF energy (au): ', result['energy'])
+    print('molecular mass (amu)', result['molecular_mass'])
     print(result['rotational_temperature'])
     print('Frequency (cm^{-1}) & IR intensity & dipolar strength (esu^2 cm^2) & Reduced mass (amu)')
     for i,freq in enumerate(result['frequency']):

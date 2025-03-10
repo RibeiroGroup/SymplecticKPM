@@ -47,6 +47,7 @@ class MoleculeEnsemble:
         that contains the molecular ensemble. This means that the 
         positions of the molecules are randomly sampled within 
         (-Li/2, Li/2), i=x,y,z
+    + T (float): the temperature the molecular ensemble is at
     + gaussian_output_path (str): path that point to the gaussian file,
         from which the vibrational and energy data is read.
     '''
@@ -74,7 +75,15 @@ class MoleculeEnsemble:
             })
 
         self.data.update({
-            "dipole": CONST.convert_dipole(raw_data['dipole_moment'])
+            "dipole_moment": CONST.convert_dipole(raw_data['dipole_moment'])
+            })
+
+        self.data.update({
+            "rotational_temperature": raw_data['rotational_temperature']
+            })
+
+        self.data.update({
+            "molecular_mass": CONST.convert_mass(raw_data['molecular_mass'])
             })
 
         self.box_dim = np.array([Lx, Ly, Lz])
@@ -101,7 +110,7 @@ class MoleculeEnsemble:
             a dict contain value of each partition function, which may be helpful
             for debugging.
         """
-        pass
+        
         
 
 if __name__ == '__main__':
