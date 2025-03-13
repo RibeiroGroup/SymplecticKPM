@@ -4,38 +4,7 @@ import matplotlib.pyplot as plt
 
 import constant as CONST
 from extract_gaussian_out import read_gaussian_out
-
-def sample_rotation_matrix_householder(N):
-    """
-    Generate N random 3x3 rotation matrices based on Householder method:
-    https://www.blopig.com/blog/2021/08/uniformly-sampled-3d-rotation-matrices/
-    See the test for this method below
-    Args:
-    + N (int): number of rotation matrices to be generated
-    """
-    R = np.zeros((N,3,3))
-    x1 = np.random.uniform(0, 1, size = N)
-
-    R[:,0,0] = np.cos(2 * np.pi * x1)
-    R[:,1,1] = np.cos(2 * np.pi * x1)
-    R[:,0,1] = np.sin(2 * np.pi * x1)
-    R[:,1,0] = -np.sin(2 * np.pi * x1)
-    R[:,2,2] = np.ones(N)
-
-    x2 = np.random.uniform(0, 1, size = N)
-    x3 = np.random.uniform(0, 1, size = N)
-    v = np.zeros((N,3))
-
-    v[:,0] = np.cos(2 * np.pi * x2) * np.sqrt(x3)
-    v[:,1] = np.sin(2 * np.pi * x2) * np.sqrt(x3)
-    v[:,2] = np.sqrt(1 - x3)
-
-    vvT = np.einsum('ni,nj->nij',v,v)
-    I = np.tile(np.eye(3)[np.newaxis,:,:], (N,1,1))
-    H = I - 2 * vvT
-
-    M = - np.einsum('nij,njk->nik', H, R)
-    return M
+from toolbox.sampler import sample_rotation_matrix_householder
 
 class MoleculeEnsemble:
     '''
@@ -50,41 +19,26 @@ class MoleculeEnsemble:
     + T (float): the temperature the molecular ensemble is at
     + gaussian_output_path (str): path that point to the gaussian file,
         from which the vibrational and energy data is read.
+    + active_mode_sorter (function): a python function that ACCEPT two 
+        arrays of normal mode frequencies (nmfreq) and dipole magnitude (mu_list), 
+        and RETURNS one array in which i-th element is 1 if the i-th mode 
+        (in the original frequency array) is dipole active and 0 otherwise
     '''
     def __init__(
-        self, N, Lx, Ly, Lz, T, 
-        gaussian_output_path
+        self, N, Lx, Ly, Lz, T, gaussian_output_path, 
+        active_mode_identifier
         ):
 
         self.N = N
         self.T = T
 
         raw_data = read_gaussian_out(gaussian_output_path)
+        active_encode = active_mode_sorter(
+            nmfreq = raw_data['frequency'],
+            mu_list = raw_data['dipole_strength']
+            )
 
-        self.data = {}
-        self.data.update({
-            "energy": raw_data['energy']
-            })
-
-        self.data.update({
-            "frequency": CONST.convert_wavenumber(raw_data['frequency'])
-            })
-
-        self.data.update({
-            "reduced_mass": CONST.convert_mass(raw_data['reduced_mass'])
-            })
-
-        self.data.update({
-            "dipole_moment": CONST.convert_dipole(raw_data['dipole_moment'])
-            })
-
-        self.data.update({
-            "rotational_temperature": raw_data['rotational_temperature']
-            })
-
-        self.data.update({
-            "molecular_mass": CONST.convert_mass(raw_data['molecular_mass'])
-            })
+        self.data = CONST.convert_data(raw_data)
 
         self.box_dim = np.array([Lx, Ly, Lz])
         self.sample_config()
@@ -99,19 +53,63 @@ class MoleculeEnsemble:
 
         self.rotation_matrices = sample_rotation_matrix_householder(N)
 
-    def dark_partition_function(self, return_individual = False):
+    def get_lnQ_dark(self):
         """
-        Caculating the 'dark' partition function, which is the product of 
-        electronic, translation, rotation, and dipole-inactive vibration
-        partition functions.
-        Args:
-        + return_individual (bool): if False, will return the float which is 
-            the final value of the 'dark' parition function. Else, will return 
-            a dict contain value of each partition function, which may be helpful
-            for debugging.
+        Caculating the natural logarithm of th 'dark' partition function, 
+        which consist of electronic, translation, rotation, and dipole-inactive 
+        vibration partition functions.
+        - Returns:
+        + dictionary:
+            > translation: translational partition function
+            > rotation: rotational partition function
+            > electronic: electronic (ground state) partition function
+            > vibration: DIPOLE-INACTIVE vibrational partition function
         """
-        
-        
+        # define beta = (k_b*T)^-1
+        beta = 1 / (CONST.Kb * self.T)
+
+        # electronic partition function
+        E_el = float(self.data['energy'])
+        lnq_el = -beta * E_el
+
+        # translational partition function
+        m = self.data['molecular_mass']
+        V = self.box_dim[0] * self.box_dim[1] * self.box_dim[2]
+        lnq_trans = np.log(V * (m * CONST.Kb * self.T / (2 * np.pi)) ** 1.5)
+
+        # rotational partition function
+        sigma = self.data['rotational_symmetry_number']
+        rotational_temperature = self.data['rotational_temperature']
+        if  len(rotational_temperature) == 3:
+            Theta = rotational_temperature[0] * \
+                    rotational_temperature[1] * \
+                    rotational_temperature[2]
+        elif  len(rotational_temperature) == 1:
+            Theta = float(rotational_temperature[0]) ** 3
+        else:
+            # catch exceptions
+            raise Exception('Error in calculating rotational partition function!')
+        lnq_rot = np.log((np.pi**0.5 / sigma) * (self.T**3 / Theta)**0.5)
+
+        # vibrational partition function
+        omega = self.data['frequency']
+        q_vib = np.exp(-beta * omega / 2) / (1 - np.exp(-beta * omega))
+        lnq_vib = np.sum(np.log(q_vib))
+
+        dark_parition_function = {
+            'eletronic':lnq_el, 'translation':lnq_trans, 
+            'rotation':lnq_rot, 'vibration' : lnq_vib
+            }
+
+        return dark_parition_function
+
+def all_mode_active(nmfreq, mu_list):
+    return np.zeros(len(nmfreq))
+
+def simple_active_mode_identifier_generator(
+    active_freq, freq_threshold,
+    mu_threshold
+    ):
 
 if __name__ == '__main__':
     
@@ -135,17 +133,19 @@ if __name__ == '__main__':
 
         fig.savefig('trivial_plot/householder.jpeg')
 
-    N = 1; T = 292;
+    N = 1; T = 100;
     Lx = 100; Ly = 100; Lz = 100;
 
-    benzene_ens = MoleculeEnsemble(
+    mol_ens = MoleculeEnsemble(
         N=N, Lx=Lx, Ly=Ly, Lz=Lz, T=T,
-        gaussian_output_path = args.path
+        gaussian_output_path = args.path,
+        active_mode_identifier = all_mode_active
         )
 
-    print(benzene_ens.data)
-    print(np.sum(benzene_ens.data['frequency']) * 2625e3 / 2)
+    #calculate the zero point vibration energy in ??? unit
+    #print(np.sum(mol_ens.data['frequency']) * 2625e3 / 2)
 
+    print(mol_ens.get_lnQ_dark())
 
 
 
