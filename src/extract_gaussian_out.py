@@ -65,12 +65,12 @@ def read_gaussian_out(PATH):
 
     result = {
         'energy':scf_energy,
-        'frequency':frequencies,
-        'intensity':ir_intensity,
-        'reduced_mass':red_masses,
-        'dipole_strength':dip_strength,
-        'dipole_moment':dip_trans_moment,
-        'rotational_temperature':rotational_temperature,
+        'frequency': np.array(frequencies),
+        'intensity':np.array(ir_intensity),
+        'reduced_mass':np.array(red_masses),
+        'dipole_strength':np.array(dip_strength),
+        'dipole_moment':np.array(dip_trans_moment),
+        'rotational_temperature':np.array(rotational_temperature),
         'rotational_symmetry_number':rot_sym_number,
         'molecular_mass':molecular_mass
         }

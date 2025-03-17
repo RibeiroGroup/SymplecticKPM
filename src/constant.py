@@ -76,6 +76,6 @@ def convert_data(raw_data, replace_dipole_str_w_magnitude = True):
 
 # Boltzmann constant in a.u.: Eh/K
 Kb = CONST.k / Eh
-
+c = 137
 
 

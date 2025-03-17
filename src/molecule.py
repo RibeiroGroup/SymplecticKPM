@@ -1,3 +1,4 @@
+import copy
 import argparse
 import numpy as np
 import matplotlib.pyplot as plt
@@ -21,8 +22,8 @@ class MoleculeEnsemble:
         from which the vibrational and energy data is read.
     + active_mode_sorter (function): a python function that ACCEPT two 
         arrays of normal mode frequencies (nmfreq) and dipole magnitude (mu_list), 
-        and RETURNS one array in which i-th element is 1 if the i-th mode 
-        (in the original frequency array) is dipole active and 0 otherwise
+        and RETURNS one array in which i-th element is True if the i-th mode 
+        (in the original frequency array) is dipole active and False otherwise
     '''
     def __init__(
         self, N, Lx, Ly, Lz, T, gaussian_output_path, 
@@ -33,7 +34,9 @@ class MoleculeEnsemble:
         self.T = T
 
         raw_data = read_gaussian_out(gaussian_output_path)
-        active_encode = active_mode_sorter(
+        self.raw_data = copy.deepcopy(raw_data)
+
+        self.active_modes = active_mode_identifier(
             nmfreq = raw_data['frequency'],
             mu_list = raw_data['dipole_strength']
             )
@@ -52,6 +55,28 @@ class MoleculeEnsemble:
             np.tile(self.box_dim[np.newaxis,:]/2, (N,1))
 
         self.rotation_matrices = sample_rotation_matrix_householder(N)
+
+    def get_modes(self, active, raw_data = False):
+        """
+        Return raw or converted frequencies and dipole moment of dipole-active
+        or -inactive vibrational modes.
+        Args:
+            + active (bool):
+            + raw_data (bool, default False):
+        """
+        if raw_data == True: 
+            data = self.raw_data
+        elif raw_data == False: 
+            data = self.data
+        else:
+            raise Exception("Only True or False for raw_data arg")
+
+        if active == True:
+            return data['frequency'][self.active_modes], data['dipole_moment'][self.active_modes]
+        elif active == False:
+            return data['frequency'][~self.active_modes], data['dipole_moment'][~self.active_modes]
+        else:
+            raise Exception("Only True or False for active arg")
 
     def get_lnQ_dark(self):
         """
@@ -103,13 +128,49 @@ class MoleculeEnsemble:
 
         return dark_parition_function
 
-def all_mode_active(nmfreq, mu_list):
-    return np.zeros(len(nmfreq))
+    def get_hessian_diag(self):
+        pass
 
-def simple_active_mode_identifier_generator(
-    active_freq, freq_threshold,
-    mu_threshold
+def all_mode_inactive(nmfreq, mu_list):
+    """
+    Mode identifier for MoleculeEnsemble object above.
+    In this case, all input modes are dipole inactive
+    (used for calculating the 'dark' lnQ)
+    Args:
+    + nmfreq (np.array): array of normal mode frequencies,
+        preferabbly in raw_data (cm^-1, from Gaussian output)
+    + mu_list (np.array): array of dipole magnitude,
+        preferabbly in raw_data (from Gaussian output)
+    """
+    return np.zeros(len(nmfreq), dtype = bool)
+
+def active_mode_identifier_generator(
+    active_freq, mu_threshold, freq_threshold = 1,
     ):
+    """
+    Generator for 
+    """
+
+    def mode_identifier(nmfreq, mu_list):
+        nmfreq_ = np.tile(
+            np.array(nmfreq)[np.newaxis,:], (len(active_freq),1)
+            )
+
+        active_freq_ = np.tile(
+            np.array(active_freq)[:,np.newaxis], (1,len(nmfreq))
+            )
+
+        truth = np.any(
+            np.isclose(nmfreq_, active_freq_,atol = freq_threshold),
+            axis = 0)
+
+        truth2 = np.array(mu_list) > mu_threshold
+        result = np.zeros(len(nmfreq), dtype = bool)
+        result[truth * truth2] = True # and operator
+
+        return result
+
+    return mode_identifier
 
 if __name__ == '__main__':
     
@@ -136,20 +197,33 @@ if __name__ == '__main__':
     N = 1; T = 100;
     Lx = 100; Ly = 100; Lz = 100;
 
-    mol_ens = MoleculeEnsemble(
-        N=N, Lx=Lx, Ly=Ly, Lz=Lz, T=T,
-        gaussian_output_path = args.path,
-        active_mode_identifier = all_mode_active
+    mode_identifier = active_mode_identifier_generator(
+        [3103,3111], mu_threshold = 1, freq_threshold = 3
         )
 
-    #calculate the zero point vibration energy in ??? unit
-    #print(np.sum(mol_ens.data['frequency']) * 2625e3 / 2)
+    benzene_ens = MoleculeEnsemble(
+        N=N, Lx=Lx, Ly=Ly, Lz=Lz, T=T,
+        gaussian_output_path = args.path + '/benzenef.out',
+        active_mode_identifier = mode_identifier
+        )
 
-    print(mol_ens.get_lnQ_dark())
+    bzcom_ens = MoleculeEnsemble(
+        N=N, Lx=Lx, Ly=Ly, Lz=Lz, T=T,
+        gaussian_output_path = args.path + '/bzcomplexf.out',
+        active_mode_identifier = mode_identifier
+        )
 
+    iodine_ens = MoleculeEnsemble(
+        N=N, Lx=Lx, Ly=Ly, Lz=Lz, T=T,
+        gaussian_output_path = args.path + '/iodine.out',
+        active_mode_identifier = all_mode_inactive
+        )
 
+    active_freq, _ = benzene_ens.get_modes(active = True, raw_data = False)
+    print('Benzene active modes:',active_freq)
 
-
+    active_freq, _ = bzcom_ens.get_modes(active = True, raw_data = False)
+    print('Complex active modes:',active_freq)
 
 
 
