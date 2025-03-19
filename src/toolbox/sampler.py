@@ -32,3 +32,8 @@ def sample_rotation_matrix_householder(N):
     M = - np.einsum('nij,njk->nik', H, R)
     return M
 
+
+
+
+
+

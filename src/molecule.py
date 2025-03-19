@@ -7,82 +7,121 @@ import constant as CONST
 from extract_gaussian_out import read_gaussian_out
 from toolbox.sampler import sample_rotation_matrix_householder
 
-class MoleculeEnsemble:
+class ReactionEnsemble:
     '''
+    !TODO_UPDATE
     Construct object to represent molecules ensemble of the same 
     chemical species.
-    Args:
-    + N (int): number of molecules
+    Init Args:
+    + compositions (dict): 
     + Lx, Ly, Lz (floats): dimensions along x, y, and z of the box
         that contains the molecular ensemble. This means that the 
         positions of the molecules are randomly sampled within 
         (-Li/2, Li/2), i=x,y,z
     + T (float): the temperature the molecular ensemble is at
-    + gaussian_output_path (str): path that point to the gaussian file,
+    + gaussian_output_path (dict): dictionary of path that point to the gaussian file,
         from which the vibrational and energy data is read.
-    + active_mode_sorter (function): a python function that ACCEPT two 
+    + active_mode_identifier (function): a python function that ACCEPT two 
         arrays of normal mode frequencies (nmfreq) and dipole magnitude (mu_list), 
         and RETURNS one array in which i-th element is True if the i-th mode 
-        (in the original frequency array) is dipole active and False otherwise
+        (in the original frequency array) is dipole active and False otherwise 
+    Note: the data extract from gaussian_output_path is expected to be a dict
+        with keys: 'energy', 'frequency', 'intensity', 'reduced_mass', 'dipole_strength',
+        'dipole_moment', 'rotational_temperature', 'rotational_symmetry_number', and
+        'molecular_mass'
     '''
     def __init__(
-        self, N, Lx, Ly, Lz, T, gaussian_output_path, 
-        active_mode_identifier
+        self, reaction ,compositions, 
+        Lx, Ly, Lz, T,
+        gaussian_output_path, 
+        active_mode_identifier,
+        verbose = True
         ):
 
-        self.N = N
         self.T = T
-
-        raw_data = read_gaussian_out(gaussian_output_path)
-        self.raw_data = copy.deepcopy(raw_data)
-
-        self.active_modes = active_mode_identifier(
-            nmfreq = raw_data['frequency'],
-            mu_list = raw_data['dipole_strength']
-            )
-
-        self.data = CONST.convert_data(raw_data)
-
         self.box_dim = np.array([Lx, Ly, Lz])
-        self.sample_config()
 
-    def sample_config(self):
-        """
-        Sample the configuration (e.g. position and orientation) of 
-        all molecules in the ensemble.
-        """
-        self.positions = np.random.uniform(-1,1,size=(self.N , 3)) *\
-            np.tile(self.box_dim[np.newaxis,:]/2, (N,1))
+        # sparsing the reaction argument and asserting
+        self.reactants = reaction.split('->')[0].split('+')
+        assert len(self.reactants) > 0
+        self.products = reaction.split('->')[1].split('+')
+        assert len(self.products) > 0
 
-        self.rotation_matrices = sample_rotation_matrix_householder(N)
+        self.compositions = compositions
+        species = self.reactants + self.products
+        assert set(species) == set(compositions.keys())
+        assert set(species) == set(gaussian_output_path.keys())
 
-    def get_modes(self, active, raw_data = False):
+        self.raw_data = {}; self.data = {}; 
+        self.active_modes = {}
+        # sites are positions where dipole-active molecules of either reactants 
+        # or products occupied sites are randomly generated before hand and 
+        # fixed throughout the simulation in order to reduce the computation of mode function
+        if verbose:
+            print("Warning: the following codes assume the number of active dipoles molecules are conserved")
+            print("No action are required if this statement is True. ")
+            print("Turn off this warning by passing verbose=False to ReactionEnsemble")
+        self.active_species = []
+        no_sites = 0
+        for spec in species:
+            raw_data = read_gaussian_out(gaussian_output_path[spec])
+
+            self.raw_data.update({spec: raw_data})
+
+            self.data.update(
+                {spec: CONST.convert_data(
+                    copy.deepcopy(self.raw_data[spec])
+                    )})
+            active_modes = active_mode_identifier(
+                    nmfreq = raw_data['frequency'],
+                    mu_list = raw_data['dipole_strength']
+                    )
+            self.active_modes.update({spec: active_modes})
+
+            if np.any(active_modes):
+                self.active_species.append(spec)
+                no_sites += self.compositions[spec]
+
+        self.sites = np.random.uniform(-1,1,size=(no_sites , 3)
+            ) * np.tile(self.box_dim[np.newaxis,:]/2, (no_sites,1))
+
+        self.rotation_matrices = sample_rotation_matrix_householder(no_sites)
+
+    def get_modes(self, active, species, raw_data = False):
         """
         Return raw or converted frequencies and dipole moment of dipole-active
         or -inactive vibrational modes.
         Args:
             + active (bool):
             + raw_data (bool, default False):
+        Returns:
+            + frequency (np.array): shape N for modes that are either bright or dark,
+                either converted or not
+            + dipole moment (np.array): shape N x 3
         """
         if raw_data == True: 
-            data = self.raw_data
-        elif raw_data == False: 
-            data = self.data
+            data = self.raw_data[species]
+        elif raw_data == False:
+            data = self.data[species]
         else:
             raise Exception("Only True or False for raw_data arg")
 
-        if active == True:
-            return data['frequency'][self.active_modes], data['dipole_moment'][self.active_modes]
-        elif active == False:
-            return data['frequency'][~self.active_modes], data['dipole_moment'][~self.active_modes]
-        else:
-            raise Exception("Only True or False for active arg")
+        modes = self.active_modes[species]
 
-    def get_lnQ_dark(self):
+        if active == False: modes = ~modes
+        elif active == True: pass
+        else: raise Exception("Only True or False for active arg")
+
+        return np.array(data['frequency'][modes])
+
+    def get_lnQ_dark(self, species, all_modes_dark = False):
         """
         Caculating the natural logarithm of th 'dark' partition function, 
         which consist of electronic, translation, rotation, and dipole-inactive 
         vibration partition functions.
+        - Args:
+            + all_modes_dark (bool): calculate the vibrational parition function
+                with all vibrational normal mode are inactive
         - Returns:
         + dictionary:
             > translation: translational partition function
@@ -92,19 +131,20 @@ class MoleculeEnsemble:
         """
         # define beta = (k_b*T)^-1
         beta = 1 / (CONST.Kb * self.T)
+        data = self.data[species]
 
         # electronic partition function
-        E_el = float(self.data['energy'])
+        E_el = float(data['energy'])
         lnq_el = -beta * E_el
 
         # translational partition function
-        m = self.data['molecular_mass']
+        m = data['molecular_mass']
         V = self.box_dim[0] * self.box_dim[1] * self.box_dim[2]
         lnq_trans = np.log(V * (m * CONST.Kb * self.T / (2 * np.pi)) ** 1.5)
 
         # rotational partition function
-        sigma = self.data['rotational_symmetry_number']
-        rotational_temperature = self.data['rotational_temperature']
+        sigma = data['rotational_symmetry_number']
+        rotational_temperature = data['rotational_temperature']
         if  len(rotational_temperature) == 3:
             Theta = rotational_temperature[0] * \
                     rotational_temperature[1] * \
@@ -117,7 +157,13 @@ class MoleculeEnsemble:
         lnq_rot = np.log((np.pi**0.5 / sigma) * (self.T**3 / Theta)**0.5)
 
         # vibrational partition function
-        omega = self.data['frequency']
+        if all_modes_dark == False:
+            omega = self.get_modes(active = False, species=species, raw_data = False)
+        elif all_modes_dark == True:
+            omega = data['frequency']
+        else:
+            raise Exception
+
         q_vib = np.exp(-beta * omega / 2) / (1 - np.exp(-beta * omega))
         lnq_vib = np.sum(np.log(q_vib))
 
@@ -128,8 +174,22 @@ class MoleculeEnsemble:
 
         return dark_parition_function
 
+    def get_dipole(self):
+        for spec in self.active_species:
+
     def get_hessian_diag(self):
-        pass
+        #Generate the diagonalize elements for the current molecular ensemble
+        
+        omega, _ = self.get_modes(active = True, raw_data = False)
+        M = np.array(self.data['reduced_mass'])[self.active_modes]
+
+        dqdq = M * omega / 2
+        dpdp = 1 / (2 * M)  
+
+        dqdq = np.tile(dqdq, self.N)
+        dpdp = np.tile(dpdp, self.N)
+
+        return dqdq, dpdp
 
 def all_mode_inactive(nmfreq, mu_list):
     """
@@ -194,36 +254,33 @@ if __name__ == '__main__':
 
         fig.savefig('trivial_plot/householder.jpeg')
 
-    N = 1; T = 100;
+    T = 100;
     Lx = 100; Ly = 100; Lz = 100;
 
-    mode_identifier = active_mode_identifier_generator(
-        [3103,3111], mu_threshold = 1, freq_threshold = 3
-        )
+    reaction = 'B+I->BI'
+    composition = {'B':100, 'I':100, 'BI':100}
+    gaussian_path_dict = {
+        'B': args.path + '/benzenef.out',
+        'I': args.path + '/iodine.out',
+        'BI': args.path + '/bzcomplexf.out',
+    }
 
-    benzene_ens = MoleculeEnsemble(
-        N=N, Lx=Lx, Ly=Ly, Lz=Lz, T=T,
-        gaussian_output_path = args.path + '/benzenef.out',
-        active_mode_identifier = mode_identifier
-        )
+    modef = active_mode_identifier_generator(
+        active_freq = [3103,3110], mu_threshold = 10, freq_threshold = 2  
+    )
+    
+    reaction = ReactionEnsemble(
+        reaction=reaction,compositions=composition, 
+        Lx=Lx,Ly=Ly,Lz=Lz, T=T,
+        gaussian_output_path=gaussian_path_dict,
+        active_mode_identifier = modef
+    )
 
-    bzcom_ens = MoleculeEnsemble(
-        N=N, Lx=Lx, Ly=Ly, Lz=Lz, T=T,
-        gaussian_output_path = args.path + '/bzcomplexf.out',
-        active_mode_identifier = mode_identifier
-        )
 
-    iodine_ens = MoleculeEnsemble(
-        N=N, Lx=Lx, Ly=Ly, Lz=Lz, T=T,
-        gaussian_output_path = args.path + '/iodine.out',
-        active_mode_identifier = all_mode_inactive
-        )
 
-    active_freq, _ = benzene_ens.get_modes(active = True, raw_data = False)
-    print('Benzene active modes:',active_freq)
 
-    active_freq, _ = bzcom_ens.get_modes(active = True, raw_data = False)
-    print('Complex active modes:',active_freq)
+
+
 
 
 

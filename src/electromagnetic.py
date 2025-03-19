@@ -24,7 +24,19 @@ class MultimodeOpticalCavity:
         self.k_vector[:,1] = k_vector_int[:,1] * 2 * np.pi / Ly
         self.k_vector[:,2] = k_vector_int[:,2] * 1 * np.pi / Lz
 
-    def get_freq()
+    def __len__(self):
+        return self.k_vector.shape[0]
+
+    def get_omega(self):
+        omega = CONST.c * np.sqrt(
+            np.einsum('ki,ki->k', self.k_vector, self.k_vector) )
+        return omega
+
+    def get_hessian_diag(self):
+        dqdq = (self.get_omega())**2/2
+        dpdp = np.ones(self.k_vector.shape[0]) / 2
+
+        return dqdq, dpdp
 
 if __name__ == '__main__':
     """
@@ -50,5 +62,15 @@ if __name__ == '__main__':
     field = MultimodeOpticalCavity(
         Lx=Lx, Ly=Ly, Lz=Lz, k_vector_int=k_vector_int
         )
-    for kvec in field.k_vector:
-        print(137 * np.sqrt(kvec.T @ kvec))
+
+    omega = field.get_omega()
+    print(omega)
+
+    hess = field.get_hessian_diag()
+    print(hess)
+
+
+
+
+
+
