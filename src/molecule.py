@@ -87,6 +87,16 @@ class ReactionEnsemble:
 
         self.rotation_matrices = sample_rotation_matrix_householder(no_sites)
 
+        # The occupations array contains symbols of species: e.g. from species array above
+        # The i-th site and rotation matrix is of i-th species in the occupation
+        # Sequentially generated based on active_species array, e.g. if [a,b,...] 
+        # first N_a positions are occupied by species a, next N_b by b, ...
+        self.occupations = []
+        for spec in self.active_species:
+            self.occupations += [spec] * self.compositions[spec]
+
+        self.occupations = np.array(self.occupations)
+
     def get_modes(self, active, species, raw_data = False):
         """
         Return raw or converted frequencies and dipole moment of dipole-active
@@ -113,6 +123,47 @@ class ReactionEnsemble:
         else: raise Exception("Only True or False for active arg")
 
         return np.array(data['frequency'][modes])
+
+    def get_all_transition_dipole(self):
+        """
+        Calculate all rotated transition dipole moment of all active 
+        normal modes
+        """
+        result = []
+        modes = []
+        for spec in self.active_species:
+            N = self.compositions[spec]
+            if N == 0: continue
+        
+            mode_idx = self.active_modes[spec]
+            trans_dipole = self.data[spec]['dipole_moment'][mode_idx]
+
+            trans_dipole_ = np.tile(trans_dipole[np.newaxis,:,:], (N,1,1))
+
+            rotation_matrix = self.rotation_matrices[self.occupations == spec]
+            rotated_dipole = np.einsum('nij,nmj->nmi',rotation_matrix,trans_dipole_)
+    
+            result.append(rotated_dipole.reshape(-1,3))
+
+            nmfreqs = self.raw_data[spec]['frequency'][mode_idx]
+            modes += [[spec, f] for f in nmfreqs] * N
+
+        result = np.vstack(result)
+        return modes, result
+
+    def get_hessian_diag(self):
+        #Generate the diagonalize elements for the current molecular ensemble
+        
+        omega, _ = self.get_modes(active = True, raw_data = False)
+        M = np.array(self.data['reduced_mass'])[self.active_modes]
+
+        dqdq = M * omega / 2
+        dpdp = 1 / (2 * M)  
+
+        dqdq = np.tile(dqdq, self.N)
+        dpdp = np.tile(dpdp, self.N)
+
+        return dqdq, dpdp
 
     def get_lnQ_dark(self, species, all_modes_dark = False):
         """
@@ -173,23 +224,6 @@ class ReactionEnsemble:
             }
 
         return dark_parition_function
-
-    def get_dipole(self):
-        for spec in self.active_species:
-
-    def get_hessian_diag(self):
-        #Generate the diagonalize elements for the current molecular ensemble
-        
-        omega, _ = self.get_modes(active = True, raw_data = False)
-        M = np.array(self.data['reduced_mass'])[self.active_modes]
-
-        dqdq = M * omega / 2
-        dpdp = 1 / (2 * M)  
-
-        dqdq = np.tile(dqdq, self.N)
-        dpdp = np.tile(dpdp, self.N)
-
-        return dqdq, dpdp
 
 def all_mode_inactive(nmfreq, mu_list):
     """
@@ -258,7 +292,7 @@ if __name__ == '__main__':
     Lx = 100; Ly = 100; Lz = 100;
 
     reaction = 'B+I->BI'
-    composition = {'B':100, 'I':100, 'BI':100}
+    composition = {'B':5, 'I':5, 'BI':2}
     gaussian_path_dict = {
         'B': args.path + '/benzenef.out',
         'I': args.path + '/iodine.out',
@@ -273,10 +307,13 @@ if __name__ == '__main__':
         reaction=reaction,compositions=composition, 
         Lx=Lx,Ly=Ly,Lz=Lz, T=T,
         gaussian_output_path=gaussian_path_dict,
-        active_mode_identifier = modef
+        active_mode_identifier = modef,
+        verbose = False
     )
 
-
+    print("B", reaction.get_lnQ_dark('B'))
+    print("I", reaction.get_lnQ_dark('I'))
+    print("BI", reaction.get_lnQ_dark('BI'))
 
 
 
