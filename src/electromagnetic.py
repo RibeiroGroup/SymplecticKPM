@@ -152,11 +152,14 @@ class MultimodeOpticalCavity:
     def get_omega(self):
         omega = CONST.c * np.sqrt(
             np.einsum('ki,ki->k', self.k_vector, self.k_vector) )
+        omega  = np.repeat(omega, 2)
         return omega
 
     def get_hessian_diag(self):
         dqdq = (self.get_omega())**2/2
-        dpdp = np.ones(self.k_vector.shape[0]) / 2
+        dpdp = np.repeat(
+                np.ones(self.k_vector.shape[0]) / 2, 2
+            )
 
         return dqdq, dpdp
 

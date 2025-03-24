@@ -82,8 +82,14 @@ class ReactionEnsemble:
                 self.active_species.append(spec)
                 no_sites += self.compositions[spec]
 
-        self.sites = np.random.uniform(-1,1,size=(no_sites , 3)
-            ) * np.tile(self.box_dim[np.newaxis,:]/2, (no_sites,1))
+        self.sites = np.hstack([
+            np.random.uniform(low=0,high=Lx,size=(no_sites,1)),
+            np.random.uniform(low=0,high=Ly,size=(no_sites,1)),
+            np.random.uniform(low=0,high=Lz,size=(no_sites,1)),
+            ])
+
+        if verbose:
+            print('Density (molecule / atomic volume): ', no_sites / (Lx * Ly * Lz))
 
         self.rotation_matrices = sample_rotation_matrix_householder(no_sites)
 
@@ -96,6 +102,85 @@ class ReactionEnsemble:
             self.occupations += [spec] * self.compositions[spec]
 
         self.occupations = np.array(self.occupations)
+
+    def get_lnQ_dark(
+        self, species, T = None,
+        all_modes_dark = False, return_modes = 'array'
+        ):
+        """
+        Caculating the natural logarithm of th 'dark' partition function, 
+        which consist of electronic, translation, rotation, and dipole-inactive 
+        vibration partition functions.
+        - Args:
+            + species (str): species whose parition function values are return in
+                atomic units
+            + all_modes_dark (bool, optional): calculate the vibrational parition 
+                function with all vibrational normal mode including inactive ones
+            + T (float, optional): temperature, if None provided, used values objects
+                T attributes
+            + return_modes ('array' or 'dict'): change the returns, see below
+        - Returns:
+        + return_modes == 'dict': return dictionary with keys as:
+            > 'electronic': electronic (ground state) partition function
+            > 'translation': translational partition function
+            > 'rotation': rotational partition function
+            > 'vibration': DIPOLE-INACTIVE vibrational partition function
+        + return_modes == 'array': Return np array with parition function values
+            in order listed above
+        """
+        if T == None:
+            assert T is float
+            T = self.T
+        # define beta = (k_b*T)^-1
+        beta = 1 / (CONST.Kb * T)
+        data = self.data[species]
+
+        # electronic partition function
+        E_el = float(data['energy'])
+        lnq_el = -beta * E_el
+
+        # translational partition function
+        m = data['molecular_mass']
+        V = self.box_dim[0] * self.box_dim[1] * self.box_dim[2]
+        lnq_trans = np.log(V * (m * CONST.Kb * T / (2 * np.pi)) ** 1.5)
+
+        # rotational partition function
+        sigma = data['rotational_symmetry_number']
+        rotational_temperature = data['rotational_temperature']
+        if  len(rotational_temperature) == 3:
+            Theta = rotational_temperature[0] * \
+                    rotational_temperature[1] * \
+                    rotational_temperature[2]
+        elif  len(rotational_temperature) == 1:
+            Theta = float(rotational_temperature[0]) ** 3
+        else:
+            # catch exceptions
+            raise Exception('Error in calculating rotational partition function!')
+        lnq_rot = np.log((np.pi**0.5 / sigma) * (T**3 / Theta)**0.5)
+
+        # vibrational partition function
+        if all_modes_dark == False:
+            omega = self.get_modes(active = False, species=species, raw_data = False)
+        elif all_modes_dark == True:
+            omega = data['frequency']
+        else:
+            raise Exception
+
+        q_vib = np.exp(-beta * omega / 2) / (1 - np.exp(-beta * omega))
+        lnq_vib = np.sum(np.log(q_vib))
+
+        if return_modes == 'dict':
+            dark_parition_function = {
+                'eletronic':lnq_el, 'translation':lnq_trans, 
+                'rotation':lnq_rot, 'vibration' : lnq_vib
+                }
+        elif return_modes == 'array':
+            dark_parition_function = np.array([
+                lnq_el, lnq_trans, lnq_rot, lnq_vib
+                ])
+        else: raise Exception("return_modes")
+
+        return dark_parition_function
 
     def get_modes(self, active, species, raw_data = False):
         """
@@ -124,106 +209,64 @@ class ReactionEnsemble:
 
         return np.array(data['frequency'][modes])
 
-    def get_all_transition_dipole(self):
+    def get_dipole_active_data(self):
         """
-        Calculate all rotated transition dipole moment of all active 
-        normal modes
+        Calculate all the data and arange in array for calculating Hessian 
+        matrix.
         """
-        result = []
-        modes = []
+        dipole_list = []
+        omega_list = []
+        red_mass_list = []
+        metadata = []
+        # iterate over all species with dipole active vibrational modes
         for spec in self.active_species:
             N = self.compositions[spec]
             if N == 0: continue
         
+            # get index of active dipole modes
             mode_idx = self.active_modes[spec]
+
+            nmfreqs = self.raw_data[spec]['frequency'][mode_idx]
+            metadata += [[spec, f] for f in nmfreqs] * N
+
+            # get the dipole moment of the active mode index
             trans_dipole = self.data[spec]['dipole_moment'][mode_idx]
 
+            # tile for the number of moelcules of that species
             trans_dipole_ = np.tile(trans_dipole[np.newaxis,:,:], (N,1,1))
 
+            # get rotation matrix and rotate the dipole
             rotation_matrix = self.rotation_matrices[self.occupations == spec]
             rotated_dipole = np.einsum('nij,nmj->nmi',rotation_matrix,trans_dipole_)
     
-            result.append(rotated_dipole.reshape(-1,3))
+            dipole_list.append(rotated_dipole.reshape(-1,3))
 
-            nmfreqs = self.raw_data[spec]['frequency'][mode_idx]
-            modes += [[spec, f] for f in nmfreqs] * N
+            # reduced mass data
+            red_mass = self.data[spec]['reduced_mass'][mode_idx]
+            red_mass_list += list(red_mass) * N
 
-        result = np.vstack(result)
-        return modes, result
+            # omega data
+            omega = self.data[spec]['frequency'][mode_idx]
+            omega_list += list(omega) * N
+
+        result = {
+            'dipole_moment': np.vstack(dipole_list), 
+            'reduced_mass': np.array(red_mass_list),
+            'frequency': np.array(omega_list)
+            }
+        return metadata, result
 
     def get_hessian_diag(self):
         #Generate the diagonalize elements for the current molecular ensemble
         
-        omega, _ = self.get_modes(active = True, raw_data = False)
-        M = np.array(self.data['reduced_mass'])[self.active_modes]
+        _, data = self.get_dipole_active_data()
+        M = data['reduced_mass']
+        w = data['frequency']
 
-        dqdq = M * omega / 2
-        dpdp = 1 / (2 * M)  
-
-        dqdq = np.tile(dqdq, self.N)
-        dpdp = np.tile(dpdp, self.N)
+        dqdq = M * w ** 2 / 2
+        dpdp = 1 / (2 * M)
 
         return dqdq, dpdp
-
-    def get_lnQ_dark(self, species, all_modes_dark = False):
-        """
-        Caculating the natural logarithm of th 'dark' partition function, 
-        which consist of electronic, translation, rotation, and dipole-inactive 
-        vibration partition functions.
-        - Args:
-            + all_modes_dark (bool): calculate the vibrational parition function
-                with all vibrational normal mode are inactive
-        - Returns:
-        + dictionary:
-            > translation: translational partition function
-            > rotation: rotational partition function
-            > electronic: electronic (ground state) partition function
-            > vibration: DIPOLE-INACTIVE vibrational partition function
-        """
-        # define beta = (k_b*T)^-1
-        beta = 1 / (CONST.Kb * self.T)
-        data = self.data[species]
-
-        # electronic partition function
-        E_el = float(data['energy'])
-        lnq_el = -beta * E_el
-
-        # translational partition function
-        m = data['molecular_mass']
-        V = self.box_dim[0] * self.box_dim[1] * self.box_dim[2]
-        lnq_trans = np.log(V * (m * CONST.Kb * self.T / (2 * np.pi)) ** 1.5)
-
-        # rotational partition function
-        sigma = data['rotational_symmetry_number']
-        rotational_temperature = data['rotational_temperature']
-        if  len(rotational_temperature) == 3:
-            Theta = rotational_temperature[0] * \
-                    rotational_temperature[1] * \
-                    rotational_temperature[2]
-        elif  len(rotational_temperature) == 1:
-            Theta = float(rotational_temperature[0]) ** 3
-        else:
-            # catch exceptions
-            raise Exception('Error in calculating rotational partition function!')
-        lnq_rot = np.log((np.pi**0.5 / sigma) * (self.T**3 / Theta)**0.5)
-
-        # vibrational partition function
-        if all_modes_dark == False:
-            omega = self.get_modes(active = False, species=species, raw_data = False)
-        elif all_modes_dark == True:
-            omega = data['frequency']
-        else:
-            raise Exception
-
-        q_vib = np.exp(-beta * omega / 2) / (1 - np.exp(-beta * omega))
-        lnq_vib = np.sum(np.log(q_vib))
-
-        dark_parition_function = {
-            'eletronic':lnq_el, 'translation':lnq_trans, 
-            'rotation':lnq_rot, 'vibration' : lnq_vib
-            }
-
-        return dark_parition_function
 
 def all_mode_inactive(nmfreq, mu_list):
     """
