@@ -91,7 +91,7 @@ class MultimodeOpticalCavity:
 
         # calculating unit vector
         # unit vector along the z axis
-        z_vec = np.vstack([np.array([0,0,1]) for i in range(self.n_modes)])
+        z_vec = []
 
         kappa_unit = [] # unit vector along kappa
         eta = []        # unit vector kappa x z_vec (cross product)
@@ -101,6 +101,7 @@ class MultimodeOpticalCavity:
                 # if x and y entries of k vector are zeroes, 
                 kappa_unit.append(np.array([1,0,0]))
                 eta.append(np.array([0,1,0]))
+                z_vec.append(np.array([0,0,1]))
             else:
                 kappa_unit.append(k / kappa[i])
 
@@ -111,10 +112,17 @@ class MultimodeOpticalCavity:
 
                 eta.append(e)
 
+                if kz[i] == 0:
+                    z_vec.append(np.array([0,0,1/np.sqrt(2)]))
+                else:
+                    z_vec.append(np.array([0,0,1]))
+
         # stacking the list of kappa_unit vector just computed
         kappa_unit = np.vstack(kappa_unit)
         # stacking the list of eta vector just computed
         eta = np.vstack(eta)
+        # and z_vec
+        z_vec = np.vstack(z_vec)
 
         expkz = np.exp(1j * np.einsum("kj,mj->km",kappa_vec,R))
 
@@ -156,9 +164,9 @@ class MultimodeOpticalCavity:
         return omega
 
     def get_hessian_diag(self):
-        dqdq = (self.get_omega())**2/2
+        dqdq = (self.get_omega())**2
         dpdp = np.repeat(
-                np.ones(self.k_vector.shape[0]) / 2, 2
+                np.ones(self.k_vector.shape[0]), 2
             )
 
         return dqdq, dpdp

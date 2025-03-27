@@ -35,6 +35,7 @@ class ReactionEnsemble:
         Lx, Ly, Lz, T,
         gaussian_output_path, 
         active_mode_identifier,
+        maximum_sites,
         verbose = True
         ):
 
@@ -47,20 +48,26 @@ class ReactionEnsemble:
         self.products = reaction.split('->')[1].split('+')
         assert len(self.products) > 0
 
+        # saving the compositions data
         self.compositions = compositions
+        # list of species symbols
         species = self.reactants + self.products
         assert set(species) == set(compositions.keys())
         assert set(species) == set(gaussian_output_path.keys())
 
-        self.raw_data = {}; self.data = {}; 
-        self.active_modes = {}
+        self.raw_data = {}; # for saving raw data from Gaussian output
+        self.data = {};     # for saving data that has been converted to atomic units
+        self.active_modes = {}  #
         # sites are positions where dipole-active molecules of either reactants 
         # or products occupied sites are randomly generated before hand and 
         # fixed throughout the simulation in order to reduce the computation of mode function
+
         if verbose:
+            # printing random stuff that I need to remind myself of
             print("Warning: the following codes assume the number of active dipoles molecules are conserved")
             print("No action are required if this statement is True. ")
             print("Turn off this warning by passing verbose=False to ReactionEnsemble")
+
         self.active_species = []
         no_sites = 0
         for spec in species:
@@ -103,9 +110,19 @@ class ReactionEnsemble:
 
         self.occupations = np.array(self.occupations)
 
+    def update_composition(self, compositions):
+        self.compositions = compositions
+
+        self.occupations = []
+        for spec in self.active_species:
+            self.occupations += [spec] * self.compositions[spec]
+
+        self.occupations = np.array(self.occupations)
+        assert len(self.occupations) == len(self.sites)
+
     def get_lnQ_dark(
         self, species, T = None,
-        all_modes_dark = False, return_modes = 'array'
+        all_modes_dark = False, return_mode = 'array'
         ):
         """
         Caculating the natural logarithm of th 'dark' partition function, 
@@ -128,9 +145,10 @@ class ReactionEnsemble:
         + return_modes == 'array': Return np array with parition function values
             in order listed above
         """
-        if T == None:
-            assert T is float
+        if T is  None:
             T = self.T
+        else:
+            assert T is float
         # define beta = (k_b*T)^-1
         beta = 1 / (CONST.Kb * T)
         data = self.data[species]
@@ -169,20 +187,22 @@ class ReactionEnsemble:
         q_vib = np.exp(-beta * omega / 2) / (1 - np.exp(-beta * omega))
         lnq_vib = np.sum(np.log(q_vib))
 
-        if return_modes == 'dict':
+        if return_mode == 'dict':
             dark_parition_function = {
                 'eletronic':lnq_el, 'translation':lnq_trans, 
                 'rotation':lnq_rot, 'vibration' : lnq_vib
                 }
-        elif return_modes == 'array':
+        elif return_mode == 'array':
             dark_parition_function = np.array([
                 lnq_el, lnq_trans, lnq_rot, lnq_vib
                 ])
+        elif return_mode == 'sum':
+            dark_parition_function = lnq_el + lnq_trans + lnq_rot + lnq_vib
         else: raise Exception("return_modes")
 
         return dark_parition_function
 
-    def get_modes(self, active, species, raw_data = False):
+    def get_modes(self, species, active, raw_data = False):
         """
         Return raw or converted frequencies and dipole moment of dipole-active
         or -inactive vibrational modes.
@@ -263,8 +283,8 @@ class ReactionEnsemble:
         M = data['reduced_mass']
         w = data['frequency']
 
-        dqdq = M * w ** 2 / 2
-        dpdp = 1 / (2 * M)
+        dqdq = M * w ** 2
+        dpdp = 1 / M
 
         return dqdq, dpdp
 
