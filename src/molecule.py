@@ -25,6 +25,7 @@ class ReactionEnsemble:
         arrays of normal mode frequencies (nmfreq) and dipole magnitude (mu_list), 
         and RETURNS one array in which i-th element is True if the i-th mode 
         (in the original frequency array) is dipole active and False otherwise 
+    + maximum_sites (int): total number of sites that need to 
     Note: the data extract from gaussian_output_path is expected to be a dict
         with keys: 'energy', 'frequency', 'intensity', 'reduced_mass', 'dipole_strength',
         'dipole_moment', 'rotational_temperature', 'rotational_symmetry_number', and
@@ -68,11 +69,12 @@ class ReactionEnsemble:
             print("No action are required if this statement is True. ")
             print("Turn off this warning by passing verbose=False to ReactionEnsemble")
 
+        self.maximum_sites = maximum_sites
+
         self.active_species = []
         no_sites = 0
         for spec in species:
             raw_data = read_gaussian_out(gaussian_output_path[spec])
-
             self.raw_data.update({spec: raw_data})
 
             self.data.update(
@@ -87,18 +89,18 @@ class ReactionEnsemble:
 
             if np.any(active_modes):
                 self.active_species.append(spec)
-                no_sites += self.compositions[spec]
+            #    no_sites += self.compositions[spec]
 
         self.sites = np.hstack([
-            np.random.uniform(low=0,high=Lx,size=(no_sites,1)),
-            np.random.uniform(low=0,high=Ly,size=(no_sites,1)),
-            np.random.uniform(low=0,high=Lz,size=(no_sites,1)),
+            np.random.uniform(low=0,high=Lx,size=(self.maximum_sites,1)),
+            np.random.uniform(low=0,high=Ly,size=(self.maximum_sites,1)),
+            np.random.uniform(low=0,high=Lz,size=(self.maximum_sites,1)),
             ])
 
         if verbose:
-            print('Density (molecule / atomic volume): ', no_sites / (Lx * Ly * Lz))
+            print('Density (molecule / atomic volume): ', self.maximum_sites / (Lx * Ly * Lz))
 
-        self.rotation_matrices = sample_rotation_matrix_householder(no_sites)
+        self.rotation_matrices = sample_rotation_matrix_householder(self.maximum_sites)
 
         # The occupations array contains symbols of species: e.g. from species array above
         # The i-th site and rotation matrix is of i-th species in the occupation
@@ -108,6 +110,7 @@ class ReactionEnsemble:
         for spec in self.active_species:
             self.occupations += [spec] * self.compositions[spec]
 
+        assert len(self.occupations) <= self.maximum_sites
         self.occupations = np.array(self.occupations)
 
     def update_composition(self, compositions):
@@ -117,8 +120,8 @@ class ReactionEnsemble:
         for spec in self.active_species:
             self.occupations += [spec] * self.compositions[spec]
 
+        assert len(self.occupations) <= self.maximum_sites
         self.occupations = np.array(self.occupations)
-        assert len(self.occupations) == len(self.sites)
 
     def get_lnQ_dark(
         self, species, T = None,
@@ -256,7 +259,7 @@ class ReactionEnsemble:
             trans_dipole_ = np.tile(trans_dipole[np.newaxis,:,:], (N,1,1))
 
             # get rotation matrix and rotate the dipole
-            rotation_matrix = self.rotation_matrices[self.occupations == spec]
+            rotation_matrix = self.rotation_matrices[:len(self.occupations),:,:][self.occupations == spec]
             rotated_dipole = np.einsum('nij,nmj->nmi',rotation_matrix,trans_dipole_)
     
             dipole_list.append(rotated_dipole.reshape(-1,3))
@@ -270,9 +273,9 @@ class ReactionEnsemble:
             omega_list += list(omega) * N
 
         result = {
-            'dipole_moment': np.vstack(dipole_list), 
-            'reduced_mass': np.array(red_mass_list),
-            'frequency': np.array(omega_list)
+            'dipole_moment':    np.vstack(dipole_list), 
+            'reduced_mass':     np.array(red_mass_list),
+            'frequency':        np.array(omega_list)
             }
         return metadata, result
 

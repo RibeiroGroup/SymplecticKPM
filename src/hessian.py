@@ -39,6 +39,7 @@ def get(
     #Since the molecule occupied the site may has more than one normal mode, we need to
     #repeat the data to shape 
     #        SUM_{all_sites} (#normal_modes_of_mol_in_site) X 3 == N_
+    mode_function_val_ = mode_function_val_[:,:len(reaction.occupations),:]
     repeat_sites = [np.sum(reaction.active_modes[occ]) for occ in reaction.occupations]
     mode_function_val = np.repeat(mode_function_val_, repeat_sites, axis = 1)
 
