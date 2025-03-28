@@ -63,12 +63,6 @@ class ReactionEnsemble:
         # or products occupied sites are randomly generated before hand and 
         # fixed throughout the simulation in order to reduce the computation of mode function
 
-        if verbose:
-            # printing random stuff that I need to remind myself of
-            print("Warning: the following codes assume the number of active dipoles molecules are conserved")
-            print("No action are required if this statement is True. ")
-            print("Turn off this warning by passing verbose=False to ReactionEnsemble")
-
         self.maximum_sites = maximum_sites
 
         self.active_species = []
@@ -112,6 +106,12 @@ class ReactionEnsemble:
 
         assert len(self.occupations) <= self.maximum_sites
         self.occupations = np.array(self.occupations)
+
+    def get_molar(self):
+        V = self.box_dim[0] * self.box_dim[1] * self.box_dim[2]
+        molar = self.sites.shape[0] / V
+        molar = molar / ((10 * CONST.a0)**3 * 6.02e23)
+        return molar
 
     def update_composition(self, compositions):
         self.compositions = compositions

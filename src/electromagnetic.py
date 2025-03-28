@@ -73,12 +73,12 @@ class MultimodeOpticalCavity:
 
         self.n_modes = self.k_vector.shape[0]
 
-    def eval_mode_function(self, R):
+    def eval_mode_function(self, reaction, reshape = True):
         """
         Args:
-        + R (np.array): position where the mode function of the field 
-            are evaluated, have size N x 3
+        + reaction (ReactionEnsemble object):
         """
+        R = reaction.sites
         k_val = np.sqrt(np.einsum("ni,ni->n",self.k_vector,self.k_vector)) 
 
         # calculating in-plane wavevector kappa vector 
@@ -155,6 +155,10 @@ class MultimodeOpticalCavity:
 
         # concatenate along the i axis => 2 polarize
         f_r = np.concatenate((f_te, f_tm), axis = 1)
+
+        if reshape:
+            f_r = f_r.reshape(len(k_val) * 2, R.shape[0], 3)
+
         return f_r
 
     def get_omega(self):
@@ -170,6 +174,15 @@ class MultimodeOpticalCavity:
             )
 
         return dqdq, dpdp
+
+def generate_kvector_int(max_q):
+    kvec_list = []
+    # [kx, ky, 1]-type 
+    for i in range(max_q):
+        for j in range(max_q):
+            kvec_list.append([i,j,1])
+
+    return kvec_list
 
 if __name__ == '__main__':
     """

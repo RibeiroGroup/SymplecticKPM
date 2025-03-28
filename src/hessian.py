@@ -2,7 +2,9 @@ import copy
 import numpy as np
 
 def get(
-    reaction, field, coupling_strength = 1, mode_function_val = None
+    reaction, field,
+    mode_function_val,
+    coupling_strength = 1, 
     ):
 
     g = coupling_strength
@@ -26,22 +28,15 @@ def get(
     mode_function_val = field.eval_mode_function(sites).reshape(K_, -1 , 3)
     """
 
-    if mode_function_val:
-        assert mode_function_val_.shape == (K_, N_, 3)
-        mode_function_val_ = mode_function_val
-    elif mode_function_val == None:
-        # evaluate the mode function for all sites in the ReactionEnsemble (K x 2 x N_ x 3)
-        # K is the number of k-vector
-        # reshape to K_ x N_ x 3 == K*2 x N_ x 3
-        mode_function_val_ = field.eval_mode_function(reaction.sites).reshape(K_, -1 , 3)
-    else: raise Exception
+    assert mode_function_val.shape == (K_, reaction.maximum_sites, 3)
+    mode_function_val_ = mode_function_val
 
     #Since the molecule occupied the site may has more than one normal mode, we need to
     #repeat the data to shape 
     #        SUM_{all_sites} (#normal_modes_of_mol_in_site) X 3 == N_
-    mode_function_val_ = mode_function_val_[:,:len(reaction.occupations),:]
+    mode_function_val = mode_function_val_[:,:len(reaction.occupations),:]
     repeat_sites = [np.sum(reaction.active_modes[occ]) for occ in reaction.occupations]
-    mode_function_val = np.repeat(mode_function_val_, repeat_sites, axis = 1)
+    mode_function_val = np.repeat(mode_function_val, repeat_sites, axis = 1)
 
     H = np.zeros((H_dim, H_dim), dtype = np.complex128)
 
