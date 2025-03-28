@@ -16,6 +16,11 @@ def convert_wavenumber(array):
     freq =  (CONST.c * 10**2) * array * CONST.h / Eh
     return freq
 
+def convert_wavenumber_cm(array):
+    array = np.array(array)
+    freq =  array / ((CONST.c * 10**2) * CONST.h / Eh)
+    return freq
+
 def convert_mass(array):
     """
     Convert mass in Dalton to a.u.

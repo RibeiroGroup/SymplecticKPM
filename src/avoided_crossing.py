@@ -3,8 +3,8 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 import hessian as HESSIAN
-import ReactionEnsemble from molecule
-import MultimodeOpticalCavity from electromagnetic
+import molecule as MOL
+import electromagnetic as EM
 
 def get_avoided_crossing(
     reaction, field, coupling_strength,
@@ -54,12 +54,19 @@ if __name__ == '__main__':
 
     OUTROOT = 'gaussian_output/'
 
-    reaction = ReactionEnsemble(
+    modef = MOL.active_mode_identifier_generator(
+        active_freq = [3111],  #, 3103
+        mu_threshold = 10, freq_threshold = 3
+    )
+
+    reaction = MOL.ReactionEnsemble(
         Lx=Lx, Ly=Ly, Lz=Lz,
         reaction='B+I->BI', 
         decompositions = {'B':100, 'I':0, 'BI':0},
         gaussian_output_path = {
-            
+            'B': OUTROOT + 'benzenef.out', 
+            'I': OUTROOT + 'iodine.out', 
+            'BI': OUTROOT + 'bzcomplexf.out', 
         }
     ) 
 
