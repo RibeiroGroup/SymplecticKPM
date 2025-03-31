@@ -2,8 +2,8 @@ import numpy as np
 import matplotlib.pyplot as plt
 from extract_gaussian_out import read_gaussian_out
 
-benzene_result = read_gaussian_out('gaussian_output/benzene.out')
-bzcom_result = read_gaussian_out('gaussian_output/bzcomplex.out')
+benzene_result = read_gaussian_out('gaussian_output/mesitylenef.out')
+bzcom_result = read_gaussian_out('gaussian_output/mesicomplexf.out')
 
 freq = np.linspace(10,3300, 10000)
 
