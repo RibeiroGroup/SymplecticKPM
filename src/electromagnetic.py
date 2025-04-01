@@ -183,7 +183,7 @@ def generate_kvector_int(max_q):
         for j in range(max_q):
             kvec_list.append([i,j,1])
 
-    return kvec_list
+    return np.array(kvec_list)
 
 if __name__ == '__main__':
     """
