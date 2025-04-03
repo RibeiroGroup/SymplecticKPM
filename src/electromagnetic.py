@@ -61,17 +61,28 @@ class MultimodeOpticalCavity:
         + Lx, Ly, Lz (floats): dimensions of the box in x, y. and z directions
     """
     def __init__(
-        self, k_vector_int, Lx, Ly, Lz
+        self, Lx, Ly, Lz, k_vector_int
         ):
 
         self.box_dim = np.array([Lx, Ly, Lz])
-        self.k_vector = np.zeros(k_vector_int.shape)
+        self.calculate_kvector(k_vector_int, update = True)
 
-        self.k_vector[:,0] = k_vector_int[:,0] * 2 * np.pi / Lx
-        self.k_vector[:,1] = k_vector_int[:,1] * 2 * np.pi / Ly
-        self.k_vector[:,2] = k_vector_int[:,2] * 1 * np.pi / Lz
+    def calculate_kvector(self, k_vector_int, update = True):
 
-        self.n_modes = self.k_vector.shape[0]
+        k_vector = np.zeros(k_vector_int.shape)
+
+        k_vector[:,0] = k_vector_int[:,0] * 2 * np.pi / self.box_dim[0]
+        k_vector[:,1] = k_vector_int[:,1] * 2 * np.pi / self.box_dim[1]
+        k_vector[:,2] = k_vector_int[:,2] * 1 * np.pi / self.box_dim[2]
+
+        if update: 
+            self.update_kvector(k_vector)
+            self.n_modes = self.k_vector.shape[0]
+
+        return k_vector
+
+    def update_kvector(self, k_vector):
+        self.k_vector = k_vector
 
     def eval_mode_function(self, reaction, reshape = True):
         """
@@ -161,11 +172,13 @@ class MultimodeOpticalCavity:
 
         return f_r
 
-    def get_omega(self, repeat = True):
+    def get_omega(self, repeat = True, in_cm = False):
         omega = CONST.c * np.sqrt(
             np.einsum('ki,ki->k', self.k_vector, self.k_vector) )
         if repeat:
             omega  = np.repeat(omega, 2)
+        if in_cm:
+            omega = CONST.convert_wavenumber_cm(omega)
         return omega
 
     def get_hessian_diag(self):
@@ -184,6 +197,8 @@ def generate_kvector_int(max_q):
             kvec_list.append([i,j,1])
 
     return np.array(kvec_list)
+
+#def stratify_kvec(max_q):
 
 if __name__ == '__main__':
     """
