@@ -22,4 +22,4 @@ def d2(array, h):
     else:
         raise Exception('Array of len {} does not match any 2nd differentiation scheme!'.format(len(array)))
 
-    return np.sum(coef * array) / h
+    return np.sum(coef * array) / h**2
