@@ -84,12 +84,12 @@ class MultimodeOpticalCavity:
     def update_kvector(self, k_vector):
         self.k_vector = k_vector
 
-    def eval_mode_function(self, reaction, reshape = True):
+    def eval_mode_function(self, molecule, reshape = True):
         """
         Args:
-        + reaction (ReactionEnsemble object):
+        + molecule (MoleculeEnsemble object):
         """
-        R = reaction.sites
+        R = molecule.sites
         k_val = np.sqrt(np.einsum("ni,ni->n",self.k_vector,self.k_vector)) 
 
         # calculating in-plane wavevector kappa vector 

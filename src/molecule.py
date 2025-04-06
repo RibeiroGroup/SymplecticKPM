@@ -7,9 +7,8 @@ import constant as CONST
 from extract_gaussian_out import read_gaussian_out
 from toolbox.sampler import sample_rotation_matrix_householder
 
-class ReactionEnsemble:
+class MoleculeEnsemble:
     '''
-    !TODO_UPDATE
     Construct object to represent molecules ensemble of the same 
     chemical species.
     Init Args:
@@ -32,69 +31,67 @@ class ReactionEnsemble:
         'molecular_mass'
     '''
     def __init__(
-        self, reaction ,compositions, 
+        self, 
+        compositions, 
         Lx, Ly, Lz, T,
         gaussian_output_path, 
         active_mode_identifier,
         maximum_sites,
-        verbose = True
+        verbose = True, 
+        randomize = True
         ):
 
         self.T = T
         self.box_dim = np.array([Lx, Ly, Lz])
 
-        # sparsing the reaction argument and asserting
-        self.reactants = reaction.split('->')[0].split('+')
-        assert len(self.reactants) > 0
-        self.products = reaction.split('->')[1].split('+')
-        assert len(self.products) > 0
-
         # saving the compositions data
         self.compositions = compositions
-        # list of species symbols
-        species = self.reactants + self.products
-        assert set(species) == set(compositions.keys())
-        assert set(species) == set(gaussian_output_path.keys())
 
         self.raw_data = {}; # for saving raw data from Gaussian output
         self.data = {};     # for saving data that has been converted to atomic units
-        self.active_modes = {}  #
+
+        self.active_modes = {}  # dict of list of active mode for each species
+        self.active_species = [] # list of dipole active species
+
         # sites are positions where dipole-active molecules of either reactants 
         # or products occupied sites are randomly generated before hand and 
         # fixed throughout the simulation in order to reduce the computation of mode function
-
         self.maximum_sites = maximum_sites
 
-        self.active_species = []
         no_sites = 0
-        for spec in species:
+        for spec in self.compositions.keys():
+            # read and convert data
             raw_data = read_gaussian_out(gaussian_output_path[spec])
             self.raw_data.update({spec: raw_data})
-
             self.data.update(
                 {spec: CONST.convert_data(
                     copy.deepcopy(self.raw_data[spec])
                     )})
+            # identify active vibrational modes
             active_modes = active_mode_identifier(
                     nmfreq = raw_data['frequency'],
                     mu_list = raw_data['dipole_strength']
                     )
             self.active_modes.update({spec: active_modes})
-
+            # register if the species is dipole active
             if np.any(active_modes):
                 self.active_species.append(spec)
-            #    no_sites += self.compositions[spec]
 
-        self.sites = np.hstack([
-            np.random.uniform(low=0,high=Lx,size=(self.maximum_sites,1)),
-            np.random.uniform(low=0,high=Ly,size=(self.maximum_sites,1)),
-            np.random.uniform(low=0,high=Lz,size=(self.maximum_sites,1)),
-            ])
+        if randomize == True:
+            self.sites = np.hstack([
+                np.random.uniform(low=0,high=Lx,size=(self.maximum_sites,1)),
+                np.random.uniform(low=0,high=Ly,size=(self.maximum_sites,1)),
+                np.random.uniform(low=0,high=Lz,size=(self.maximum_sites,1)),
+                ])
+            self.rotation_matrices = sample_rotation_matrix_householder(self.maximum_sites)
+        else:
+            self.sites = np.zeros((self.maximum_sites, 3))
+            self.rotation_matrices = np.tile(
+                np.eye(3)[np.newaxis, :,:], (self.maximum_sites, 1,1)
+            )
 
         if verbose:
             print('Density (molecule / atomic volume): ', self.maximum_sites / (Lx * Ly * Lz))
-
-        self.rotation_matrices = sample_rotation_matrix_householder(self.maximum_sites)
 
         # The occupations array contains symbols of species: e.g. from species array above
         # The i-th site and rotation matrix is of i-th species in the occupation
@@ -108,12 +105,30 @@ class ReactionEnsemble:
         self.occupations = np.array(self.occupations)
 
     def get_molar(self):
+        """
+        Calculate the mol/L concentration based on total numbers occupations
+        e.g. total numbers of molecules regardless of species in the Ensemble.
+        """
         V = self.box_dim[0] * self.box_dim[1] * self.box_dim[2]
-        molar = self.sites.shape[0] / V
+        molar = len(self.occupations) / V
         molar = molar / ((10 * CONST.a0)**3 * 6.02e23)
         return molar
 
     def update_composition(self, compositions):
+        """
+        Update the compositions of the Ensemble.
+        This also updates the occupations of the molecules on 
+        all pre-generated random sites
+        Args:
+        + compositions (dict):
+        """
+        assert sorted(compositions.keys()) == sorted(self.compositions.keys())
+        for val in compositions.values():
+            try:
+                assert isinstance(val, int) or isinstance(val, np.int64)
+            except AssertionError:
+                raise Exception('Expect integer, receive', type(val))
+
         self.compositions = compositions
 
         self.occupations = []
@@ -123,19 +138,15 @@ class ReactionEnsemble:
         assert len(self.occupations) <= self.maximum_sites
         self.occupations = np.array(self.occupations)
 
-    def get_lnQ_dark(
-        self, species, T = None,
-        all_modes_dark = False, return_mode = 'array'
+    def get_lnQtre(
+        self, species, T = None, return_mode = 'array'
         ):
         """
-        Caculating the natural logarithm of th 'dark' partition function, 
-        which consist of electronic, translation, rotation, and dipole-inactive 
-        vibration partition functions.
+        Caculating the natural logarithm of the translational, rotational, electronic 
+        partition function partition functions.
         - Args:
             + species (str): species whose parition function values are return in
                 atomic units
-            + all_modes_dark (bool, optional): calculate the vibrational parition 
-                function with all vibrational normal mode including inactive ones
             + T (float, optional): temperature, if None provided, used values objects
                 T attributes
             + return_modes ('array' or 'dict'): change the returns, see below
@@ -144,9 +155,9 @@ class ReactionEnsemble:
             > 'electronic': electronic (ground state) partition function
             > 'translation': translational partition function
             > 'rotation': rotational partition function
-            > 'vibration': DIPOLE-INACTIVE vibrational partition function
         + return_modes == 'array': Return np array with parition function values
             in order listed above
+        + return_modes == 'sum: return a float which is the sum of TRE partition function
         """
         if T is  None:
             T = self.T
@@ -179,7 +190,40 @@ class ReactionEnsemble:
             raise Exception('Error in calculating rotational partition function!')
         lnq_rot = np.log((np.pi**0.5 / sigma) * (T**3 / Theta)**0.5)
 
-        # vibrational partition function
+        if return_mode == 'dict':
+            dark_parition_function = {
+                'eletronic':lnq_el, 'translation':lnq_trans, 
+                'rotation':lnq_rot
+                }
+        elif return_mode == 'array':
+            dark_parition_function = np.array([
+                lnq_el, lnq_trans, lnq_rot
+                ])
+        elif return_mode == 'sum':
+            dark_parition_function = lnq_el + lnq_trans + lnq_rot
+        else: raise Exception("return_modes")
+
+        return dark_parition_function
+
+    def get_lnQvib(self, species, T = None, all_modes_dark = True):
+        """
+        Calculate the vibrational partition function. 
+        Args:
+        + species (str): species whose parition function values are return in
+            atomic units
+        + T (float, optional): temperature, if None provided, used values objects
+            T attributes
+        + all_modes_dark (bool, optional): calculate the vibrational parition 
+            function with all vibrational normal mode including inactive ones
+        """
+        if T is  None:
+            T = self.T
+        else:
+            assert T is float
+        # define beta = (k_b*T)^-1
+        beta = 1 / (CONST.Kb * T)
+        data = self.data[species]
+
         if all_modes_dark == False:
             omega = self.get_modes(active = False, species=species, raw_data = False)
         elif all_modes_dark == True:
@@ -190,20 +234,7 @@ class ReactionEnsemble:
         q_vib = np.exp(-beta * omega / 2) / (1 - np.exp(-beta * omega))
         lnq_vib = np.sum(np.log(q_vib))
 
-        if return_mode == 'dict':
-            dark_parition_function = {
-                'eletronic':lnq_el, 'translation':lnq_trans, 
-                'rotation':lnq_rot, 'vibration' : lnq_vib
-                }
-        elif return_mode == 'array':
-            dark_parition_function = np.array([
-                lnq_el, lnq_trans, lnq_rot, lnq_vib
-                ])
-        elif return_mode == 'sum':
-            dark_parition_function = lnq_el + lnq_trans + lnq_rot + lnq_vib
-        else: raise Exception("return_modes")
-
-        return dark_parition_function
+        return lnq_vib
 
     def get_modes(self, species, active, raw_data = False):
         """
@@ -236,11 +267,22 @@ class ReactionEnsemble:
         """
         Calculate all the data and arange in array for calculating Hessian 
         matrix.
+        Returns:
+        + metatdata (list): give information regarding the i-th element of any array in
+            the result dict
+        + result (dict): contains arrays data corresponding to keys:
+                > dipole_moments
+                > reduced_mass
+                > frequency
+            the data is aranged in m11, m12, ..., m1M, m21, ... , mMN with first index 
+            (1->M) refer to the vibrational mode and the second index (1->N) refer to 
+            the molecule
         """
         dipole_list = []
         omega_list = []
         red_mass_list = []
         metadata = []
+
         # iterate over all species with dipole active vibrational modes
         for spec in self.active_species:
             N = self.compositions[spec]
@@ -253,18 +295,25 @@ class ReactionEnsemble:
             metadata += [[spec, f] for f in nmfreqs] * N
 
             # get the dipole moment of the active mode index
+            # shape M x 3
             trans_dipole = self.data[spec]['dipole_moment'][mode_idx]
 
-            # tile for the number of moelcules of that species
+            # tile for the number of molecules of that species
+            # shape N x M x 3
             trans_dipole_ = np.tile(trans_dipole[np.newaxis,:,:], (N,1,1))
 
             # get rotation matrix and rotate the dipole
+            # note that the i-th rotation apply to all dipole vectors of atoms at sites i-th
             rotation_matrix = self.rotation_matrices[:len(self.occupations),:,:][self.occupations == spec]
             rotated_dipole = np.einsum('nij,nmj->nmi',rotation_matrix,trans_dipole_)
     
+            # reshape the dipole array
+            # if the original is [[d1,d2],[d'1, d'2], ...]
+            # -> [d1, d2, d'1, d'2, ...]
             dipole_list.append(rotated_dipole.reshape(-1,3))
 
             # reduced mass data
+            # [m1, m2] -> [m1, m2, m1, m2, ...]
             red_mass = self.data[spec]['reduced_mass'][mode_idx]
             red_mass_list += list(red_mass) * N
 
@@ -280,8 +329,11 @@ class ReactionEnsemble:
         return metadata, result
 
     def get_hessian_diag(self):
-        #Generate the diagonalize elements for the current molecular ensemble
-        
+        """
+        Calculate the diagonal element of the Hessian matrix for
+        e.g. 2nd order derivative of Hamiltonian for canonical variable
+        of matter, d^2 H/dq^2 = 1/m and d^2 H/dp^2 = m*omega^2
+        """
         _, data = self.get_dipole_active_data()
         M = data['reduced_mass']
         w = data['frequency']
@@ -305,7 +357,7 @@ def all_mode_inactive(nmfreq, mu_list):
     return np.zeros(len(nmfreq), dtype = bool)
 
 def active_mode_identifier_generator(
-    active_freq, mu_threshold, freq_threshold = 1,
+    active_freq, mu_threshold = 10, freq_threshold = 1,
     ):
     """
     Generator for 
@@ -357,7 +409,6 @@ if __name__ == '__main__':
     T = 100;
     Lx = 100; Ly = 100; Lz = 100;
 
-    reaction = 'B+I->BI'
     composition = {'B':5, 'I':5, 'BI':2}
     gaussian_path_dict = {
         'B': args.path + '/benzenef.out',
@@ -369,18 +420,23 @@ if __name__ == '__main__':
         active_freq = [3103,3110], mu_threshold = 10, freq_threshold = 2  
     )
     
-    reaction = ReactionEnsemble(
-        reaction=reaction,compositions=composition, 
+    reaction = MoleculeEnsemble(
+        compositions=composition, 
         Lx=Lx,Ly=Ly,Lz=Lz, T=T,
         gaussian_output_path=gaussian_path_dict,
         active_mode_identifier = modef,
-        verbose = False
+        maximum_sites = 7,
+        verbose = False,
+        randomize = False,
     )
 
-    print("B", reaction.get_lnQ_dark('B'))
-    print("I", reaction.get_lnQ_dark('I'))
-    print("BI", reaction.get_lnQ_dark('BI'))
+    #print("B", reaction.get_lnQ_dark('B'))
+    #print("I", reaction.get_lnQ_dark('I'))
+    #print("BI", reaction.get_lnQ_dark('BI'))
 
+
+    _, data = reaction.get_dipole_active_data()
+    print(data['dipole_moment'])
 
 
 
