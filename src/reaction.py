@@ -8,7 +8,7 @@ from toolbox.partition_function import betaAvib
 
 class BenzeneIodineComplexationInCavity:
     """
-    Class for representing the Benzene - Iodine Complex formation
+    Class for representing the Benzene - Iodine Complex reaction
     Args:
     + molecule (MoleculeEnsemble objects):
     + cavity (MultimodeOpticalCavity objects):
@@ -22,13 +22,21 @@ class BenzeneIodineComplexationInCavity:
         self.mfv = cavity.eval_mode_function(molecule)
 
         self.N0 = N0
-        self.beta = 1 / (CONST.Kb * T)
-        self.T = T
         self.coupling_strength = coupling_strength
 
+        self.update_temperature(T)
+
+    def update_temperature(self, T):
+        self.beta = 1 / (CONST.Kb * T)
+        self.T = T
+
+    def update_composition(self, composition):
+        self.molecule.update_composition()
+
+    def get_outside_cavity_equi(self):
         K = self.equilibrium_constant()
-        self.K = K
-        self.x_equi = (2 * N0 + K**-1 - np.sqrt(4 * N0 * K**-1 + K**-2)) / (2)
+        x_equi = (2 * self.N0 + K**-1 - np.sqrt(4 * self.N0 * K**-1 + K**-2)) / (2)
+        return x_equi
 
     def equilibrium_constant(self):
         
@@ -100,7 +108,7 @@ class BenzeneIodineComplexationInCavity:
 
         return X, total_bA
 
-    def GDscan(self, x, lr_list = [0.2, 0.15, 0.1, 0.05]):
+    #def GDscan(self, x, lr_list = [0.2, 0.15, 0.1, 0.05]):
 
 
 

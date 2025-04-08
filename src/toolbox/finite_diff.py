@@ -9,7 +9,17 @@ def d1(array, h):
         coef = np.array([-1/60, 3/20, -3/4,  0, 3/4, -3/20, 1/60])
     else:
         raise Exception('Array of len {} does not match any 1st differentiation scheme!'.format(len(array)))
+    return np.sum(coef * array) / h
 
+def fd1(array, h):
+    if len(array) == 2:
+        coef = np.array([-1, 1])
+    elif len(array) == 3:
+        coef = np.array([-3/2, 2, -1/2])
+    elif len(array) == 4:
+        coef = np.array([-11/6, 3, -3/2, 1/3])
+    else:
+        raise Exception('Array of len {} does not match any 1st forward differentiation scheme!'.format(len(array)))
     return np.sum(coef * array) / h
 
 def d2(array, h):

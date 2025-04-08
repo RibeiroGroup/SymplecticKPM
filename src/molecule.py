@@ -7,6 +7,43 @@ import constant as CONST
 from extract_gaussian_out import read_gaussian_out
 from toolbox.sampler import sample_rotation_matrix_householder
 
+def active_mode_identifier_generator(
+    active_frequency, 
+    dipole_threshold = 10, 
+    frequency_span = 1,
+    ):
+    """
+    Return a function for determining which vibrational modes
+    are active.
+    Args:
+    + active_frequency (list of float): list of 'active' frequency
+    + dipole_threshold (float): the lower limit of dipole value for
+        a mode to be considered active
+    + frequency_span (float): df so that a mode within [f-df,f+df] 
+        to be considered active, with f is the specified active frequency
+    """
+
+    def mode_identifier(nmfreq, mu_list):
+        nmfreq_ = np.tile(
+            np.array(nmfreq)[np.newaxis,:], (len(active_frequency),1)
+            )
+
+        active_freq_ = np.tile(
+            np.array(active_frequency)[:,np.newaxis], (1,len(nmfreq))
+            )
+
+        truth = np.any(
+            np.isclose(nmfreq_, active_freq_,atol = frequency_span),
+            axis = 0)
+
+        truth2 = np.array(mu_list) > dipole_threshold
+        result = np.zeros(len(nmfreq), dtype = bool)
+        result[truth * truth2] = True # and operator
+
+        return result
+
+    return mode_identifier
+
 class MoleculeEnsemble:
     '''
     Construct object to represent molecules ensemble of the same 
@@ -20,10 +57,6 @@ class MoleculeEnsemble:
     + T (float): the temperature the molecular ensemble is at
     + gaussian_output_path (dict): dictionary of path that point to the gaussian file,
         from which the vibrational and energy data is read.
-    + active_mode_identifier (function): a python function that ACCEPT two 
-        arrays of normal mode frequencies (nmfreq) and dipole magnitude (mu_list), 
-        and RETURNS one array in which i-th element is True if the i-th mode 
-        (in the original frequency array) is dipole active and False otherwise 
     + maximum_sites (int): total number of sites that need to 
     Note: the data extract from gaussian_output_path is expected to be a dict
         with keys: 'energy', 'frequency', 'intensity', 'reduced_mass', 'dipole_strength',
@@ -32,13 +65,11 @@ class MoleculeEnsemble:
     '''
     def __init__(
         self, 
-        compositions, 
-        Lx, Ly, Lz, T,
-        gaussian_output_path, 
-        active_mode_identifier,
-        maximum_sites,
-        verbose = True, 
-        randomize = True
+        compositions, gaussian_output_path, 
+        Lx, Ly, Lz, T,maximum_sites,
+        active_frequency, frequency_span = 10, 
+        dipole_threshold = 10,
+        verbose = True, randomize = True
         ):
 
         self.T = T
@@ -59,6 +90,11 @@ class MoleculeEnsemble:
         self.maximum_sites = maximum_sites
 
         no_sites = 0
+        active_mode_identifier = active_mode_identifier_generator(
+            active_frequency = active_frequency, 
+            dipole_threshold = dipole_threshold, 
+            frequency_span = frequency_span
+        )
         for spec in self.compositions.keys():
             # read and convert data
             raw_data = read_gaussian_out(gaussian_output_path[spec])
@@ -205,7 +241,7 @@ class MoleculeEnsemble:
 
         return dark_parition_function
 
-    def get_lnQvib(self, species, T = None, all_modes_dark = True):
+    def get_lnQvib(self, species, all_modes_dark, T = None):
         """
         Calculate the vibrational partition function. 
         Args:
@@ -356,34 +392,6 @@ def all_mode_inactive(nmfreq, mu_list):
     """
     return np.zeros(len(nmfreq), dtype = bool)
 
-def active_mode_identifier_generator(
-    active_freq, mu_threshold = 10, freq_threshold = 1,
-    ):
-    """
-    Generator for 
-    """
-
-    def mode_identifier(nmfreq, mu_list):
-        nmfreq_ = np.tile(
-            np.array(nmfreq)[np.newaxis,:], (len(active_freq),1)
-            )
-
-        active_freq_ = np.tile(
-            np.array(active_freq)[:,np.newaxis], (1,len(nmfreq))
-            )
-
-        truth = np.any(
-            np.isclose(nmfreq_, active_freq_,atol = freq_threshold),
-            axis = 0)
-
-        truth2 = np.array(mu_list) > mu_threshold
-        result = np.zeros(len(nmfreq), dtype = bool)
-        result[truth * truth2] = True # and operator
-
-        return result
-
-    return mode_identifier
-
 if __name__ == '__main__':
     
     parser = argparse.ArgumentParser()
@@ -409,22 +417,19 @@ if __name__ == '__main__':
     T = 100;
     Lx = 100; Ly = 100; Lz = 100;
 
-    composition = {'B':5, 'I':5, 'BI':2}
+    composition = {'B':2, 'I':2, 'BI':2}
     gaussian_path_dict = {
         'B': args.path + '/benzenef.out',
         'I': args.path + '/iodine.out',
         'BI': args.path + '/bzcomplexf.out',
     }
 
-    modef = active_mode_identifier_generator(
-        active_freq = [3103,3110], mu_threshold = 10, freq_threshold = 2  
-    )
-    
     reaction = MoleculeEnsemble(
         compositions=composition, 
         Lx=Lx,Ly=Ly,Lz=Lz, T=T,
         gaussian_output_path=gaussian_path_dict,
-        active_mode_identifier = modef,
+        active_frequency = [3103,3111],
+        frequency_span = 3, dipole_threshold = 10,
         maximum_sites = 7,
         verbose = False,
         randomize = False,
@@ -434,9 +439,8 @@ if __name__ == '__main__':
     #print("I", reaction.get_lnQ_dark('I'))
     #print("BI", reaction.get_lnQ_dark('BI'))
 
-
     _, data = reaction.get_dipole_active_data()
-    print(data['dipole_moment'])
+    print(CONST.convert_wavenumber_cm(data['frequency']))
 
 
 

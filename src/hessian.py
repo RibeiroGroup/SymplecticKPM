@@ -4,7 +4,7 @@ import matplotlib.pyplot as plt
 
 def get(
     molecule, field, mode_function_val,
-    coupling_strength
+    coupling_strength, verbose = False
     ):
     """
     Get the Hessian matrix from the molecule and field
@@ -18,16 +18,20 @@ def get(
         method of MultimodeOpticalCavity object on the molecule
     + coupling_strength (float): additional coupling strength to be
         apply on the model. Use 1 if not dersired.
+    + verbose (bool): print stuff for debugging
     """
 
     # read dipole active data from molecule object
     g = coupling_strength
     _, moldata = molecule.get_dipole_active_data()
-    # it is always better to output a organize dict than 
-    # output multiple/ tuple of multiple stuff
+    # it is always better to output a organize dict than output tuple of miscellaneous stuff
     mu = moldata['dipole_moment']
     M = moldata['reduced_mass']
     omega = moldata['frequency']
+
+    if verbose:
+        print('{} molecules normal mode frequencies considered: with unique modes:'.format(len(omega)))
+        print(set(CONST.convert_wavenumber_cm(omega)))
 
     try:
         assert mode_function_val.shape == (field.n_modes * 2, molecule.maximum_sites, 3)
@@ -36,10 +40,16 @@ def get(
             (field.n_modes * 2, molecule.maximum_sites, 3),mode_function_val.shape)
             )
 
+    # get values of mode function at sites that are occupied
     mode_function_val = mode_function_val[:,:len(molecule.occupations),:]
+    # since each molecules may have more than one vibrational modes, the values of 
+    # mode function need to be repeated
+    # firstly, the number of normal modes at each sites need to be calculated
     repeat_sites = [np.sum(molecule.active_modes[occ]) for occ in molecule.occupations]
+    # and then repeat
     mode_function_val = np.repeat(mode_function_val, repeat_sites, axis = 1)
 
+    # confirm that box size of the MoleculeEnsemble object and the MultimodeOpticalCavity are the same
     assert molecule.box_dim[0] == field.box_dim[0]
     assert molecule.box_dim[1] == field.box_dim[1]
     assert molecule.box_dim[2] == field.box_dim[2]
@@ -120,6 +130,14 @@ def get(
     return Hess
 
 def getJ(hessian):
+    """
+    Get the J matrix which is:
+    | 0  I|
+    |-I  0|
+    Args:
+    + hessian (np.array): hessian matrix, though, only the shape of
+        the matrix is used
+    """
 
     assert len(hessian.shape)==2 and hessian.shape[0]==hessian.shape[1]
     assert hessian.shape[0] % 2 == 0
@@ -133,6 +151,9 @@ def getJ(hessian):
     return J
 
 def exact_williamson(hessian):
+    """
+    Using Williamson theorem on the Hessian matrix.
+    """
     eigval, _ = np.linalg.eig(hessian)
 
     try: assert np.all(eigval > 0) 
@@ -152,49 +173,61 @@ def exact_williamson(hessian):
     return omega
 
 if __name__ == '__main__':
+    import argparse
     import molecule as MOL
     import electromagnetic as EM
     import constant as CONST
 
+    parser = argparse.ArgumentParser()
+    parser.add_argument('gaussian_path', type = str)
+    parser.add_argument('--mol_name','-n', type = str)
+    parser.add_argument(
+        '--N', '-N', default = 100, type = int
+        )
+    parser.add_argument('-cavity_freq', '-c', type = float)
+    parser.add_argument('-mol_freq', '-m', type = float)
+    parser.add_argument('--figure_name', '-f', type = str)
+
+    args = parser.parse_args()
+
     ### TEMPERATURE AND SIMULATION BOX DIMENSIONS ###
-    cavity_freq = 2600 #1578.4198 #3100 #2596
-    Lz = np.pi / (CONST.convert_wavenumber(cavity_freq) / CONST.c)
-    Lx = 12e6 #Lz
-    Ly = 12e6 #10e6
+    # cavity_freq = 2600 if coupling @ 3111
+    Lz = np.pi / (CONST.convert_wavenumber(args.cavity_freq) / CONST.c)
+    Lx = 12e6
+    Ly = 12e6
     V = Lz * Lx * Ly
-    T = 120
 
     ### DEFINE COMPOSITIONS OF THE SYSTEM ###
-    N0 = 200
-    x = 0
-    compositions = {'B':N0 - x, 'I':N0 - x, 'BI':x}
+    N0 = args.N
+    compositions = {args.mol_name: args.N}
     gaussian_path_dict = {
-        'B': 'gaussian_output/benzenef.out',
-        'I': 'gaussian_output/iodine.out',
-        'BI': 'gaussian_output/bzcomplexf.out',
-
+        args.mol_name: args.gaussian_path
     }
     ### DEFINE DIPOLE ACTIVE SPECIES AND MODES ###
-    nm_active_freq = 3103 #1578.4198 #3103
     modef = MOL.active_mode_identifier_generator(
-        active_freq = [nm_active_freq], mu_threshold = 10, freq_threshold = 2  
+        active_freq = [args.mol_freq], freq_threshold = 2  
     )
 
     molecule = MOL.MoleculeEnsemble(
-        compositions = compositions, T=T, Lx=Lx, Ly=Ly, Lz=Lz, 
+        compositions = compositions, T=0, Lx=Lx, Ly=Ly, Lz=Lz, 
         active_mode_identifier = modef,
         gaussian_output_path = gaussian_path_dict, maximum_sites = N0
     )
+    print('Active molecular vibrational modes:', 
+        CONST.convert_wavenumber_cm(molecule.get_modes(args.mol_name,True)))
 
+    ### DEFINE CAVITY ###
+    n_kvec = int(args.N * len(molecule.get_modes(args.mol_name, True)) / 2 )
     cavity = EM.MultimodeOpticalCavity(
-        Lx=Lx, Ly=Ly, Lz=Lz, k_vector_int = np.array([[i,0,1] for i in range(200)])
+        Lx=Lx, Ly=Ly, Lz=Lz, k_vector_int = np.array([[i,0,1] for i in range(n_kvec)])
     )
 
     FR = cavity.eval_mode_function(molecule)
     hessian = get(
         molecule=molecule,field=cavity,
         mode_function_val = FR,
-        coupling_strength = 1e-1 / np.sqrt(molecule.get_molar())
+        coupling_strength = 1e-1 / np.sqrt(molecule.get_molar()),
+        verbose = True
         )
 
     omega = exact_williamson(hessian)
@@ -210,17 +243,13 @@ if __name__ == '__main__':
     field_omega = CONST.convert_wavenumber_cm(cavity.get_omega())
     ax.plot(np.arange(n), field_omega[:n], linestyle = 'dashdot')
 
-    ax.hlines(molecule.get_modes('B',True,True), 0, n, 
+    ax.hlines(molecule.get_modes(args.mol_name,True,True), 0, n, 
         linestyle = 'dotted', color = 'black')
 
-    fig.savefig('figure_avoided_crossing/test.jpeg',dpi = 600)
+    ax.set_xlabel('Eigenvalues indices')
+    ax.set_ylabel('Frequencies (1/cm)')
 
-    from toolbox.partition_function import betaAvib
-    betaApol = betaAvib(omega, T)
-    betaAbare = betaAvib(cavity.get_omega(), T) + betaAvib(molecule.get_modes('B',True), T) * N0
-
-    print(betaApol)
-    print(betaApol - betaAbare)
+    fig.savefig('figure_avoided_crossing/'+args.figure_name+'.jpeg',dpi = 600)
 
 
 
