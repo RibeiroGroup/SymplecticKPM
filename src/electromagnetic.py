@@ -2,6 +2,8 @@ import copy
 import numpy as np
 import constant as CONST
 
+from molecule import MoleculeEnsemble
+
 def repeat_x3(array):
     array = np.tile(
         array[:,np.newaxis], (1,3))
@@ -48,6 +50,25 @@ def cavity_single_mode_function(k, R):
 
     return fte, ftm
             
+def kvec_generator1(max_q, max_kz = 1):
+    kvec_list = []
+    # [kx, ky, 1]-type 
+    for k in range(max_kz):
+        for i in range(max_q):
+            for j in range(max_q):
+                kvec_list.append([i,j,1])
+
+    return np.array(kvec_list)
+
+def kvec_generator2(max_q, max_kz = 1):
+
+    kvec_list = []
+    for kz in range(1,max_kz+1):
+        kvec_list += [[i, 0, kz] for i in range(max_q)]
+        kvec_list += [[0, i, kz] for i in range(1, max_q)]
+
+    return np.array(kvec_list)
+
 class MultimodeOpticalCavity:
     """
     Note that the mirrors are assumed to placed along the z axis, the
@@ -61,13 +82,26 @@ class MultimodeOpticalCavity:
         + Lx, Ly, Lz (floats): dimensions of the box in x, y. and z directions
     """
     def __init__(
-        self, Lx, Ly, Lz, k_vector_int
+        self, Lx, Ly, Lz, 
+        k_vector_int = None, 
+        omega_cutoff = None, 
+        convert_omega_cutoff = True
         ):
 
         self.box_dim = np.array([Lx, Ly, Lz])
+        if omega_cutoff is not None:
+            assert isinstance(omega_cutoff,float) or isinstance(omega_cutoff,int)
+            if convert_omega_cutoff:
+                omega_cutoff = CONST.convert_wavenumber(omega_cutoff)
+
+        self.omega_cutoff = omega_cutoff
+
         self.calculate_kvector(k_vector_int, update = True)
 
     def calculate_kvector(self, k_vector_int, update = True):
+        """
+        Calculating the k-vectors from the list of integers k_vector_int
+        """
 
         k_vector = np.zeros(k_vector_int.shape)
 
@@ -82,14 +116,34 @@ class MultimodeOpticalCavity:
         return k_vector
 
     def update_kvector(self, k_vector):
-        self.k_vector = k_vector
+        omega = CONST.c * np.sqrt(
+            np.einsum('ki,ki->k', k_vector, k_vector) )
+
+        if self.omega_cutoff:
+            self.k_vector = k_vector[omega <= self.omega_cutoff]
+            self.omega = omega[omega <= self.omega_cutoff]
+        else:
+            self.k_vector = k_vector
+            self.omega = omega
+
+    def get_omega(self, repeat = True, in_cm = False):
+        omega = self.omega
+        if repeat:
+            omega  = np.repeat(omega, 2)
+        if in_cm:
+            omega = CONST.convert_wavenumber_cm(omega)
+        return omega
 
     def eval_mode_function(self, molecule, reshape = True):
         """
         Args:
         + molecule (MoleculeEnsemble object):
         """
-        R = molecule.sites
+        if isinstance(molecule, MoleculeEnsemble):
+            R = molecule.sites
+        elif isinstance(molecule, np.ndarray):
+            R = molecule 
+
         k_val = np.sqrt(np.einsum("ni,ni->n",self.k_vector,self.k_vector)) 
 
         # calculating in-plane wavevector kappa vector 
@@ -172,15 +226,6 @@ class MultimodeOpticalCavity:
 
         return f_r
 
-    def get_omega(self, repeat = True, in_cm = False):
-        omega = CONST.c * np.sqrt(
-            np.einsum('ki,ki->k', self.k_vector, self.k_vector) )
-        if repeat:
-            omega  = np.repeat(omega, 2)
-        if in_cm:
-            omega = CONST.convert_wavenumber_cm(omega)
-        return omega
-
     def get_hessian_diag(self):
         dqdq = (self.get_omega())**2
         dpdp = np.repeat(
@@ -189,15 +234,6 @@ class MultimodeOpticalCavity:
 
         return dqdq, dpdp
 
-def generate_kvector_int(max_q):
-    kvec_list = []
-    # [kx, ky, 1]-type 
-    for i in range(max_q):
-        for j in range(max_q):
-            kvec_list.append([i,j,1])
-
-    return np.array(kvec_list)
-
 #def stratify_kvec(max_q):
 
 if __name__ == '__main__':
@@ -205,34 +241,30 @@ if __name__ == '__main__':
     Benzene active modes: [0.01413824 0.01414164]
     Complex active modes: [0.01417095 0.01418425]
     """
-    print(
-        CONST.convert_wavenumber(np.array([3103, 3111]))
-        )
 
     Lz = np.pi * 1 / (0.01413824 / CONST.c)
-    Lx = Lz # 3000000
-    Ly = Lz # 3000000
+    Lx = 0.5e6
+    Ly = 0.5e6
 
-    k_vector_int = np.array([
-        [0, 0, 1], [1, 0, 1], [0, 1, 1], [1, 1, 1],
-        [2, 0, 1], [0, 2, 1], [2, 1, 1], [1, 2, 1],
-        [2, 2, 1],
-        [3, 0, 1], [0, 3, 1], [3, 1, 1], [1, 3, 1],
-        [3, 2, 1], [2, 3, 1], [3, 3, 1]
-    ])
+    k_vector_int = kvec_generator2(10,1)
+    print(k_vector_int.shape)
 
     field = MultimodeOpticalCavity(
-        Lx=Lx, Ly=Ly, Lz=Lz, k_vector_int=k_vector_int
+        Lx=Lx, Ly=Ly, Lz=Lz, k_vector_int=k_vector_int,
+        omega_cutoff = 3300,
         )
     k_vec = field.k_vector
+    print(k_vec.shape)
+    print(CONST.convert_wavenumber_cm(field.omega))
 
     np.random.seed(100)
     R = np.random.rand(1,3)
-    fr = field.eval_cavity_mode_function(R)
-    print(fr[6])
+    fr = field.eval_mode_function(R)
+    print(fr[2])
+    print(fr[3])
 
     print('___________')
-    fte,ftm = cavity_single_mode_function(k_vec[6], R)    
+    fte,ftm = cavity_single_mode_function(k_vec[1], R)    
     print(fte)
     print(ftm)
 

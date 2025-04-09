@@ -137,6 +137,8 @@ def getJ(hessian):
     Args:
     + hessian (np.array): hessian matrix, though, only the shape of
         the matrix is used
+    Returns:
+    + J (np.array): with the same shape as the Hessian
     """
 
     assert len(hessian.shape)==2 and hessian.shape[0]==hessian.shape[1]
@@ -153,6 +155,11 @@ def getJ(hessian):
 def exact_williamson(hessian):
     """
     Using Williamson theorem on the Hessian matrix.
+    Args:
+    + hessian (np.array):
+    Returns: 
+    + omega (np.array): normal modes frequnecies, expected
+        the array to be half the size of the hessian matrix
     """
     eigval, _ = np.linalg.eig(hessian)
 
@@ -168,6 +175,7 @@ def exact_williamson(hessian):
     omega = np.imag(omega)
 
     assert np.all(np.sort(omega[omega > 0]) == np.sort(-omega[omega < 0]))
+    assert omega.shape[0] == int(hessian.shape[0] / 2)
     omega = omega[omega > 0]
 
     return omega
@@ -204,13 +212,9 @@ if __name__ == '__main__':
         args.mol_name: args.gaussian_path
     }
     ### DEFINE DIPOLE ACTIVE SPECIES AND MODES ###
-    modef = MOL.active_mode_identifier_generator(
-        active_freq = [args.mol_freq], freq_threshold = 2  
-    )
-
     molecule = MOL.MoleculeEnsemble(
         compositions = compositions, T=0, Lx=Lx, Ly=Ly, Lz=Lz, 
-        active_mode_identifier = modef,
+        active_frequency = [args.mol_freq], dipole_threshold = 10, frequency_span = 2,
         gaussian_output_path = gaussian_path_dict, maximum_sites = N0
     )
     print('Active molecular vibrational modes:', 

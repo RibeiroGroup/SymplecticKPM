@@ -6,6 +6,15 @@ import constant as CONST
 
 from toolbox.partition_function import betaAvib
 
+class MoleculesInCavity:
+    def __init__(self, molecules, cavity, T, coupling_strength):
+        self.molecules = molecules
+        self.cavity = cavity
+        self.T = T
+        self.g = coupling_strength
+
+    def betaAD(self):
+
 class BenzeneIodineComplexationInCavity:
     """
     Class for representing the Benzene - Iodine Complex reaction
@@ -31,6 +40,11 @@ class BenzeneIodineComplexationInCavity:
         self.T = T
 
     def update_composition(self, composition):
+        """
+        Update the compositions for the reaction.
+        Args:
+        + composition (dict): same as the arg composition in MoleculeEnsemble
+        """
         self.molecule.update_composition()
 
     def get_outside_cavity_equi(self):
@@ -55,8 +69,14 @@ class BenzeneIodineComplexationInCavity:
     def betaAD(self, x, all_modes_dark):
         """
         Calculate beta * A with beta = 1/(k_B*T) and A is the Helmholtz energy
+        Args:
+        + x (int): number of benzene-iodine complexes, with self.N0-x is the number benzene
+            or iodine molecules.
+        + all_modes_dark (bool): True if all normal modes are inactive and will be included
+            in the "dark" Helmholtz energy
         """
-        
+        assert x <= self.N0 
+
         lnQ_B = self.molecule.get_lnQtre(species = 'B', return_mode = 'sum')\
                 + self.molecule.get_lnQvib(species = 'B', all_modes_dark = all_modes_dark) 
 
