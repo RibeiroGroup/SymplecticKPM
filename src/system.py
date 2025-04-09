@@ -4,7 +4,7 @@ import numpy as np
 import hessian as HESS
 import constant as CONST
 
-from toolbox.partition_function import betaAvib
+import statmech as STM
 
 class MoleculesInCavity:
     def __init__(self, molecules, cavity, T, coupling_strength):
@@ -14,6 +14,12 @@ class MoleculesInCavity:
         self.g = coupling_strength
 
     def betaAD(self):
+        
+    def betaAcavity(self):
+
+    def betaAvib_active(self):
+
+    def betaApol(self):
 
 class BenzeneIodineComplexationInCavity:
     """
@@ -86,11 +92,11 @@ class BenzeneIodineComplexationInCavity:
         lnQ_BI = self.molecule.get_lnQtre(species = 'BI', return_mode = 'sum')\
                 + self.molecule.get_lnQvib(species = 'BI', all_modes_dark = all_modes_dark)
 
-        A = -x * lnQ_BI + x * (lnQ_B + lnQ_I) 
-        A += x * np.log(x) + (self.N0 - x) * np.log((self.N0 - x)**2) + x
+        betaA = -x * lnQ_BI + x * (lnQ_B + lnQ_I) 
+        betaA += x * np.log(x) + (self.N0 - x) * np.log((self.N0 - x)**2) + x
         #A += N0 * (lnQ_B + lnQ_I) + 2 * N0
 
-        return A
+        return betaA
 
     def betaApol(self, x):
         self.molecule.update_composition(
@@ -104,7 +110,7 @@ class BenzeneIodineComplexationInCavity:
             )  
         omega = HESS.exact_williamson(hessian)
 
-        return betaAvib(omega, self.T)
+        return STM.betaAvib(omega, self.T)
 
     def betaA(self, x):
         return self.betaApol(x) + self.betaAD(x, all_modes_dark = False)
