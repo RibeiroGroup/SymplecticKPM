@@ -69,6 +69,14 @@ def kvec_generator2(max_q, max_kz = 1):
 
     return np.array(kvec_list)
 
+def kvec_generator3(max_q, max_kz = 1):
+
+    kvec_list = []
+    for kz in range(1,max_kz+1):
+        kvec_list += [[i, 0, kz] for i in range(max_q)]
+
+    return np.array(kvec_list)
+
 class MultimodeOpticalCavity:
     """
     Note that the mirrors are assumed to placed along the z axis, the

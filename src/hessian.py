@@ -175,9 +175,9 @@ def exact_williamson(hessian):
     omega = np.imag(omega)
 
     assert np.all(np.sort(omega[omega > 0]) == np.sort(-omega[omega < 0]))
-    assert omega.shape[0] == int(hessian.shape[0] / 2)
     omega = omega[omega > 0]
 
+    assert omega.shape[0] == int(hessian.shape[0] / 2)
     return omega
 
 if __name__ == '__main__':
@@ -188,12 +188,12 @@ if __name__ == '__main__':
 
     parser = argparse.ArgumentParser()
     parser.add_argument('gaussian_path', type = str)
-    parser.add_argument('--mol_name','-n', type = str)
+    parser.add_argument('--mol_name','-n', type = str, default = 'A')
     parser.add_argument(
         '--N', '-N', default = 100, type = int
         )
-    parser.add_argument('-cavity_freq', '-c', type = float)
-    parser.add_argument('-mol_freq', '-m', type = float)
+    parser.add_argument('--cavity_freq', '-c', type = float)
+    parser.add_argument('--mol_freq', '-m', type = float)
     parser.add_argument('--figure_name', '-f', type = str)
 
     args = parser.parse_args()

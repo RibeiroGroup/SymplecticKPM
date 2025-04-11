@@ -66,13 +66,12 @@ class MoleculeEnsemble:
     def __init__(
         self, 
         compositions, gaussian_output_path, 
-        Lx, Ly, Lz, T,maximum_sites,
+        Lx, Ly, Lz, maximum_sites,
         active_frequency, frequency_span = 10, 
         dipole_threshold = 10,
         verbose = True, randomize = True
         ):
 
-        self.T = T
         self.box_dim = np.array([Lx, Ly, Lz])
 
         # saving the compositions data
@@ -175,7 +174,7 @@ class MoleculeEnsemble:
         self.occupations = np.array(self.occupations)
 
     def get_lnQtre(
-        self, species, T = None, return_mode = 'array'
+        self, species, T , return_mode = 'array'
         ):
         """
         Caculating the natural logarithm of the translational, rotational, electronic 
@@ -183,7 +182,7 @@ class MoleculeEnsemble:
         - Args:
             + species (str): species whose parition function values are return in
                 atomic units
-            + T (float, optional): temperature, if None provided, used values objects
+            + T (float): temperature, if None provided, used values objects
                 T attributes
             + return_modes ('array' or 'dict'): change the returns, see below
         - Returns:
@@ -195,10 +194,6 @@ class MoleculeEnsemble:
             in order listed above
         + return_modes == 'sum: return a float which is the sum of TRE partition function
         """
-        if T is  None:
-            T = self.T
-        else:
-            assert T is float
         # define beta = (k_b*T)^-1
         beta = 1 / (CONST.Kb * T)
         data = self.data[species]
@@ -241,7 +236,7 @@ class MoleculeEnsemble:
 
         return dark_parition_function
 
-    def get_lnQvib(self, species, all_modes_dark, T = None):
+    def get_lnQvib(self, species, T, active):
         """
         Calculate the vibrational partition function. 
         Args:
@@ -252,20 +247,17 @@ class MoleculeEnsemble:
         + all_modes_dark (bool, optional): calculate the vibrational parition 
             function with all vibrational normal mode including inactive ones
         """
-        if T is  None:
-            T = self.T
-        else:
-            assert T is float
+        assert T is float
         # define beta = (k_b*T)^-1
         beta = 1 / (CONST.Kb * T)
         data = self.data[species]
 
-        if all_modes_dark == False:
-            omega = self.get_modes(active = False, species=species, raw_data = False)
-        elif all_modes_dark == True:
+        if isinstance(active, bool):
+            omega = self.get_modes(active = active, species=species, raw_data = False)
+        elif active is None:
             omega = data['frequency']
         else:
-            raise Exception
+            raise Exception("Expect active boolean, get ", type(active))
 
         q_vib = np.exp(-beta * omega / 2) / (1 - np.exp(-beta * omega))
         lnq_vib = np.sum(np.log(q_vib))
@@ -277,7 +269,8 @@ class MoleculeEnsemble:
         Return raw or converted frequencies and dipole moment of dipole-active
         or -inactive vibrational modes.
         Args:
-            + active (bool):
+            + active (bool or None): True to get dipole active modes, False for 
+                dipole inactive mode, and None to get all modes
             + raw_data (bool, default False):
         Returns:
             + frequency (np.array): shape N for modes that are either bright or dark,
@@ -293,11 +286,14 @@ class MoleculeEnsemble:
 
         modes = self.active_modes[species]
 
-        if active == False: modes = ~modes
-        elif active == True: pass
-        else: raise Exception("Only True or False for active arg")
+        if active == False: 
+            return np.array(data['frequency'][~modes])
+        elif active == True: 
+            return np.array(data['frequency'][modes])
+        elif active == None: 
+            return np.array(data['frequency'])
+        else: raise Exception("Only True, False, or None for active arg")
 
-        return np.array(data['frequency'][modes])
 
     def get_dipole_active_data(self):
         """
@@ -424,7 +420,7 @@ if __name__ == '__main__':
         'BI': args.path + '/bzcomplexf.out',
     }
 
-    reaction = MoleculeEnsemble(
+    molecules = MoleculeEnsemble(
         compositions=composition, 
         Lx=Lx,Ly=Ly,Lz=Lz, T=T,
         gaussian_output_path=gaussian_path_dict,
@@ -439,7 +435,7 @@ if __name__ == '__main__':
     #print("I", reaction.get_lnQ_dark('I'))
     #print("BI", reaction.get_lnQ_dark('BI'))
 
-    _, data = reaction.get_dipole_active_data()
+    _, data = molecules.get_dipole_active_data()
     print(CONST.convert_wavenumber_cm(data['frequency']))
 
 

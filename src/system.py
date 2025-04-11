@@ -1,25 +1,89 @@
 from tqdm import tqdm
 import numpy as np
 
+from molecule import MoleculeEnsemble
+import electromagnetic as EM
 import hessian as HESS
 import constant as CONST
 
 import statmech as STM
 
 class MoleculesInCavity:
-    def __init__(self, molecules, cavity, T, coupling_strength):
+    def __init__(
+        self, molecules, cavity, T, coupling_strength
+        ):
+        try:
+            assert len(molecules.active_species) == 1
+        except AssertionError:
+            raise Exception(
+                'Expect exactly one active species in the MoleculeEnsemble, receive {}'.format(
+                    len(molecules.active_species)))
+
+        self.T = T
+
         self.molecules = molecules
+        self.species = molecules.active_species[0]
+
         self.cavity = cavity
         self.T = T
         self.g = coupling_strength
 
-    def betaAD(self):
-        
-    def betaAcavity(self):
+        self.mode_function_val = self.cavity.eval_mode_function(self.molecules)
 
-    def betaAvib_active(self):
+    def betaAdark(self, all_modes_dark):
+        """
+        """
+        lnQ_tre = self.molecules.get_lnQtre(
+            self.species, T=self.T, return_mode = 'sum'
+            )
+
+        lnQ_vib = self.molecules.get_lnQvib(
+            self.species, active = False, T=self.T
+            )
+
+        return -(lnQ_tre + lnQ_vib)
+        
+    def get_active_vib_omega(self):
+        omega = self.molecules.get_modes(
+            species = self.species,
+            active = True
+            )
+        omega = np.tile(
+            omega, self.molecules.compositions[self.species]
+            )
+
+        return omega
+
+    def betaAactive_vib(self):
+        omega = self.get_active_vib_omega()
+        lnQ_vib = STM.lnQvib(omega, self.T)
+        return -lnQ_vib
+
+    def get_cavity_omega(self):
+        omega = self.cavity.get_omega(repeat = True)
+        return omega
+
+    def betaAcavity(self):
+        omega = self.get_cavity_omega()
+        return -STM.lnQvib(omega, self.T)
+
+    def get_pol_omega(self):
+        hessian = HESS.get(
+            molecule = self.molecules, field = self.cavity,
+            coupling_strength = self.g, 
+            mode_function_val = self.mode_function_val
+        )
+
+        omega = HESS.exact_williamson(hessian)
+
+        return omega
 
     def betaApol(self):
+
+        omega = self.get_pol_omega()
+        lnQpol = STM.lnQvib(omega, self.T)
+
+        return -lnQpol
 
 class BenzeneIodineComplexationInCavity:
     """
@@ -137,14 +201,105 @@ class BenzeneIodineComplexationInCavity:
     #def GDscan(self, x, lr_list = [0.2, 0.15, 0.1, 0.05]):
 
 
+if __name__ == '__main__':
+    import argparse
+    import matplotlib.pyplot as plt
 
+    parser = argparse.ArgumentParser()
+    #parser.add_argument('gaussian_path', type = str)
+    #parser.add_argument('--mol_name','-n', type = str, default = 'A')
+    #parser.add_argument(
+    #    '--N', '-N', default = 100, type = int
+    #    )
+    #parser.add_argument('--cavity_freq', '-c', type = float)
+    #parser.add_argument('--mol_freq', '-m', type = float)
+    parser.add_argument('--figure_name', '-f', type = str)
 
+    args = parser.parse_args()
+    species = "B"
+    N0 = 200
+    T = 298
+    path = 'benzenef.out'
 
+    cavity_freq = 3103
+    mol_freq = 3103
+    Lz = np.pi / (CONST.convert_wavenumber(cavity_freq) / CONST.c)
+    Lx = 50e5
+    Ly = 50e5
+    V = Lz * Lx * Ly
 
+    molecules = MoleculeEnsemble(
+        compositions = {species :N0}, Lx = Lx, Ly = Ly, Lz = Lz,
+        gaussian_output_path = {species: "gaussian_output/" + path},
+        active_frequency = [mol_freq], frequency_span = 2, maximum_sites = N0,
+        verbose = False
+    )
 
+    cavity = EM.MultimodeOpticalCavity(
+        Lx=Lx, Ly=Ly, Lz=Lz,
+        k_vector_int = EM.kvec_generator3(max_q = N0, max_kz = 1)
+    )
 
+    system = MoleculesInCavity(
+        molecules = molecules, cavity = cavity, T = T,
+        coupling_strength = 1e-1 / np.sqrt(molecules.get_molar())
+    )
+    
+    #############################
+    ### PLOT AVOIDED CROSSING ### 
+    #############################
+    omega = np.sort(system.get_pol_omega())
+    n = int(len(omega) / 2)
 
+    LP_omega = omega[:n]
+    UP_omega = omega[n:]
 
+    field_omega = system.get_cavity_omega()
+    mol_omega = system.get_active_vib_omega()
 
+    fig,ax = plt.subplots()
+
+    ax.plot(np.arange(n), CONST.convert_wavenumber_cm(LP_omega))
+    ax.plot(np.arange(n), CONST.convert_wavenumber_cm(UP_omega))
+
+    ax.plot(
+        np.arange(n), CONST.convert_wavenumber_cm(field_omega[:n]), 
+        linestyle = 'dashdot')
+
+    ax.hlines(
+        CONST.convert_wavenumber_cm(mol_omega), 
+        0, n, linestyle = 'dotted', color = 'black')
+
+    ax.set_xlabel('Eigenvalues indices')
+    ax.set_ylabel('Frequencies (1/cm)')
+
+    fig.savefig('figure_avoided_crossing/'+args.figure_name+'.jpeg',dpi = 600)
+
+    ###########################
+    ### PLOT THERMODYNAMICS ###
+    ###########################
+    betaApol = np.sort(system.betaApol())
+
+    bare_omega = np.sort(np.hstack([system.betaAcavity(), system.betaAactive_vib()]))
+    deltaA = betaApol - bare_omega
+
+    fig, ax = plt.subplots(2, figsize = (6,8))
+    ax[0].plot(np.arange(n), betaApol[:n])
+    ax[0].plot(np.arange(n), betaApol[n:])
+
+    ax[0].plot(np.arange(n), system.betaAcavity(), linestyle = 'dashdot')
+
+    ax[0].hlines(
+        system.betaAactive_vib(),
+        0, n, linestyle = 'dotted', color = 'black')
+
+    ax[1].plot(np.arange(n), deltaA[:n])
+    ax[1].plot(np.arange(n), deltaA[n:])
+    ax[1].plot(np.arange(n), deltaA[:n] + deltaA[n:])
+    ax[1].hlines(0, 0, n, linestyles = 'dotted')
+    
+    print(np.sum(deltaA))
+
+    fig.savefig('figure_thermodynamics/'+args.figure_name+'.jpeg', dpi=600)
 
 
