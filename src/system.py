@@ -9,6 +9,9 @@ import constant as CONST
 import statmech as STM
 
 class MoleculesInCavity:
+    """
+    Class for molecule in the cavity
+    """
     def __init__(
         self, molecules, cavity, T, coupling_strength
         ):
@@ -84,6 +87,19 @@ class MoleculesInCavity:
         lnQpol = STM.lnQvib(omega, self.T)
 
         return -lnQpol
+
+    def delta_betaA(self, shuffle = False, random_seed = None):
+        if shuffle: self.molecules.sample(random_seed)
+
+        betaApol = self.betaApol()
+
+        bare_omega = np.sort(
+            np.hstack([self.betaAcavity(), 
+                       self.betaAactive_vib()])
+                       )
+        deltaA = np.sum(betaApol - bare_omega)
+
+        return deltaA
 
 class BenzeneIodineComplexationInCavity:
     """

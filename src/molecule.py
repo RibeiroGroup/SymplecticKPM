@@ -69,7 +69,7 @@ class MoleculeEnsemble:
         Lx, Ly, Lz, maximum_sites,
         active_frequency, frequency_span = 10, 
         dipole_threshold = 10,
-        verbose = True, randomize = True
+        verbose = True, randomize = True, seed = None
         ):
 
         self.box_dim = np.array([Lx, Ly, Lz])
@@ -113,12 +113,7 @@ class MoleculeEnsemble:
                 self.active_species.append(spec)
 
         if randomize == True:
-            self.sites = np.hstack([
-                np.random.uniform(low=0,high=Lx,size=(self.maximum_sites,1)),
-                np.random.uniform(low=0,high=Ly,size=(self.maximum_sites,1)),
-                np.random.uniform(low=0,high=Lz,size=(self.maximum_sites,1)),
-                ])
-            self.rotation_matrices = sample_rotation_matrix_householder(self.maximum_sites)
+            self.sample(seed = seed)
         else:
             self.sites = np.zeros((self.maximum_sites, 3))
             self.rotation_matrices = np.tile(
@@ -148,6 +143,15 @@ class MoleculeEnsemble:
         molar = len(self.occupations) / V
         molar = molar / ((10 * CONST.a0)**3 * 6.02e23)
         return molar
+
+    def sample(self, seed = None):
+        if seed: np.random.seed(seed)
+        self.sites = np.hstack([
+            np.random.uniform(low=0,high=self.box_dim[0],size=(self.maximum_sites,1)),
+            np.random.uniform(low=0,high=self.box_dim[1],size=(self.maximum_sites,1)),
+            np.random.uniform(low=0,high=self.box_dim[2],size=(self.maximum_sites,1)),
+            ])
+        self.rotation_matrices = sample_rotation_matrix_householder(self.maximum_sites)
 
     def update_composition(self, compositions):
         """

@@ -1,6 +1,9 @@
 import copy
 import numpy as np
 import matplotlib.pyplot as plt
+"""
+Scripts for calculating the Hessian matrix from 
+"""
 
 def get(
     molecule, field, mode_function_val,
