@@ -251,7 +251,6 @@ class MoleculeEnsemble:
         + all_modes_dark (bool, optional): calculate the vibrational parition 
             function with all vibrational normal mode including inactive ones
         """
-        assert T is float
         # define beta = (k_b*T)^-1
         beta = 1 / (CONST.Kb * T)
         data = self.data[species]

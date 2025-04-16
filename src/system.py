@@ -140,19 +140,19 @@ class BenzeneIodineComplexationInCavity:
 
     def equilibrium_constant(self):
         
-        lnQ_B = self.molecule.get_lnQtre(species = 'B', return_mode = 'sum')\
-                + self.molecule.get_lnQvib(species = 'B', all_modes_dark = True) 
+        lnQ_B = self.molecule.get_lnQtre(species = 'B', T = self.T, return_mode = 'sum')\
+                + self.molecule.get_lnQvib(species = 'B', T = self.T, active = None) 
 
-        lnQ_I = self.molecule.get_lnQtre(species = 'I', return_mode = 'sum')\
-                + self.molecule.get_lnQvib(species = 'I', all_modes_dark = True)
+        lnQ_I = self.molecule.get_lnQtre(species = 'I', T = self.T, return_mode = 'sum')\
+                + self.molecule.get_lnQvib(species = 'I', T = self.T, active = None) 
 
-        lnQ_BI = self.molecule.get_lnQtre(species = 'BI', return_mode = 'sum')\
-                + self.molecule.get_lnQvib(species = 'BI', all_modes_dark = True)
+        lnQ_BI = self.molecule.get_lnQtre(species = 'BI', T = self.T, return_mode = 'sum')\
+                + self.molecule.get_lnQvib(species = 'BI', T = self.T, active = None) 
 
         K = np.exp(lnQ_BI - lnQ_B - lnQ_I)
         return K
 
-    def betaAD(self, x, all_modes_dark):
+    def betaAD(self, x, outside_cavity = False):
         """
         Calculate beta * A with beta = 1/(k_B*T) and A is the Helmholtz energy
         Args:
@@ -161,16 +161,20 @@ class BenzeneIodineComplexationInCavity:
         + all_modes_dark (bool): True if all normal modes are inactive and will be included
             in the "dark" Helmholtz energy
         """
-        assert x <= self.N0 
+        assert np.all(x <= self.N0)
+        if outside_cavity:
+            active = None
+        else:
+            active = False
 
-        lnQ_B = self.molecule.get_lnQtre(species = 'B', return_mode = 'sum')\
-                + self.molecule.get_lnQvib(species = 'B', all_modes_dark = all_modes_dark) 
+        lnQ_B = self.molecule.get_lnQtre(species = 'B', T = self.T, return_mode = 'sum')\
+                + self.molecule.get_lnQvib(species = 'B', T = self.T, active = active)
 
-        lnQ_I = self.molecule.get_lnQtre(species = 'I', return_mode = 'sum')\
-                + self.molecule.get_lnQvib(species = 'I', all_modes_dark = all_modes_dark)
+        lnQ_I = self.molecule.get_lnQtre(species = 'I', T = self.T, return_mode = 'sum')\
+                + self.molecule.get_lnQvib(species = 'I', T = self.T, active = active)
 
-        lnQ_BI = self.molecule.get_lnQtre(species = 'BI', return_mode = 'sum')\
-                + self.molecule.get_lnQvib(species = 'BI', all_modes_dark = all_modes_dark)
+        lnQ_BI = self.molecule.get_lnQtre(species = 'BI', T = self.T, return_mode = 'sum')\
+                + self.molecule.get_lnQvib(species = 'BI', T = self.T,active = active)
 
         betaA = -x * lnQ_BI + x * (lnQ_B + lnQ_I) 
         betaA += x * np.log(x) + (self.N0 - x) * np.log((self.N0 - x)**2) + x
@@ -208,7 +212,7 @@ class BenzeneIodineComplexationInCavity:
         for i, x in tqdm(enumerate(X)):
             bApol.append(self.betaApol(x))
 
-        betaAd_list = self.betaAD(X, all_modes_dark = False)
+        betaAd_list = self.betaAD(X)
 
         total_bA = betaAd_list + np.array(bApol)
 
