@@ -17,20 +17,3 @@ def lnQvib(omega, T):
     lnq_vib = np.log(q_vib)
     return lnq_vib
 
-def betaAvib(omega, T):
-    """
-    Calculate A_vib and A_vib is the Helmholtz energy of the Quantum 
-    Harmonic Oscillators (QHO).
-    Args:
-    + omega (np.array of float): array of frequencies of QHO in a.u.
-    + T (float): temperature
-    Returns:
-    + float: the total Helmholtz energy
-    """
-    return -np.sum(lnQvib(omega, T))
-
-def Evib(omega, T):
-    beta = 1 / (CONST.Kb * T)
-
-    E = (omega / 2) * (1 / np.tanh(beta * omega / 2))
-    return np.sum(E)

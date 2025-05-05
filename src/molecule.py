@@ -87,8 +87,7 @@ class MoleculeEnsemble:
         # or products occupied sites are randomly generated before hand and 
         # fixed throughout the simulation in order to reduce the computation of mode function
         self.maximum_sites = maximum_sites
-
-        no_sites = 0
+ 
         active_mode_identifier = active_mode_identifier_generator(
             active_frequency = active_frequency, 
             dipole_threshold = dipole_threshold, 
@@ -107,6 +106,7 @@ class MoleculeEnsemble:
                     nmfreq = raw_data['frequency'],
                     mu_list = raw_data['dipole_strength']
                     )
+            # keep track of chemical species with active normal modes
             self.active_modes.update({spec: active_modes})
             # register if the species is dipole active
             if np.any(active_modes):
@@ -177,8 +177,8 @@ class MoleculeEnsemble:
         assert len(self.occupations) <= self.maximum_sites
         self.occupations = np.array(self.occupations)
 
-    def get_lnQtre(
-        self, species, T , return_mode = 'array'
+    def lnQ(
+        self, species, T , return_mode = 'sum'
         ):
         """
         Caculating the natural logarithm of the translational, rotational, electronic 
@@ -230,17 +230,13 @@ class MoleculeEnsemble:
                 'eletronic':lnq_el, 'translation':lnq_trans, 
                 'rotation':lnq_rot
                 }
-        elif return_mode == 'array':
-            dark_parition_function = np.array([
-                lnq_el, lnq_trans, lnq_rot
-                ])
         elif return_mode == 'sum':
             dark_parition_function = lnq_el + lnq_trans + lnq_rot
         else: raise Exception("return_modes")
 
         return dark_parition_function
 
-    def get_lnQvib(self, species, T, active):
+    def lnQvib(self, species, T, vib_type):
         """
         Calculate the vibrational partition function. 
         Args:
@@ -255,19 +251,14 @@ class MoleculeEnsemble:
         beta = 1 / (CONST.Kb * T)
         data = self.data[species]
 
-        if isinstance(active, bool):
-            omega = self.get_modes(active = active, species=species, raw_data = False)
-        elif active is None:
-            omega = data['frequency']
-        else:
-            raise Exception("Expect active boolean, get ", type(active))
+        omega = self.get_modes(species=species, vib_type = vib_type, raw_data = False)
 
         q_vib = np.exp(-beta * omega / 2) / (1 - np.exp(-beta * omega))
         lnq_vib = np.sum(np.log(q_vib))
 
         return lnq_vib
 
-    def get_modes(self, species, active, raw_data = False):
+    def get_modes(self, species, vib_type, raw_data = False):
         """
         Return raw or converted frequencies and dipole moment of dipole-active
         or -inactive vibrational modes.
@@ -289,14 +280,15 @@ class MoleculeEnsemble:
 
         modes = self.active_modes[species]
 
-        if active == False: 
+        if vib_type == 'inactive':
             return np.array(data['frequency'][~modes])
-        elif active == True: 
+        elif vib_type == 'active': 
             return np.array(data['frequency'][modes])
-        elif active == None: 
+        elif vib_type == 'all': 
             return np.array(data['frequency'])
-        else: raise Exception("Only True, False, or None for active arg")
-
+        else: raise Exception("MoleculeEnsemble.get_modes expect 'active', 'inactive', and 'all', receive: ", 
+            vib_type
+            )
 
     def get_dipole_active_data(self):
         """
@@ -394,7 +386,6 @@ def all_mode_inactive(nmfreq, mu_list):
 if __name__ == '__main__':
     
     parser = argparse.ArgumentParser()
-    parser.add_argument('path')
     parser.add_argument('--test_rot_mat', default = False)
 
     args = parser.parse_args()
@@ -418,14 +409,14 @@ if __name__ == '__main__':
 
     composition = {'B':2, 'I':2, 'BI':2}
     gaussian_path_dict = {
-        'B': args.path + '/benzenef.out',
-        'I': args.path + '/iodine.out',
-        'BI': args.path + '/bzcomplexf.out',
+        'B': 'gaussian_output/benzenef.out',
+        'I': 'gaussian_output/iodine.out',
+        'BI': 'gaussian_output/bzcomplexf.out',
     }
 
     molecules = MoleculeEnsemble(
         compositions=composition, 
-        Lx=Lx,Ly=Ly,Lz=Lz, T=T,
+        Lx=Lx,Ly=Ly,Lz=Lz,
         gaussian_output_path=gaussian_path_dict,
         active_frequency = [3103,3111],
         frequency_span = 3, dipole_threshold = 10,
@@ -434,13 +425,13 @@ if __name__ == '__main__':
         randomize = False,
     )
 
-    #print("B", reaction.get_lnQ_dark('B'))
-    #print("I", reaction.get_lnQ_dark('I'))
-    #print("BI", reaction.get_lnQ_dark('BI'))
-
     _, data = molecules.get_dipole_active_data()
     print(CONST.convert_wavenumber_cm(data['frequency']))
 
+    print(molecules.lnQ('B',T = T))
+    print(molecules.lnQvib('B',T = T, vib_type = 'active'))
+    print(molecules.lnQvib('B',T = T, vib_type = 'inactive'))
+    print(molecules.lnQvib('B',T = T, vib_type = 'all'))
 
 
 

@@ -5,9 +5,12 @@ import matplotlib.pyplot as plt
 Scripts for calculating the Hessian matrix from 
 """
 
-def get(
-    molecule, field, mode_function_val,
-    coupling_strength, verbose = False
+def compute_hessian(
+    molecule, field, 
+    mode_function_val,
+    coupling_strength, 
+    dipole_interaction = False,
+    verbose = False
     ):
     """
     Get the Hessian matrix from the molecule and field
@@ -88,13 +91,25 @@ def get(
     # (with . is dot product, * is multiply, and F* is c.c. of F)
     mu_dot_F = np.einsum('nj,knj->nk',mu,mode_function_val)
     mu_dot_Fs = np.einsum('nj,knj->nk',mu,np.conjugate(mode_function_val))
-    mu_dot_F2 = 2 * np.real(
-        np.einsum('nk,mk->nm', mu_dot_F, mu_dot_Fs))
 
-    DSE = mmww * g**2 * mu_dot_F2 / V
+    if dipole_interaction == True:
+        mu_dot_F2 = 2 * np.real(
+            np.einsum('nk,mk->nm', mu_dot_F, mu_dot_Fs))
 
-    # the diagonal of DSE has an additional factor of 2 due to derivative of q^2
-    np.fill_diagonal(DSE, 2 * np.diag(DSE))
+        DSE = mmww * g**2 * mu_dot_F2 / V
+
+        # the diagonal of DSE has an additional factor of 2 due to derivative of q^2
+        np.fill_diagonal(DSE, 2 * np.diag(DSE))
+
+    elif dipole_interaction == False:
+        mu_dot_F2 = 2 * np.real(
+            np.einsum('nk,nk->n', mu_dot_F, mu_dot_Fs))
+
+        DSE = mmww * g**2 * mu_dot_F2 / V
+        DSE = np.diag(2 * DSE)
+
+    else:
+        raise Exception('Expect argument for dipole_interaction to be boolean')
 
     ########################################
     ### CALCULATE THE Q_F - Q_k COUPLING ###
@@ -183,6 +198,20 @@ def exact_williamson(hessian):
     assert omega.shape[0] == int(hessian.shape[0] / 2)
     return omega
 
+def compute_exact_polariton_frequency(
+    molecule, field, 
+    mode_function_val,
+    coupling_strength, 
+    dipole_interaction = False):
+
+    hessian = compute_hessian(
+        molecule, field, mode_function_val,
+        coupling_strength, dipole_interaction)
+
+    freq = exact_williamson(hessian)
+
+    return freq
+
 if __name__ == '__main__':
     import argparse
     import molecule as MOL
@@ -197,15 +226,18 @@ if __name__ == '__main__':
         )
     parser.add_argument('--cavity_freq', '-c', type = float)
     parser.add_argument('--mol_freq', '-m', type = float)
-    parser.add_argument('--figure_name', '-f', type = str)
+    parser.add_argument(
+        '--figure_name', '-f', type = str,
+        default = 'test'
+        )
 
     args = parser.parse_args()
 
     ### TEMPERATURE AND SIMULATION BOX DIMENSIONS ###
     # cavity_freq = 2600 if coupling @ 3111
     Lz = np.pi / (CONST.convert_wavenumber(args.cavity_freq) / CONST.c)
-    Lx = 12e6
-    Ly = 12e6
+    Lx = 5e6
+    Ly = 5e6
     V = Lz * Lx * Ly
 
     ### DEFINE COMPOSITIONS OF THE SYSTEM ###
@@ -216,28 +248,27 @@ if __name__ == '__main__':
     }
     ### DEFINE DIPOLE ACTIVE SPECIES AND MODES ###
     molecule = MOL.MoleculeEnsemble(
-        compositions = compositions, T=0, Lx=Lx, Ly=Ly, Lz=Lz, 
+        compositions = compositions, Lx=Lx, Ly=Ly, Lz=Lz, 
         active_frequency = [args.mol_freq], dipole_threshold = 10, frequency_span = 2,
         gaussian_output_path = gaussian_path_dict, maximum_sites = N0
     )
     print('Active molecular vibrational modes:', 
-        CONST.convert_wavenumber_cm(molecule.get_modes(args.mol_name,True)))
+        CONST.convert_wavenumber_cm(molecule.get_modes(args.mol_name,'active')))
 
     ### DEFINE CAVITY ###
-    n_kvec = int(args.N * len(molecule.get_modes(args.mol_name, True)) / 2 )
+    n_kvec = int(args.N * len(molecule.get_modes(args.mol_name, 'active')) / 2 )
     cavity = EM.MultimodeOpticalCavity(
         Lx=Lx, Ly=Ly, Lz=Lz, k_vector_int = np.array([[i,0,1] for i in range(n_kvec)])
     )
 
+    # evaluate the mode function  
     FR = cavity.eval_mode_function(molecule)
-    hessian = get(
+    omega = compute_exact_polariton_frequency(
         molecule=molecule,field=cavity,
         mode_function_val = FR,
         coupling_strength = 1e-1 / np.sqrt(molecule.get_molar()),
-        verbose = True
+        dipole_interaction = False
         )
-
-    omega = exact_williamson(hessian)
 
     fig,ax = plt.subplots()
 
@@ -250,7 +281,7 @@ if __name__ == '__main__':
     field_omega = CONST.convert_wavenumber_cm(cavity.get_omega())
     ax.plot(np.arange(n), field_omega[:n], linestyle = 'dashdot')
 
-    ax.hlines(molecule.get_modes(args.mol_name,True,True), 0, n, 
+    ax.hlines(molecule.get_modes(args.mol_name,vib_type = 'active',raw_data = True), 0, n, 
         linestyle = 'dotted', color = 'black')
 
     ax.set_xlabel('Eigenvalues indices')
