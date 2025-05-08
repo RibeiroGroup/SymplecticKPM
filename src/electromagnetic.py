@@ -151,6 +151,8 @@ class MultimodeOpticalCavity:
             R = molecule.sites
         elif isinstance(molecule, np.ndarray):
             R = molecule 
+        else: 
+            raise Exception("Expect molecule is np.ndarray or MoleculeEnsemble, receive: ", type(molecule))
 
         k_val = np.sqrt(np.einsum("ni,ni->n",self.k_vector,self.k_vector)) 
 

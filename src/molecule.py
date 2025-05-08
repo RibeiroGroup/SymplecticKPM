@@ -308,9 +308,11 @@ class MoleculeEnsemble:
         dipole_list = []
         omega_list = []
         red_mass_list = []
-        metadata = []
+        spec_list = []
+        sites_idx = []
 
         # iterate over all species with dipole active vibrational modes
+        idx_start = 0
         for spec in self.active_species:
             N = self.compositions[spec]
             if N == 0: continue
@@ -318,12 +320,17 @@ class MoleculeEnsemble:
             # get index of active dipole modes
             mode_idx = self.active_modes[spec]
 
-            nmfreqs = self.raw_data[spec]['frequency'][mode_idx]
-            metadata += [[spec, f] for f in nmfreqs] * N
-
             # get the dipole moment of the active mode index
             # shape M x 3
             trans_dipole = self.data[spec]['dipole_moment'][mode_idx]
+
+            # generate a index that label each data point with index of the site that 
+            # the molecule occupy
+            spec_list += [spec] * N
+            sites_idx_ = np.arange(idx_start, idx_start + N)
+            idx_start = sites_idx_[-1]
+            sites_idx_ = np.repeat(sites_idx_, trans_dipole.shape[0])
+            sites_idx += list(sites_idx_)
 
             # tile for the number of molecules of that species
             # shape N x M x 3
@@ -353,7 +360,7 @@ class MoleculeEnsemble:
             'reduced_mass':     np.array(red_mass_list),
             'frequency':        np.array(omega_list)
             }
-        return metadata, result
+        return sites_idx, result
 
     def get_hessian_diag(self):
         """

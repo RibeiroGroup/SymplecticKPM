@@ -84,8 +84,6 @@ def compute_hessian(
     ### CALCULATE DIPOLE INTERACTION TERM ###
     #########################################
     M_omega = M * omega
-    # calculate sqrt(m_{iF}m_{jG} omega_{iF}omega_{jG})
-    mmww = np.sqrt(np.einsum('n,m->nm',M_omega, M_omega))
 
     # mu_iF.F(R_F) * mu_jG.F*(R_G) + c.c. = 2 * Real[mu_iF.F(R_F) * mu_jG.F*(R_G)] 
     # (with . is dot product, * is multiply, and F* is c.c. of F)
@@ -96,6 +94,8 @@ def compute_hessian(
         mu_dot_F2 = 2 * np.real(
             np.einsum('nk,mk->nm', mu_dot_F, mu_dot_Fs))
 
+        # calculate sqrt(m_{iF}m_{jG} omega_{iF}omega_{jG})
+        mmww = np.sqrt(np.einsum('n,m->nm',M_omega, M_omega))
         DSE = mmww * g**2 * mu_dot_F2 / V
 
         # the diagonal of DSE has an additional factor of 2 due to derivative of q^2
@@ -105,6 +105,7 @@ def compute_hessian(
         mu_dot_F2 = 2 * np.real(
             np.einsum('nk,nk->n', mu_dot_F, mu_dot_Fs))
 
+        mmww = M_omega
         DSE = mmww * g**2 * mu_dot_F2 / V
         DSE = np.diag(2 * DSE)
 
