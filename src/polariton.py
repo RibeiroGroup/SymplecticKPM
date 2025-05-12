@@ -171,6 +171,17 @@ def getJ(hessian):
 
     return J
 
+def getJH(hessian):
+    n = int(hessian.shape[0] / 2)
+
+    JH_ = np.zeros(hessian.shape)
+    JH_[:n,:n] =  hessian[n:,:n] #
+    JH_[n:,n:] = -hessian[:n,n:] #
+    JH_[n:,:n] = -hessian[:n,:n]
+    JH_[:n,n:] =  hessian[n:,n:]
+
+    return JH_
+
 def exact_williamson(hessian):
     """
     Using Williamson theorem on the Hessian matrix.
