@@ -106,10 +106,18 @@ class MultimodeOpticalCavity:
 
         self.calculate_kvector(k_vector_int, update = True)
 
-    def calculate_kvector(self, k_vector_int, update = True):
+    def calculate_kvector(self, k_vector_int, update = True, update_box_dim = None):
         """
         Calculating the k-vectors from the list of integers k_vector_int
         """
+
+        if isinstance(update_box_dim, np.ndarray):
+            assert len(update_box_dim) == 3
+            self.box_dim = update_box_dim
+        elif update_box_dim is None or update_box_dim is False:
+            pass
+        else:
+            raise Exception("Expect update_box_dim to be None, False, or np.ndarray, not ", type(update_box_dim))
 
         k_vector = np.zeros(k_vector_int.shape)
 
@@ -121,7 +129,8 @@ class MultimodeOpticalCavity:
             self.update_kvector(k_vector)
             self.n_modes = self.k_vector.shape[0]
 
-        return k_vector
+        else:
+            return k_vector
 
     def update_kvector(self, k_vector):
         omega = CONST.c * np.sqrt(

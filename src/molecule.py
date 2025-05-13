@@ -258,7 +258,7 @@ class MoleculeEnsemble:
 
         return lnq_vib
 
-    def get_modes(self, species, vib_type, raw_data = False):
+    def get_modes(self, species, vib_type, raw_data = False, repeat = False):
         """
         Return raw or converted frequencies and dipole moment of dipole-active
         or -inactive vibrational modes.
@@ -279,13 +279,23 @@ class MoleculeEnsemble:
             raise Exception("Only True or False for raw_data arg")
 
         modes = self.active_modes[species]
+        if repeat:
+            N = self.compositions[species]
+        elif not repeat:
+            N = 1
 
         if vib_type == 'inactive':
-            return np.array(data['frequency'][~modes])
+            return np.array(
+                    np.tile(data['frequency'][~modes], N)
+                    )
         elif vib_type == 'active': 
-            return np.array(data['frequency'][modes])
+            return np.array(
+                    np.tile(data['frequency'][modes], N)
+                    )
         elif vib_type == 'all': 
-            return np.array(data['frequency'])
+            return np.array(
+                    np.tile(data['frequency']), N
+                    )
         else: raise Exception("MoleculeEnsemble.get_modes expect 'active', 'inactive', and 'all', receive: ", 
             vib_type
             )

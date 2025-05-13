@@ -197,8 +197,9 @@ def exact_williamson(hessian):
     except AssertionError:
         raise Exception('The Hessian matrix is indefinite! Reduce the coupling strength and try!')
 
-    J = getJ(hessian)
-    JH = np.matmul(J,hessian)
+    #J = getJ(hessian)
+    #JH = np.matmul(J,hessian)
+    JH = getJH(hessian)
     omega, _ = np.linalg.eig(JH) 
 
     assert np.isclose(np.sum(np.real(omega)), 0) 
