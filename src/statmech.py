@@ -60,3 +60,5 @@ class VibThermoCalculator:
             raise Exception('Unexpected arguments pattern!')
 
         return (E - A) / self.T
+
+
