@@ -5,6 +5,19 @@ import matplotlib.pyplot as plt
 Scripts for calculating the Hessian matrix from 
 """
 
+def mean_field_frequency(
+    molecule_frequency, reduced_mass, cavity_frequency,
+    volume, dipole, coupling_strength):
+
+    m = reduced_mass
+    wk = cavity_frequency
+    wF = molecule_frequency
+    mu = dipole 
+    V = volume
+
+    g = mu * np.sqrt(m * wF / (2 * V))
+    nwF = np.sqrt(wF + 4 * g**2)
+
 def compute_hessian(
     molecule, field, 
     mode_function_val,

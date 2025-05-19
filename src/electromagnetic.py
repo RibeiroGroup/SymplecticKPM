@@ -253,8 +253,6 @@ class MultimodeOpticalCavity:
 
         return dqdq, dpdp
 
-#def stratify_kvec(max_q):
-
 if __name__ == '__main__':
     """
     Benzene active modes: [0.01413824 0.01414164]
