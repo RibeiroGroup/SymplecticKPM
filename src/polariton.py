@@ -6,17 +6,31 @@ Scripts for calculating the Hessian matrix from
 """
 
 def mean_field_frequency(
-    molecule_frequency, reduced_mass, cavity_frequency,
+    molecule_frequency, cavity_frequency,
     volume, dipole, coupling_strength):
 
-    m = reduced_mass
-    wk = cavity_frequency
+    assert isinstance(molecule_frequency, float)
     wF = molecule_frequency
+
+    assert isinstance(cavity_frequency, float) or \
+            (isinstance(cavity_frequency, np.ndarray) and len(cavity_frequency.shape) == 1)
+    wk = cavity_frequency
+
+    assert isinstance(dipole, float)
     mu = dipole 
+    assert isinstance(volume, float)
     V = volume
 
-    g = mu * np.sqrt(m * wF / (2 * V))
-    nwF = np.sqrt(wF + 4 * g**2)
+    g = 2 * coupling_strength * mu * np.sqrt(wF / V)
+    wF_ = np.sqrt(wF**2 + g**2)
+
+    UP = np.sqrt(wF_**2 + wk**2 + np.sqrt(4 * g**2 * wk**2 + (wF_**2 - wk**2)**2))
+    UP /= np.sqrt(2)
+
+    LP = np.sqrt(wF_**2 + wk**2 - np.sqrt(4 * g**2 * wk**2 + (wF_**2 - wk**2)**2))
+    LP /= np.sqrt(2)
+
+    return UP, LP
 
 def compute_hessian(
     molecule, field, 
