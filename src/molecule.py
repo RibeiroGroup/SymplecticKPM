@@ -8,7 +8,7 @@ from extract_gaussian_out import read_gaussian_out
 from toolbox.sampler import sample_rotation_matrix_householder
 
 def active_mode_identifier_generator(
-    active_frequency, 
+    active_frequency = None, 
     dipole_threshold = 10, 
     frequency_span = 1,
     ):
@@ -23,24 +23,33 @@ def active_mode_identifier_generator(
         to be considered active, with f is the specified active frequency
     """
 
-    def mode_identifier(nmfreq, mu_list):
-        nmfreq_ = np.tile(
-            np.array(nmfreq)[np.newaxis,:], (len(active_frequency),1)
-            )
+    if active_frequency:
+        def mode_identifier(nmfreq, mu_list):
+            nmfreq_ = np.tile(
+                np.array(nmfreq)[np.newaxis,:], (len(active_frequency),1)
+                )
 
-        active_freq_ = np.tile(
-            np.array(active_frequency)[:,np.newaxis], (1,len(nmfreq))
-            )
+            active_freq_ = np.tile(
+                np.array(active_frequency)[:,np.newaxis], (1,len(nmfreq))
+                )
 
-        truth = np.any(
-            np.isclose(nmfreq_, active_freq_,atol = frequency_span),
-            axis = 0)
+            truth = np.any(
+                np.isclose(nmfreq_, active_freq_,atol = frequency_span),
+                axis = 0)
 
-        truth2 = np.array(mu_list) > dipole_threshold
-        result = np.zeros(len(nmfreq), dtype = bool)
-        result[truth * truth2] = True # and operator
+            truth2 = np.array(mu_list) > dipole_threshold
+            result = np.zeros(len(nmfreq), dtype = bool)
+            result[truth * truth2] = true # and operator
 
-        return result
+            return result
+
+    else:
+        def mode_identifier(nmfreq, mu_list):
+            truth2 = np.array(mu_list) > dipole_threshold
+            result = np.zeros(len(nmfreq), dtype = bool)
+            result[truth2] = True
+
+            return result
 
     return mode_identifier
 
@@ -67,7 +76,7 @@ class MoleculeEnsemble:
         self, 
         compositions, gaussian_output_path, 
         Lx, Ly, Lz, maximum_sites,
-        active_frequency, frequency_span = 10, 
+        active_frequency= None, frequency_span = 10, 
         dipole_threshold = 10,
         verbose = True, randomize = True, seed = None
         ):
@@ -424,7 +433,10 @@ if __name__ == '__main__':
     T = 100;
     Lx = 100; Ly = 100; Lz = 100;
 
-    composition = {'B':2, 'I':2, 'BI':2}
+    composition = {
+        'B':0, 
+        'I':0, 
+        'BI':1}
     gaussian_path_dict = {
         'B': 'gaussian_output/benzenef.out',
         'I': 'gaussian_output/iodine.out',
@@ -435,8 +447,8 @@ if __name__ == '__main__':
         compositions=composition, 
         Lx=Lx,Ly=Ly,Lz=Lz,
         gaussian_output_path=gaussian_path_dict,
-        active_frequency = [3103,3111],
-        frequency_span = 3, dipole_threshold = 10,
+        active_frequency = None,#[3103,3111],
+        frequency_span = 1, dipole_threshold = 20,
         maximum_sites = 7,
         verbose = False,
         randomize = False,
@@ -445,10 +457,10 @@ if __name__ == '__main__':
     _, data = molecules.get_dipole_active_data()
     print(CONST.convert_wavenumber_cm(data['frequency']))
 
-    print(molecules.lnQ('B',T = T))
-    print(molecules.lnQvib('B',T = T, vib_type = 'active'))
-    print(molecules.lnQvib('B',T = T, vib_type = 'inactive'))
-    print(molecules.lnQvib('B',T = T, vib_type = 'all'))
+    #print(molecules.lnQ('B',T = T))
+    #print(molecules.lnQvib('B',T = T, vib_type = 'active'))
+    #print(molecules.lnQvib('B',T = T, vib_type = 'inactive'))
+    #print(molecules.lnQvib('B',T = T, vib_type = 'all'))
 
 
 
