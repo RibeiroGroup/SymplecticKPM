@@ -39,7 +39,7 @@ def active_mode_identifier_generator(
 
             truth2 = np.array(mu_list) > dipole_threshold
             result = np.zeros(len(nmfreq), dtype = bool)
-            result[truth * truth2] = true # and operator
+            result[truth * truth2] = True # and operator
 
             return result
 
