@@ -5,7 +5,8 @@ More specifically, denote wavevector Kx = [kx, 0, 1], then cavities consider has
 
 """
 
-import os, sys, args, pickle
+import os, sys, pickle
+import argparse as args
 import numpy as np
 
 import molecule as MOL
@@ -19,35 +20,15 @@ import constant as CONST
 ##########################
 parser = args.ArgumentParser()
 
+parser.add_argument('config')
 parser.add_argument(
-    '-T', '--T', help = 'temperature'
+    '-r','--root', default = 'simulation_config',
+    help = "Root for simulation configuration file, defualt will be 'simulation_config'"
     )
 
 parser.add_argument(
-    '-m', '--molecule', 
-    help = 'Name of the molecule B (benzene) or BI (benzene-iodine complex)'
-    )
-parser.add_argument(
-    '-N', '--N', help = 'Number of molecules'
-    )
-
-parser.add_argument(
-    '-q','--qmax', 
-    help = 'Maximum value of the integer for computing kx = 2*pi*nx/Lx'
-    )
-
-parser.add_argument(
-    '-Lx', '--Lx', help = 'Dimension of the box along the x axis'
-)
-parser.add_argument(
-    '-Ly', '--Ly', help = 'Dimension of the box along the y axis'
-)
-
-parser.add_argument(
-    '-f', '--mol_freq', nargs = '+', help = 'Active frequency of molecule'
-)
-parser.add_argument(
-    '-f', '--mol_freq', nargs = '+'
+    '-p', '--prev', default = False, type = bool,
+    help = "Get a preview of the simulation. Set it to True does not run the simulation. Default: False."
 )
 
 args = parser.parse_args()
@@ -55,19 +36,20 @@ args = parser.parse_args()
 ### END OF ARGUMENTS DEFINING ###
 #################################
 
+exec('import {}.{} as INP'.format(args.root, args.config))
+
 ##############################################
 ### INITIATING THE MOLECULE AND THE CAVITY ###
 ##############################################
 
-output_dict = {
-    'B': "gaussian_output/benzenef.out",
-    'BI': "gaussian_output/bzcomplexf.out",
-}
-
-molecule = MOL.molecule(
-    composition = {parser.molecule: parser.N},
-    Lx = args.Lx, Ly = args.Ly, Lz = args.Lz,
-    gaussian_output = output_dict[parser.molecule],
-
+Lz = CONST.calculate_cavity_length(INP.Lz)
+molecule = MOL.MoleculeEnsemble(
+    composition = INP.composistions,
+    Lx = INP.Lx, Ly = INP.Ly, Lz = Lz,
+    gaussian_output = INP.output_dict,
 )
 
+cavity = EM.MultiModeOpticalCavity(
+    Lx = INP.Lx, Ly = INP.Ly, Lz = Lz,
+    k_vector_int = EM.kvec_generator3(max_q = N0, max_kz = 1)
+)

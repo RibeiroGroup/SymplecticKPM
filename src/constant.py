@@ -21,6 +21,9 @@ def convert_wavenumber_cm(array):
     freq =  array / ((CONST.c * 10**2) * CONST.h / Eh)
     return freq
 
+def calculate_cavity_length(cavity_freq):
+    return np.pi / (convert_wn(cavity_freq) / CONST.c)
+
 def convert_mass(array):
     """
     Convert mass in Dalton to a.u.
