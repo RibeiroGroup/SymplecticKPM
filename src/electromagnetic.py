@@ -50,8 +50,15 @@ def cavity_single_mode_function(k, R):
 
     return fte, ftm
             
-def kvec_generator(max_qx, max_qy, max_kz = 1):
+def kvec_generator(max_qx, max_qy, max_kz = 1, tm0 = False):
     kvec_list = []
+    if tm0:
+        assert max_qx > 0 or max_qy > 0
+        for i in range(max_qx+1):
+            for j in range(max_qy+1):
+                kvec_list.append([i,j,0])
+
+    kvec_list.remove([0,0,0])
     # [kx, ky, 1]-type 
     for k in range(1,max_kz+1):
         for i in range(max_qx+1):
@@ -81,35 +88,17 @@ class MultimodeOpticalCavity:
             k-vector, NOT the k-vectors
         + Lx, Ly, Lz (floats): dimensions of the box in x, y. and z directions
     """
-    def __init__(
-        self, Lx, Ly, Lz, 
-        k_vector_int = None, 
-        omega_cutoff = None, 
-        convert_omega_cutoff = True
-        ):
+    def __init__(self, Lx, Ly, Lz, k_vector_int = None):
 
         self.box_dim = np.array([Lx, Ly, Lz])
-        if omega_cutoff is not None:
-            assert isinstance(omega_cutoff,float) or isinstance(omega_cutoff,int)
-            if convert_omega_cutoff:
-                omega_cutoff = CONST.convert_wavenumber(omega_cutoff)
 
-        self.omega_cutoff = omega_cutoff
+        if k_vector_int is not None:
+            _ = self.calculate_kvector(k_vector_int, update = True)
 
-        self.calculate_kvector(k_vector_int, update = True)
-
-    def calculate_kvector(self, k_vector_int, update = True, update_box_dim = None):
+    def calculate_kvector(self, k_vector_int, update = True):
         """
         Calculating the k-vectors from the list of integers k_vector_int
         """
-
-        if isinstance(update_box_dim, np.ndarray):
-            assert len(update_box_dim) == 3
-            self.box_dim = update_box_dim
-        elif update_box_dim is None or update_box_dim is False:
-            pass
-        else:
-            raise Exception("Expect update_box_dim to be None, False, or np.ndarray, not ", type(update_box_dim))
 
         k_vector = np.zeros(k_vector_int.shape)
 
@@ -117,23 +106,15 @@ class MultimodeOpticalCavity:
         k_vector[:,1] = k_vector_int[:,1] * 2 * np.pi / self.box_dim[1]
         k_vector[:,2] = k_vector_int[:,2] * 1 * np.pi / self.box_dim[2]
 
-        if update: 
-            self.update_kvector(k_vector)
-            self.n_modes = self.k_vector.shape[0]
-
-        else:
-            return k_vector
-
-    def update_kvector(self, k_vector):
         omega = CONST.c * np.sqrt(
             np.einsum('ki,ki->k', k_vector, k_vector) )
 
-        if self.omega_cutoff:
-            self.k_vector = k_vector[omega <= self.omega_cutoff]
-            self.omega = omega[omega <= self.omega_cutoff]
-        else:
+        if update: 
             self.k_vector = k_vector
             self.omega = omega
+            self.n_modes = self.k_vector.shape[0]
+
+        return k_vector, omega
 
     def get_omega(self, repeat = True, in_cm = False):
         omega = self.omega

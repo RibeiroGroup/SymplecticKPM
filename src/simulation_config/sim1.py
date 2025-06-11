@@ -3,14 +3,16 @@ random_seed = 610
 T = 298
 
 # CAVITY settings
-Lx = 2e7
-Ly = 2e7
-# Lz will be calculated based on the cavity base frequency
-cavity_frequency = 500
+Lx = 2e6
+Ly = 2e6
+# Lz will be calculated based on the cavity base frequency (1/cm)
+cavity_frequency = 1000
 
-max_qx = 0
-max_qy = 0
-max_kz = 2
+max_qx = 1
+max_qy = 1
+max_kz = 3
+
+tm0_mode = True
 
 # MOLECULE settings
 output_dict = {
@@ -28,6 +30,6 @@ compositions = {
 maximum_sites = N_B + N_BI
 molecule_active_frequency = None
 
-real_molar = 1e-1
+real_molar = 1e-3
 
 #LIGHT-MATTER COUPLING settings

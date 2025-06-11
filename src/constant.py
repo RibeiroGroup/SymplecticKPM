@@ -16,13 +16,18 @@ def convert_wavenumber(array):
     freq =  (CONST.c * 10**2) * array * CONST.h / Eh
     return freq
 
-def convert_wavenumber_cm(array):
+def to_cm(array):
+    """
+    Convert wavenumber back to  cm^-1 from (time a.u.)^-1
+    Args:
+    + array (np.array or list): array of wavenumbers
+    """
     array = np.array(array)
     freq =  array / ((CONST.c * 10**2) * CONST.h / Eh)
     return freq
 
 def calculate_cavity_length(cavity_freq):
-    return np.pi / (convert_wavenumber(cavity_freq) / CONST.c)
+    return np.pi / (convert_wavenumber(cavity_freq) / c)
 
 def convert_mass(array):
     """
