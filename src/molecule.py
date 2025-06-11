@@ -147,6 +147,8 @@ class MoleculeEnsemble:
         """
         Calculate the mol/L concentration based on total numbers occupations
         e.g. total numbers of molecules regardless of species in the Ensemble.
+        Return:
+            + the molarity of the system in mol/L
         """
         V = self.box_dim[0] * self.box_dim[1] * self.box_dim[2]
         molar = len(self.occupations) / V
@@ -154,6 +156,11 @@ class MoleculeEnsemble:
         return molar
 
     def sample(self, seed = None):
+        """
+        Sample the molecule position and rotation matrices
+        Args:
+            + seed (int): random seed
+        """
         if seed: np.random.seed(seed)
         self.sites = np.hstack([
             np.random.uniform(low=0,high=self.box_dim[0],size=(self.maximum_sites,1)),
@@ -267,7 +274,10 @@ class MoleculeEnsemble:
 
         return lnq_vib
 
-    def get_modes(self, species, vib_type, raw_data = False, repeat = False):
+    def get_modes(
+        self, species, vib_type, dipole = False,
+        raw_data = False, repeat = False
+        ):
         """
         Return raw or converted frequencies and dipole moment of dipole-active
         or -inactive vibrational modes.
@@ -293,17 +303,19 @@ class MoleculeEnsemble:
         elif not repeat:
             N = 1
 
+        obs = 'dipole_strength' if dipole else 'frequency'
+
         if vib_type == 'inactive':
             return np.array(
-                    np.tile(data['frequency'][~modes], N)
+                    np.tile(data[obs][~modes], N)
                     )
         elif vib_type == 'active': 
             return np.array(
-                    np.tile(data['frequency'][modes], N)
+                    np.tile(data[obs][modes], N)
                     )
         elif vib_type == 'all': 
             return np.array(
-                    np.tile(data['frequency']), N
+                    np.tile(data[obs]), N
                     )
         else: raise Exception("MoleculeEnsemble.get_modes expect 'active', 'inactive', and 'all', receive: ", 
             vib_type

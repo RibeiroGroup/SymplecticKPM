@@ -50,13 +50,13 @@ def cavity_single_mode_function(k, R):
 
     return fte, ftm
             
-def kvec_generator1(max_q, max_kz = 1):
+def kvec_generator(max_qx, max_qy, max_kz = 1):
     kvec_list = []
     # [kx, ky, 1]-type 
-    for k in range(max_kz):
-        for i in range(max_q):
-            for j in range(max_q):
-                kvec_list.append([i,j,1])
+    for k in range(1,max_kz+1):
+        for i in range(max_qx+1):
+            for j in range(max_qy+1):
+                kvec_list.append([i,j,k])
 
     return np.array(kvec_list)
 
@@ -66,14 +66,6 @@ def kvec_generator2(max_q, max_kz = 1):
     for kz in range(1,max_kz+1):
         kvec_list += [[i, 0, kz] for i in range(max_q)]
         kvec_list += [[0, i, kz] for i in range(1, max_q)]
-
-    return np.array(kvec_list)
-
-def kvec_generator3(max_q, max_kz = 1):
-
-    kvec_list = []
-    for kz in range(1,max_kz+1):
-        kvec_list += [[i, 0, kz] for i in range(max_q)]
 
     return np.array(kvec_list)
 

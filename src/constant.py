@@ -22,7 +22,7 @@ def convert_wavenumber_cm(array):
     return freq
 
 def calculate_cavity_length(cavity_freq):
-    return np.pi / (convert_wn(cavity_freq) / CONST.c)
+    return np.pi / (convert_wavenumber(cavity_freq) / CONST.c)
 
 def convert_mass(array):
     """
