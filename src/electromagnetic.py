@@ -58,7 +58,8 @@ def kvec_generator(max_qx, max_qy, max_kz = 1, tm0 = False):
             for j in range(max_qy+1):
                 kvec_list.append([i,j,0])
 
-    kvec_list.remove([0,0,0])
+        kvec_list.remove([0,0,0])
+
     # [kx, ky, 1]-type 
     for k in range(1,max_kz+1):
         for i in range(max_qx+1):

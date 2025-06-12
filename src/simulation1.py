@@ -1,8 +1,5 @@
 """
 Script for running calculation of multiple system with constant number of molecules
-but different cavities with increment wavevectors profile in the in-plane wavevectors. 
-More specifically, denote wavevector Kx = [kx, 0, 1], then cavities consider has
-
 """
 
 import os, sys, pickle, tqdm
@@ -112,25 +109,10 @@ if bool(args.prev):
     print("Maximum cavity frequency: ", CONST.to_cm(max(omega)))
     print("Minimum cavity frequency: ", CONST.to_cm(min(omega)))
 
+    print('\n')
     print('Frequency spacing of kz (1/cm): ', CONST.to_cm(CONST.c * np.pi/ Lz))
-
-    print('\n')
-
-    get_kx2 = lambda x: (2 * np.pi * x / INP.Lx)**2
-    get_ky2 = lambda x: (2 * np.pi * x / INP.Ly)**2
-    get_kz2 = lambda z: (np.pi * z / Lz)**2
     print('Frequency spacing of kx in TM0 modes (1/cm): ', CONST.to_cm(2 * CONST.c * np.pi/ INP.Lx))
-    for i in range(5):
-        print('Frequency spacing of kx:{}->{} in TE1 modes (1/cm): '.format(i,i+1), CONST.to_cm(
-            CONST.c * (np.sqrt(get_kx2(i+1) + get_kz2(1)) - np.sqrt(get_kx2(i) + get_kz2(1))))
-            )
-
-    print('\n')
     print('Frequency spacing of ky in TM0 modes (1/cm): ', CONST.to_cm(2 * CONST.c * np.pi/ INP.Ly))
-    for i in range(5):
-        print('Frequency spacing of ky:{}->{} in TE1 modes (1/cm): '.format(i,i+1), CONST.to_cm(
-            CONST.c * (np.sqrt(get_ky2(i+1) + get_kz2(1)) - np.sqrt(get_ky2(i) + get_kz2(1))))
-            )
     print('\n')
     raise Exception('Terminated as this is Preview. Run the calculation with -p 0.') 
 
