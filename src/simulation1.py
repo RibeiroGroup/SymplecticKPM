@@ -135,7 +135,7 @@ output_path = args.output_root + '/' + output
 
 if os.path.isdir(output_path):
     if not bool(args.force):
-        raise Exception("The output folder exist. Add -f 1 for force rewrite. RUn aborted.")
+        raise Exception("The output folder exist. Add -f 1 for force rewrite. Run aborted.")
 else:
     os.mkdir(output_path)
     
@@ -194,7 +194,8 @@ result_dict = {
     'cavity_frequency' : cavity_frequency,
     'last_added_cavity_frequency': last_added_cavity_frequency,
     'delta_A' : delta_A,
-    'polariton_frequency' : polariton_frequency
+    'polariton_frequency' : polariton_frequency,
+    'final_cavity': cavity, 'final_molecule':molecule
 }
 
 with open('{}/metadata.pkl'.format(output_path), 'wb') as handle:

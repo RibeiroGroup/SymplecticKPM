@@ -8,11 +8,11 @@ Ly = 2e6
 # Lz will be calculated based on the cavity base frequency (1/cm)
 cavity_frequency = 1000
 
-max_qx = 1
-max_qy = 1
-max_kz = 3
+max_qx = 10
+max_qy = 0
+max_kz = 1
 
-tm0_mode = True
+tm0_mode = False
 
 # MOLECULE settings
 output_dict = {
