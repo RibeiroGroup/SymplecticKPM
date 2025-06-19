@@ -109,11 +109,9 @@ if bool(args.prev):
     print("Maximum cavity frequency: ", CONST.to_cm(max(omega)))
     print("Minimum cavity frequency: ", CONST.to_cm(min(omega)))
 
-    print('\n')
-    print('Frequency spacing of kz (1/cm): ', CONST.to_cm(CONST.c * np.pi/ Lz))
-    print('Frequency spacing of kx in TM0 modes (1/cm): ', CONST.to_cm(2 * CONST.c * np.pi/ INP.Lx))
-    print('Frequency spacing of ky in TM0 modes (1/cm): ', CONST.to_cm(2 * CONST.c * np.pi/ INP.Ly))
-    print('\n')
+    fig, ax = plt.subplots()
+    ax.hist(CONST.to_cm(omega))
+
     raise Exception('Terminated as this is Preview. Run the calculation with -p 0.') 
 
 ### WRITE METADATA ###
