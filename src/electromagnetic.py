@@ -9,74 +9,6 @@ def repeat_x3(array):
         array[:,np.newaxis], (1,3))
     return array
 
-def cavity_single_mode_function(k, R):
-    assert k.shape[0] == 3 and len(k.shape) == 1
-
-    k_norm = np.sqrt(np.dot(k,k))
-    q = np.concatenate([k[0:2], [0]])
-    q_norm = np.sqrt(np.dot(q,q))
-    kz = k[2]
-
-    # q is in-plane wavevector
-    # eta is the polarization of the TE mode, e.g. n_q x n_z
-    if q_norm == 0:
-        nq = np.array([1,0,0])
-        eta = np.array([0,1,0])
-
-    else:
-        nq = q / q_norm
-        eta = np.array([q[1], -q[0], 0]) / q_norm
-
-    N = R.shape[0]
-    # reacast every unit vector to shape (N, 3)
-    nq = np.tile(nq[np.newaxis,:], (N,1))
-    eta = np.tile(eta[np.newaxis,:], (N,1))
-    nz = np.tile(np.array([[0,0,1]]), (N, 1))
-
-    #repeat all dot product (e.g. kz & z, q & R) to size n x 3
-    kz_dotz = R[:,2] * k[-1]
-    kz_dotz = np.tile(kz_dotz[:,np.newaxis], (1,3))
-
-    q_dotR = np.einsum('i,ni->n', q, R)
-    q_dotR = np.tile(q_dotR[:,np.newaxis], (1,3))
-
-    qk = (q_norm / k_norm) * np.ones((N,3))
-    zk = (kz / k_norm) * np.ones((N,3))
-
-    # putting everything together to final TE, TM modes
-    fte = np.exp(1j * q_dotR) * np.sin(kz_dotz) * eta
-
-    ftm = np.exp(1j * q_dotR) * (qk * np.cos(kz_dotz) * nz - 1j * zk * np.sin(kz_dotz) * nq)
-
-    return fte, ftm
-            
-def kvec_generator(max_qx, max_qy, max_kz = 1, tm0 = False):
-    kvec_list = []
-    if tm0:
-        assert max_qx > 0 or max_qy > 0
-        for i in range(max_qx+1):
-            for j in range(max_qy+1):
-                kvec_list.append([i,j,0])
-
-        kvec_list.remove([0,0,0])
-
-    # [kx, ky, 1]-type 
-    for k in range(1,max_kz+1):
-        for i in range(max_qx+1):
-            for j in range(max_qy+1):
-                kvec_list.append([i,j,k])
-
-    return np.array(kvec_list)
-
-def kvec_generator2(max_q, max_kz = 1):
-
-    kvec_list = []
-    for kz in range(1,max_kz+1):
-        kvec_list += [[i, 0, kz] for i in range(max_q)]
-        kvec_list += [[0, i, kz] for i in range(1, max_q)]
-
-    return np.array(kvec_list)
-
 class MultimodeOpticalCavity:
     """
     Note that the mirrors are assumed to placed along the z axis, the
@@ -227,6 +159,74 @@ class MultimodeOpticalCavity:
 
         return dqdq, dpdp
 
+def kvec_generator(max_qx, max_qy, max_kz = 1, tm0 = False):
+    kvec_list = []
+    if tm0:
+        assert max_qx > 0 or max_qy > 0
+        for i in range(max_qx+1):
+            for j in range(max_qy+1):
+                kvec_list.append([i,j,0])
+
+        kvec_list.remove([0,0,0])
+
+    # [kx, ky, 1]-type 
+    for k in range(1,max_kz+1):
+        for i in range(max_qx+1):
+            for j in range(max_qy+1):
+                kvec_list.append([i,j,k])
+
+    return np.array(kvec_list)
+
+def kvec_generator2(max_q, max_kz = 1):
+
+    kvec_list = []
+    for kz in range(1,max_kz+1):
+        kvec_list += [[i, 0, kz] for i in range(max_q)]
+        kvec_list += [[0, i, kz] for i in range(1, max_q)]
+
+    return np.array(kvec_list)
+
+def cavity_single_mode_function(k, R):
+    assert k.shape[0] == 3 and len(k.shape) == 1
+    assert R.shape[0] == 3 and len(R.shape) == 1
+
+    # let q be the vector [k[0], k[1], 0]
+    q = np.concatenate([k[0:2], [0]])
+
+    # calculating norm of k vector & q; and the z component of k
+    k_norm = np.sqrt(np.dot(k,k))
+    q_norm = np.sqrt(np.dot(q,q))
+    kz = k[2]
+
+    qk = (q_norm / k_norm)
+    zk = (kz / k_norm)    
+
+    nz = np.array([0,0,1])
+
+    # nq is unit vector of the in-plane wavevector
+    # eta is the polarization of the TE mode, e.g. n_q x n_z
+    if q_norm == 0:
+        nq = np.array([1,0,0])
+        eta = np.array([0,1,0])
+
+    else:
+        nq = q / q_norm
+        eta = np.array([q[1], -q[0], 0]) / q_norm
+
+        if k[2] == 0:
+            qk /= np.sqrt(2)
+            zk /= np.sqrt(2)
+
+    kz_dotz = R[-1] * k[-1]
+
+    q_dotR = np.sum(q * R)
+
+    fte = np.exp(1j * q_dotR) * np.sin(kz_dotz) * eta
+
+    ftm = np.exp(1j * q_dotR) * (qk * np.cos(kz_dotz) * nz - 1j * zk * np.sin(kz_dotz) * nq)
+
+    return fte, ftm
+            
 if __name__ == '__main__':
     """
     Benzene active modes: [0.01413824 0.01414164]
@@ -237,28 +237,33 @@ if __name__ == '__main__':
     Lx = 0.5e6
     Ly = 0.5e6
 
-    k_vector_int = kvec_generator2(10,1)
+    k_vector_int = kvec_generator(2,0,1, True)
     print(k_vector_int.shape)
 
     field = MultimodeOpticalCavity(
         Lx=Lx, Ly=Ly, Lz=Lz, k_vector_int=k_vector_int,
-        omega_cutoff = 3300,
         )
     k_vec = field.k_vector
     print(k_vec.shape)
-    print(CONST.convert_wavenumber_cm(field.omega))
+    print(CONST.to_cm(field.omega))
 
     np.random.seed(100)
     R = np.random.rand(1,3)
     fr = field.eval_mode_function(R)
-    print(fr[2])
-    print(fr[3])
 
-    print('___________')
-    fte,ftm = cavity_single_mode_function(k_vec[1], R)    
-    print(fte)
-    print(ftm)
+    for n in range(len(k_vec)):
+        print(n,'--',k_vec[n])
 
+        print(fr.shape)
+        print(fr[2*n])
+        print(fr[2*n + 1])
+
+        print('___________')
+        fte,ftm = cavity_single_mode_function(k_vec[n], R[0])
+        print(fte)
+        print(ftm)
+
+        print('###########')
 
 
 
