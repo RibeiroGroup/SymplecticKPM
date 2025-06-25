@@ -1,0 +1,59 @@
+import numpy as np
+import scipy.constants as CONST
+
+Kb = CONST.k / Eh
+
+def beta(T):
+    return 1 / (Kb * T)
+
+def zpve(omega):
+    return omega / 2
+
+def entropy(A, E, T):
+    return (E - A) / T
+
+def lnQvib(omega, T):
+    """
+    Calculating ln(Q_vib) with Q_vib is the partition function
+    of the quantum harmonic oscillators (QHO)
+    Args:
+    + omega (np.array of float): array of frequencies of QHO in a.u.
+    + T (float): temperature
+    Returns:
+    + np.array: array of partiton function of all input QHO
+    """
+    lnq_vib = np.log(0.5 / np.sinh(beta(T) * omega / 2))
+    #lnq_vib = np.exp(-beta(T) * omega / 2) / (1 - np.exp(-beta(T) * omega))
+    return lnq_vib
+
+def lnQel(E_el, T):
+    return -beta(T) * E_el
+
+def lnQtrans(m, V, T):
+    return np.log(V * (m * Kb * T / (2 * np.pi)) ** 1.5)
+
+def lnQrot(rot_temp, sigma, T):
+    """
+    Calculating natural logarithm of the rotational partition function
+    Args:
+    + rot_temp (list): rotational temperature, retrievable from Gaussian 
+        calculation output
+    + sigma (int): symmetry number, also retrievable from Gaussian 
+        calculation output
+    + T (float): temperature
+    """
+    if  len(rot_temp) == 3:
+        Theta = rot_temp[0] * rot_temp[1] * rot_temp[2]
+    elif  len(rot_temp) == 1:
+        Theta = float(rot_temp[0]) ** 3
+    else:
+        # catch exceptions
+        raise Exception('Error in calculating rotational partition function!')
+    lnq_rot = np.log((np.pi**0.5 / sigma) * (T**3 / Theta)**0.5)
+    return lnq_rot
+
+def helmholtz(lnQ, beta):
+    return -beta**(-1) * lnQ
+
+def Evib(omega, beta):
+    return zpve(omega) + omega / (np.exp(beta * omega) - 1)

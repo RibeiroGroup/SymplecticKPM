@@ -4,8 +4,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 import constant as CONST
-from extract_gaussian_out import read_gaussian_out
-from toolbox.sampler import sample_rotation_matrix_householder
+from utils import sample_rotation_matrix_householder, read_gaussian_out
 
 def active_mode_identifier_generator(
     active_frequency = None, 
@@ -59,14 +58,15 @@ class MoleculeEnsemble:
     chemical species.
     Init Args:
     + compositions (dict): 
+    + gaussian_output_path (dict): dictionary of path that point to the gaussian file,
+        from which the vibrational and energy data is read.
     + Lx, Ly, Lz (floats): dimensions along x, y, and z of the box
         that contains the molecular ensemble. This means that the 
         positions of the molecules are randomly sampled within 
         (-Li/2, Li/2), i=x,y,z
-    + T (float): the temperature the molecular ensemble is at
-    + gaussian_output_path (dict): dictionary of path that point to the gaussian file,
-        from which the vibrational and energy data is read.
-    + maximum_sites (int): total number of sites that need to 
+    + maximum_sites (int): total number of sites that need to generated
+    + active_frequency (float or None):
+
     Note: the data extract from gaussian_output_path is expected to be a dict
         with keys: 'energy', 'frequency', 'intensity', 'reduced_mass', 'dipole_strength',
         'dipole_moment', 'rotational_temperature', 'rotational_symmetry_number', and
@@ -76,8 +76,8 @@ class MoleculeEnsemble:
         self, 
         compositions, gaussian_output_path, 
         Lx, Ly, Lz, maximum_sites,
-        active_frequency= None, frequency_span = 10, 
-        dipole_threshold = 10,
+        active_frequency = None, frequency_cutoff = 0,
+        frequency_span = 10, dipole_threshold = 10,
         verbose = True, randomize = True, seed = None
         ):
 
@@ -97,24 +97,25 @@ class MoleculeEnsemble:
         # fixed throughout the simulation in order to reduce the computation of mode function
         self.maximum_sites = maximum_sites
  
-        active_mode_identifier = active_mode_identifier_generator(
-            active_frequency = active_frequency, 
-            dipole_threshold = dipole_threshold, 
-            frequency_span = frequency_span
-        )
         for spec in self.compositions.keys():
             # read and convert data
             raw_data = read_gaussian_out(gaussian_output_path[spec])
             self.raw_data.update({spec: raw_data})
-            self.data.update(
-                {spec: CONST.convert_data(
-                    copy.deepcopy(self.raw_data[spec])
-                    )})
+            self.data.update({spec: CONST.convert_data(copy.deepcopy(self.raw_data[spec]))})
+
             # identify active vibrational modes
-            active_modes = active_mode_identifier(
-                    nmfreq = raw_data['frequency'],
-                    mu_list = raw_data['dipole_strength']
-                    )
+            nmfreq = np.array(raw_data['frequency'])
+            mu_list = np.array(raw_data['dipole_strength'])
+
+            crit_mu = mu_list > dipole_threshold
+            crit_freq = nmfreq > frequency_cutoff
+
+            if active_frequency:
+                foo = np.repeat(np.array([active_frequency]), len(nmfreq))
+                crit_freq *= np.isclose(nmfreq, foo, atol = frequency_span)
+
+            active_modes = crit_mu * crit_freq
+
             # keep track of chemical species with active normal modes
             self.active_modes.update({spec: active_modes})
             # register if the species is dipole active
@@ -192,87 +193,6 @@ class MoleculeEnsemble:
 
         assert len(self.occupations) <= self.maximum_sites
         self.occupations = np.array(self.occupations)
-
-    def lnQ(
-        self, species, T , return_mode = 'sum'
-        ):
-        """
-        Caculating the natural logarithm of the translational, rotational, electronic 
-        partition function partition functions.
-        - Args:
-            + species (str): species whose parition function values are return in
-                atomic units
-            + T (float): temperature, if None provided, used values objects
-                T attributes
-            + return_modes ('array' or 'dict'): change the returns, see below
-        - Returns:
-        + return_modes == 'dict': return dictionary with keys as:
-            > 'electronic': electronic (ground state) partition function
-            > 'translation': translational partition function
-            > 'rotation': rotational partition function
-        + return_modes == 'array': Return np array with parition function values
-            in order listed above
-        + return_modes == 'sum: return a float which is the sum of TRE partition function
-        """
-        # define beta = (k_b*T)^-1
-        beta = 1 / (CONST.Kb * T)
-        data = self.data[species]
-
-        # electronic partition function
-        E_el = float(data['energy'])
-        lnq_el = -beta * E_el
-
-        # translational partition function
-        m = data['molecular_mass']
-        V = self.box_dim[0] * self.box_dim[1] * self.box_dim[2]
-        lnq_trans = np.log(V * (m * CONST.Kb * T / (2 * np.pi)) ** 1.5)
-
-        # rotational partition function
-        sigma = data['rotational_symmetry_number']
-        rotational_temperature = data['rotational_temperature']
-        if  len(rotational_temperature) == 3:
-            Theta = rotational_temperature[0] * \
-                    rotational_temperature[1] * \
-                    rotational_temperature[2]
-        elif  len(rotational_temperature) == 1:
-            Theta = float(rotational_temperature[0]) ** 3
-        else:
-            # catch exceptions
-            raise Exception('Error in calculating rotational partition function!')
-        lnq_rot = np.log((np.pi**0.5 / sigma) * (T**3 / Theta)**0.5)
-
-        if return_mode == 'dict':
-            dark_parition_function = {
-                'eletronic':lnq_el, 'translation':lnq_trans, 
-                'rotation':lnq_rot
-                }
-        elif return_mode == 'sum':
-            dark_parition_function = lnq_el + lnq_trans + lnq_rot
-        else: raise Exception("return_modes")
-
-        return dark_parition_function
-
-    def lnQvib(self, species, T, vib_type):
-        """
-        Calculate the vibrational partition function. 
-        Args:
-        + species (str): species whose parition function values are return in
-            atomic units
-        + T (float, optional): temperature, if None provided, used values objects
-            T attributes
-        + all_modes_dark (bool, optional): calculate the vibrational parition 
-            function with all vibrational normal mode including inactive ones
-        """
-        # define beta = (k_b*T)^-1
-        beta = 1 / (CONST.Kb * T)
-        data = self.data[species]
-
-        omega = self.get_modes(species=species, vib_type = vib_type, raw_data = False)
-
-        q_vib = np.exp(-beta * omega / 2) / (1 - np.exp(-beta * omega))
-        lnq_vib = np.sum(np.log(q_vib))
-
-        return lnq_vib
 
     def get_modes(
         self, species, vib_type, dipole = False,
@@ -449,17 +369,18 @@ if __name__ == '__main__':
         'B':0, 
         'I':0, 
         'BI':1}
+    ROOT = '/Users/macbook/code/chemeq_optcav/src/gaussian_output'
     gaussian_path_dict = {
-        'B': 'gaussian_output/benzenef.out',
-        'I': 'gaussian_output/iodine.out',
-        'BI': 'gaussian_output/bzcomplexf.out',
+        'B': ROOT + '/benzenef.out',
+        'I': ROOT + '/iodine.out',
+        'BI': ROOT + '/bzcomplexf.out',
     }
 
     molecules = MoleculeEnsemble(
         compositions=composition, 
         Lx=Lx,Ly=Ly,Lz=Lz,
         gaussian_output_path=gaussian_path_dict,
-        active_frequency = None,#[3103,3111],
+        active_frequency = 3103,
         frequency_span = 1, dipole_threshold = 20,
         maximum_sites = 7,
         verbose = False,
