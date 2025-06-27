@@ -1,56 +1,14 @@
+import re
 import copy
 import argparse
+from copy import deepcopy
+
 import numpy as np
 import matplotlib.pyplot as plt
 
-import constant as CONST
-from utils import sample_rotation_matrix_householder, read_gaussian_out
-
-def active_mode_identifier_generator(
-    active_frequency = None, 
-    dipole_threshold = 10, 
-    frequency_span = 1,
-    ):
-    """
-    Return a function for determining which vibrational modes
-    are active.
-    Args:
-    + active_frequency (list of float): list of 'active' frequency
-    + dipole_threshold (float): the lower limit of dipole value for
-        a mode to be considered active
-    + frequency_span (float): df so that a mode within [f-df,f+df] 
-        to be considered active, with f is the specified active frequency
-    """
-
-    if active_frequency:
-        def mode_identifier(nmfreq, mu_list):
-            nmfreq_ = np.tile(
-                np.array(nmfreq)[np.newaxis,:], (len(active_frequency),1)
-                )
-
-            active_freq_ = np.tile(
-                np.array(active_frequency)[:,np.newaxis], (1,len(nmfreq))
-                )
-
-            truth = np.any(
-                np.isclose(nmfreq_, active_freq_,atol = frequency_span),
-                axis = 0)
-
-            truth2 = np.array(mu_list) > dipole_threshold
-            result = np.zeros(len(nmfreq), dtype = bool)
-            result[truth * truth2] = True # and operator
-
-            return result
-
-    else:
-        def mode_identifier(nmfreq, mu_list):
-            truth2 = np.array(mu_list) > dipole_threshold
-            result = np.zeros(len(nmfreq), dtype = bool)
-            result[truth2] = True
-
-            return result
-
-    return mode_identifier
+from constant import a0, to_cm, convert_wavenumber, \
+    convert_mass, convert_mass, convert_dipole
+#from utils import sample_rotation_matrix_householder, read_gaussian_out
 
 class MoleculeEnsemble:
     '''
@@ -65,7 +23,13 @@ class MoleculeEnsemble:
         positions of the molecules are randomly sampled within 
         (-Li/2, Li/2), i=x,y,z
     + maximum_sites (int): total number of sites that need to generated
-    + active_frequency (float or None):
+    + active_frequency (float or None): the frequency that modes will be determined as
+        dipole active (also see frequency_span). If given None, all modes will be active.
+    + frequency_span (float): 
+    + dipole_threshold (float): the minimum threshold of dipole strength for a vibrational modes 
+        to be dipole active
+    + frequency_threshold (float): the minimum threshold of frequency for a vibrational modes 
+        to be dipole active
 
     Note: the data extract from gaussian_output_path is expected to be a dict
         with keys: 'energy', 'frequency', 'intensity', 'reduced_mass', 'dipole_strength',
@@ -74,8 +38,7 @@ class MoleculeEnsemble:
     '''
     def __init__(
         self, 
-        compositions, gaussian_output_path, 
-        Lx, Ly, Lz, maximum_sites,
+        compositions, gaussian_output_path, Lx, Ly, Lz, 
         active_frequency = None, frequency_cutoff = 0,
         frequency_span = 10, dipole_threshold = 10,
         verbose = True, randomize = True, seed = None
@@ -86,22 +49,17 @@ class MoleculeEnsemble:
         # saving the compositions data
         self.compositions = compositions
 
-        self.raw_data = {}; # for saving raw data from Gaussian output
         self.data = {};     # for saving data that has been converted to atomic units
 
         self.active_modes = {}  # dict of list of active mode for each species
         self.active_species = [] # list of dipole active species
 
-        # sites are positions where dipole-active molecules of either reactants 
-        # or products occupied sites are randomly generated before hand and 
-        # fixed throughout the simulation in order to reduce the computation of mode function
-        self.maximum_sites = maximum_sites
+        self.N_active = 0 # Number of dipole active molecule
  
         for spec in self.compositions.keys():
             # read and convert data
             raw_data = read_gaussian_out(gaussian_output_path[spec])
-            self.raw_data.update({spec: raw_data})
-            self.data.update({spec: CONST.convert_data(copy.deepcopy(self.raw_data[spec]))})
+            self.data.update({spec: convert_data(raw_data)})
 
             # identify active vibrational modes
             nmfreq = np.array(raw_data['frequency'])
@@ -121,28 +79,30 @@ class MoleculeEnsemble:
             # register if the species is dipole active
             if np.any(active_modes):
                 self.active_species.append(spec)
+                self.N_active += self.compositions[spec]
 
+        # generate random sites (positions) and rotation matrices
         if randomize == True:
             self.sample(seed = seed)
         else:
-            self.sites = np.zeros((self.maximum_sites, 3))
+            self.sites = np.zeros((self.N_active, 3))
             self.rotation_matrices = np.tile(
-                np.eye(3)[np.newaxis, :,:], (self.maximum_sites, 1,1)
+                np.eye(3)[np.newaxis, :,:], (self.N_active, 1,1)
             )
-
-        if verbose:
-            print('Density (molecule / atomic volume): ', self.maximum_sites / (Lx * Ly * Lz))
 
         # The occupations array contains symbols of species: e.g. from species array above
         # The i-th site and rotation matrix is of i-th species in the occupation
         # Sequentially generated based on active_species array, e.g. if [a,b,...] 
         # first N_a positions are occupied by species a, next N_b by b, ...
         self.occupations = []
+        self.num_active_modes_per_site = []
+
         for spec in self.active_species:
             self.occupations += [spec] * self.compositions[spec]
+            self.num_active_modes_per_site += [np.sum(self.active_modes[spec])] * self.compositions[spec]
 
-        assert len(self.occupations) <= self.maximum_sites
         self.occupations = np.array(self.occupations)
+        self.num_active_modes_per_site = np.array(self.num_active_modes_per_site)
 
     def get_molar(self):
         """
@@ -153,7 +113,7 @@ class MoleculeEnsemble:
         """
         V = self.box_dim[0] * self.box_dim[1] * self.box_dim[2]
         molar = len(self.occupations) / V
-        molar = molar / ((10 * CONST.a0)**3 * 6.02e23)
+        molar = molar / ((10 * a0)**3 * 6.02e23)
         return molar
 
     def sample(self, seed = None):
@@ -164,169 +124,61 @@ class MoleculeEnsemble:
         """
         if seed: np.random.seed(seed)
         self.sites = np.hstack([
-            np.random.uniform(low=0,high=self.box_dim[0],size=(self.maximum_sites,1)),
-            np.random.uniform(low=0,high=self.box_dim[1],size=(self.maximum_sites,1)),
-            np.random.uniform(low=0,high=self.box_dim[2],size=(self.maximum_sites,1)),
+            np.random.uniform(low=0,high=self.box_dim[0],size=(self.N_active,1)),
+            np.random.uniform(low=0,high=self.box_dim[1],size=(self.N_active,1)),
+            np.random.uniform(low=0,high=self.box_dim[2],size=(self.N_active,1)),
             ])
-        self.rotation_matrices = sample_rotation_matrix_householder(self.maximum_sites)
+        self.rotation_matrices = sample_rotation_matrix_householder(self.N_active)
 
-    def update_composition(self, compositions):
+    def get_property(self, spec, prop, dipole_active = None, tile = False):
         """
-        Update the compositions of the Ensemble.
-        This also updates the occupations of the molecules on 
-        all pre-generated random sites
+        Get property of species.
         Args:
-        + compositions (dict):
+        + spec (str): name of the species
+        + prop (str): name of the property. This should be identical to the 
+            key in the data dictionary.
+        + dipole_active (True, False, or None): True/False to return data correspond to 
+            dipole active/inactive modes, None to return all.
+        + tile (True or False):
         """
-        assert sorted(compositions.keys()) == sorted(self.compositions.keys())
-        for val in compositions.values():
-            try:
-                assert isinstance(val, int) or isinstance(val, np.int64)
-            except AssertionError:
-                raise Exception('Expect integer, receive', type(val))
+        try:
+            assert prop in self.data[spec].keys()
+        except AssertionError:
+            raise Exception('prop must be in ', list(self.data[spec].keys()))
 
-        self.compositions = compositions
+        data = self.data[spec][prop]
 
-        self.occupations = []
-        for spec in self.active_species:
-            self.occupations += [spec] * self.compositions[spec]
+        assert isinstance(dipole_active, bool) or (dipole_active is None)
+        if dipole_active is not None:
+            filter_ = self.active_modes[spec] if dipole_active else ~self.active_modes[spec]
+            data = data[filter_]
 
-        assert len(self.occupations) <= self.maximum_sites
-        self.occupations = np.array(self.occupations)
+        return data
 
-    def get_modes(
-        self, species, vib_type, dipole = False,
-        raw_data = False, repeat = False
-        ):
+    def get_all_sites_active_mode_property(self, prop, rotate = True):
         """
-        Return raw or converted frequencies and dipole moment of dipole-active
-        or -inactive vibrational modes.
-        Args:
-            + active (bool or None): True to get dipole active modes, False for 
-                dipole inactive mode, and None to get all modes
-            + raw_data (bool, default False):
-        Returns:
-            + frequency (np.array): shape N for modes that are either bright or dark,
-                either converted or not
-            + dipole moment (np.array): shape N x 3
+        Get dipole active vibrational data for each site. Therefore the property only
+        limit to 'reduced_mass', 'frequency', 'dipole_strength', and 'dipole_moment'.
         """
-        if raw_data == True: 
-            data = self.raw_data[species]
-        elif raw_data == False:
-            data = self.data[species]
-        else:
-            raise Exception("Only True or False for raw_data arg")
-
-        modes = self.active_modes[species]
-        if repeat:
-            N = self.compositions[species]
-        elif not repeat:
-            N = 1
-
-        obs = 'dipole_strength' if dipole else 'frequency'
-
-        if vib_type == 'inactive':
-            return np.array(
-                    np.tile(data[obs][~modes], N)
-                    )
-        elif vib_type == 'active': 
-            return np.array(
-                    np.tile(data[obs][modes], N)
-                    )
-        elif vib_type == 'all': 
-            return np.array(
-                    np.tile(data[obs]), N
-                    )
-        else: raise Exception("MoleculeEnsemble.get_modes expect 'active', 'inactive', and 'all', receive: ", 
-            vib_type
-            )
-
-    def get_dipole_active_data(self):
-        """
-        Calculate all the data and arange in array for calculating Hessian 
-        matrix.
-        Returns:
-        + metatdata (list): give information regarding the i-th element of any array in
-            the result dict
-        + result (dict): contains arrays data corresponding to keys:
-                > dipole_moments
-                > reduced_mass
-                > frequency
-            the data is aranged in m11, m12, ..., m1M, m21, ... , mMN with first index 
-            (1->M) refer to the vibrational mode and the second index (1->N) refer to 
-            the molecule
-        """
-        dipole_list = []
-        omega_list = []
-        red_mass_list = []
-        spec_list = []
-        sites_idx = []
-
-        # iterate over all species with dipole active vibrational modes
-        idx_start = 0
-        for spec in self.active_species:
-            N = self.compositions[spec]
-            if N == 0: continue
         
-            # get index of active dipole modes
-            mode_idx = self.active_modes[spec]
+        assert prop in ['frequency', 'dipole_moment', 'reduced_mass', 'dipole_strength']
+        all_sites_data = []
+        for i, spec in enumerate(self.occupations):
+            data = self.get_property(spec=spec, prop=prop, dipole_active=True)
+            all_sites_data.append(data)
 
-            # get the dipole moment of the active mode index
-            # shape M x 3
-            trans_dipole = self.data[spec]['dipole_moment'][mode_idx]
+        if prop == 'dipole_moment':
+            all_sites_data = np.vstack(all_sites_data)
+        else:
+            all_sites_data = np.hstack(all_sites_data)
 
-            # generate a index that label each data point with index of the site that 
-            # the molecule occupy
-            spec_list += [spec] * N
-            sites_idx_ = np.arange(idx_start, idx_start + N)
-            idx_start = sites_idx_[-1]
-            sites_idx_ = np.repeat(sites_idx_, trans_dipole.shape[0])
-            sites_idx += list(sites_idx_)
+        if rotate and prop == 'dipole_moment':
+            rotation_matrices = np.repeat(
+                self.rotation_matrices, self.num_active_modes_per_site, axis = 0)
 
-            # tile for the number of molecules of that species
-            # shape N x M x 3
-            trans_dipole_ = np.tile(trans_dipole[np.newaxis,:,:], (N,1,1))
+            all_sites_data = np.einsum('nij,ni->nj', rotation_matrices, all_sites_data)
 
-            # get rotation matrix and rotate the dipole
-            # note that the i-th rotation apply to all dipole vectors of atoms at sites i-th
-            rotation_matrix = self.rotation_matrices[:len(self.occupations),:,:][self.occupations == spec]
-            rotated_dipole = np.einsum('nij,nmj->nmi',rotation_matrix,trans_dipole_)
-    
-            # reshape the dipole array
-            # if the original is [[d1,d2],[d'1, d'2], ...]
-            # -> [d1, d2, d'1, d'2, ...]
-            dipole_list.append(rotated_dipole.reshape(-1,3))
-
-            # reduced mass data
-            # [m1, m2] -> [m1, m2, m1, m2, ...]
-            red_mass = self.data[spec]['reduced_mass'][mode_idx]
-            red_mass_list += list(red_mass) * N
-
-            # omega data
-            omega = self.data[spec]['frequency'][mode_idx]
-            omega_list += list(omega) * N
-
-        result = {
-            'dipole_moment':    np.vstack(dipole_list), 
-            'reduced_mass':     np.array(red_mass_list),
-            'frequency':        np.array(omega_list)
-            }
-        return sites_idx, result
-
-    def get_hessian_diag(self):
-        """
-        Calculate the diagonal element of the Hessian matrix for
-        e.g. 2nd order derivative of Hamiltonian for canonical variable
-        of matter, d^2 H/dq^2 = 1/m and d^2 H/dp^2 = m*omega^2
-        """
-        _, data = self.get_dipole_active_data()
-        M = data['reduced_mass']
-        w = data['frequency']
-
-        dqdq = M * w ** 2
-        dpdp = 1 / M
-
-        return dqdq, dpdp
+        return all_sites_data
 
 def all_mode_inactive(nmfreq, mu_list):
     """
@@ -340,6 +192,143 @@ def all_mode_inactive(nmfreq, mu_list):
         preferabbly in raw_data (from Gaussian output)
     """
     return np.zeros(len(nmfreq), dtype = bool)
+
+def sample_rotation_matrix_householder(N):
+    """
+    Generate N random 3x3 rotation matrices based on Householder method:
+    https://www.blopig.com/blog/2021/08/uniformly-sampled-3d-rotation-matrices/
+    See the test for this method below
+    Args:
+    + N (int): number of rotation matrices to be generated
+    """
+    R = np.zeros((N,3,3))
+    x1 = np.random.uniform(0, 1, size = N)
+
+    R[:,0,0] = np.cos(2 * np.pi * x1)
+    R[:,1,1] = np.cos(2 * np.pi * x1)
+    R[:,0,1] = np.sin(2 * np.pi * x1)
+    R[:,1,0] = -np.sin(2 * np.pi * x1)
+    R[:,2,2] = np.ones(N)
+
+    x2 = np.random.uniform(0, 1, size = N)
+    x3 = np.random.uniform(0, 1, size = N)
+    v = np.zeros((N,3))
+
+    v[:,0] = np.cos(2 * np.pi * x2) * np.sqrt(x3)
+    v[:,1] = np.sin(2 * np.pi * x2) * np.sqrt(x3)
+    v[:,2] = np.sqrt(1 - x3)
+
+    vvT = np.einsum('ni,nj->nij',v,v)
+    I = np.tile(np.eye(3)[np.newaxis,:,:], (N,1,1))
+    H = I - 2 * vvT
+
+    M = - np.einsum('nij,njk->nik', H, R)
+    return M
+
+def read_gaussian_out(PATH):
+    with open(PATH,'r') as handle:
+       lines = handle.readlines()
+
+    number_pattern = r'[-+]?\d*\.\d+|\d+\.?'
+
+    frequencies = []
+    ir_intensity = []
+    dip_strength = []
+    dip_trans_moment = []
+    red_masses = []
+
+    for i, line in enumerate(lines):
+        if 'SCF Done' in line:
+            # for each line with "SCF Done", look for all numbers in the line
+            numbers_in_SCF_done_line = re.findall(number_pattern, line)
+
+        if 'Frequencies' in line:
+            numbers_in_freq_lines = re.findall(number_pattern, line)
+            assert len(numbers_in_freq_lines) <= 3
+            frequencies += [float(freq) for freq in numbers_in_freq_lines]
+
+        if 'IR Inten' in line:
+            numbers_in_irinten_lines = re.findall(number_pattern, line)
+            assert len(numbers_in_freq_lines) == len(numbers_in_irinten_lines)
+            ir_intensity += [float(inten) for inten in numbers_in_irinten_lines]
+
+        if 'Dip. str.' in line:
+            numbers_in_dipstr_lines = re.findall(number_pattern, line)
+            assert len(numbers_in_freq_lines) == len(numbers_in_dipstr_lines)
+            dip_strength += [float(dip) for dip in numbers_in_dipstr_lines]
+
+        if 'Red. masses' in line:
+            numbers_in_redmass_lines = re.findall(number_pattern, line)
+            assert len(numbers_in_freq_lines) == len(numbers_in_redmass_lines)
+            red_masses += [float(mass) for mass in numbers_in_redmass_lines]
+
+        if 'Electric dipole transition moment' in line:
+            numbers_in_ediptran_lines = (line.split(':')[1]).split()
+            numbers_in_ediptran_lines = [float(num.replace('D','e')) for num in numbers_in_ediptran_lines]
+            assert len(numbers_in_ediptran_lines) == 3
+            dip_trans_moment += [[float(dip) for dip in numbers_in_ediptran_lines]]
+
+        if 'Rotational temperature' in line:
+            numbers_in_rottemp_line = re.findall(number_pattern, line)
+            rotational_temperature = [float(num) for num in numbers_in_rottemp_line]
+
+        if 'Molecular mass' in line:
+            numbers_in_line = re.findall(number_pattern, line)
+            assert len(numbers_in_line) == 1
+            molecular_mass = float(numbers_in_line[0])
+
+        if 'Rotational symmetry number' in line:
+            numbers_in_line = re.findall(number_pattern, line)
+            assert len(numbers_in_line) == 1
+            rot_sym_number = float(numbers_in_line[0])
+
+    assert len(numbers_in_SCF_done_line) <= 3
+    if len(numbers_in_SCF_done_line) == 3:
+        scf_energy = float(numbers_in_SCF_done_line[1])
+
+    result = {
+        'energy':scf_energy,
+        'frequency': np.array(frequencies),
+        'intensity':np.array(ir_intensity),
+        'reduced_mass':np.array(red_masses),
+        'dipole_strength':np.array(dip_strength),
+        'dipole_moment':np.array(dip_trans_moment),
+        'rotational_temperature':np.array(rotational_temperature),
+        'rotational_symmetry_number':rot_sym_number,
+        'molecular_mass':molecular_mass
+        }
+
+    return result
+
+def convert_data(raw_data):
+
+    data = deepcopy(raw_data)
+    data.update({
+        "energy": raw_data['energy']
+        }) #convert to Hartree
+
+    data.update({
+        "frequency": convert_wavenumber(raw_data['frequency'])
+        }) #convert to (time a.u)^-1
+
+    data.update({
+        "reduced_mass": convert_mass(raw_data['reduced_mass'])
+        }) #convert to (mass a.u.)
+
+    data.update({
+        "dipole_moment": convert_dipole(raw_data['dipole_moment'])
+        }) #convert to e.a_0 (dipole a.u.)
+
+    dipstr = np.array(raw_data['dipole_strength'])
+    data.update({
+        "dipole_strength": convert_dipole(np.sqrt(dipstr))**2
+        }) #convert to (e.a_0)^2
+
+    data.update({
+        "molecular_mass": convert_mass(raw_data['molecular_mass'])
+        }) #convert to (mass a.u.), caution big number
+
+    return data
 
 if __name__ == '__main__':
     
@@ -366,9 +355,9 @@ if __name__ == '__main__':
     Lx = 100; Ly = 100; Lz = 100;
 
     composition = {
-        'B':0, 
+        'B':2, 
         'I':0, 
-        'BI':1}
+        'BI':3}
     ROOT = '/Users/macbook/code/chemeq_optcav/src/gaussian_output'
     gaussian_path_dict = {
         'B': ROOT + '/benzenef.out',
@@ -380,22 +369,18 @@ if __name__ == '__main__':
         compositions=composition, 
         Lx=Lx,Ly=Ly,Lz=Lz,
         gaussian_output_path=gaussian_path_dict,
-        active_frequency = 3103,
-        frequency_span = 1, dipole_threshold = 20,
-        maximum_sites = 7,
+        active_frequency = 3105,
+        frequency_span = 10, dipole_threshold = 20,
         verbose = False,
         randomize = False,
     )
 
-    _, data = molecules.get_dipole_active_data()
-    print(CONST.convert_wavenumber_cm(data['frequency']))
+    print(molecules.data['B'].keys())
 
-    #print(molecules.lnQ('B',T = T))
-    #print(molecules.lnQvib('B',T = T, vib_type = 'active'))
-    #print(molecules.lnQvib('B',T = T, vib_type = 'inactive'))
-    #print(molecules.lnQvib('B',T = T, vib_type = 'all'))
+    freq_list = to_cm(molecules.get_all_sites_active_mode_property('frequency'))
+    redmass = molecules.get_all_sites_active_mode_property('reduced_mass')
+    mu_list = molecules.get_all_sites_active_mode_property('dipole_moment')
 
-
-
-
+    for i, freq in enumerate(freq_list):
+        print('{:.2f} \t {:.2f} \t {}'.format(freq, redmass[i], mu_list[i]))
 

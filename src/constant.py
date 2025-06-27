@@ -26,8 +26,6 @@ def to_cm(array):
     freq =  array / ((CONST.c * 10**2) * CONST.h / Eh)
     return freq
 
-def calculate_cavity_length(cavity_freq):
-    return np.pi / (convert_wavenumber(cavity_freq) / c)
 
 def convert_mass(array):
     """

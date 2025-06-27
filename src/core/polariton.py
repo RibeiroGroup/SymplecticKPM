@@ -40,7 +40,11 @@ def compute_hessian(
     verbose = False
     ):
     """
-    Get the Hessian matrix from the molecule and field
+    Construct the Hessian matrix from the molecule and field.
+    The Hessian matrix has the property as follows:
+    - Is a 2N x 2N matrix with N = # molecules * # of modes per molecules + 2 # wavevectors
+    - First N indices are positions, while last N indices are momentum
+    - 
     Args:
     + molecule (MoleculeEnsemble object): 
     + field (MultimodeOpticalCavity object)

@@ -1,3 +1,4 @@
+from copy import deepcopy
 import numpy as np
 import scipy.constants as CONST
 
@@ -50,42 +51,6 @@ def convert_dipole(array):
     dipole /= (1e2  * CONST.e * a0)
 
     return dipole
-
-def convert_data(raw_data, replace_dipole_str_w_magnitude = True):
-
-    data = raw_data
-    data.update({
-        "energy": raw_data['energy']
-        }) #convert to Hartree
-
-    data.update({
-        "frequency": convert_wavenumber(raw_data['frequency'])
-        }) #convert to (time a.u)^-1
-
-    data.update({
-        "reduced_mass": convert_mass(raw_data['reduced_mass'])
-        }) #convert to (mass a.u.)
-
-    data.update({
-        "dipole_moment": convert_dipole(raw_data['dipole_moment'])
-        }) #convert to e.a_0 (dipole a.u.)
-
-    dipstr = np.array(raw_data['dipole_strength'])
-    if replace_dipole_str_w_magnitude:
-        del data['dipole_strength']
-        data.update({
-            "dipole_magnitude": convert_dipole(np.sqrt(dipstr))
-            }) #convert to (e.a_0)
-    else:
-        data.update({
-            "dipole_strength": convert_dipole(np.sqrt(dipstr))**2
-            }) #convert to (e.a_0)^2
-
-    data.update({
-        "molecular_mass": convert_mass(raw_data['molecular_mass'])
-        }) #convert to (mass a.u.), caution big number
-
-    return data
 
 # Boltzmann constant in a.u.: Eh/K
 Kb = CONST.k / Eh

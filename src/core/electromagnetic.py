@@ -2,8 +2,6 @@ import copy
 import numpy as np
 import constant as CONST
 
-from molecule import MoleculeEnsemble
-
 def repeat_x3(array):
     array = np.tile(
         array[:,np.newaxis], (1,3))
@@ -49,26 +47,13 @@ class MultimodeOpticalCavity:
 
         return k_vector, omega
 
-    def get_omega(self, repeat = True, in_cm = False):
-        omega = self.omega
-        if repeat:
-            omega  = np.repeat(omega, 2)
-        if in_cm:
-            omega = CONST.convert_wavenumber_cm(omega)
-        return omega
-
-    def eval_mode_function(self, molecule, reshape = True):
+    def eval_mode_function(self, R, reshape = True):
         """
+        Evaluate the mode function of the electromagnetic field
+        at the given spatial position
         Args:
         + molecule (MoleculeEnsemble object):
         """
-        if isinstance(molecule, MoleculeEnsemble):
-            R = molecule.sites
-        elif isinstance(molecule, np.ndarray):
-            R = molecule 
-        else: 
-            raise Exception("Expect molecule is np.ndarray or MoleculeEnsemble, receive: ", type(molecule))
-
         k_val = np.sqrt(np.einsum("ni,ni->n",self.k_vector,self.k_vector)) 
 
         # calculating in-plane wavevector kappa vector 
@@ -120,44 +105,38 @@ class MultimodeOpticalCavity:
         # k = #k-vec, i = 1 (# polarize), m = #atoms, j = 3
         f_te = expkz * np.sin(np.einsum("k,m->km",kz,R[:,-1].ravel()))
 
-        f_te = np.tile(f_te[:,np.newaxis,:,np.newaxis], (1,1,1,3))
-        eta = np.tile(eta[:,np.newaxis,np.newaxis,:], (1,1,len(R),1))
+        f_te = np.tile(f_te[:,:,np.newaxis], (1,1,3))
+        eta = np.tile(eta[:,np.newaxis,:], (1,len(R),1))
 
         f_te = f_te * eta
 
         #TM mode, shape (k, i, m, j), 
         # k = #k-vec, m = #atoms, i = 1 (# polarize), j = 3
         coskz = np.cos(np.einsum("k,m->km",kz,R[:,-1].ravel())) * expkz
-        coskz = np.tile(coskz[:,np.newaxis,:,np.newaxis],(1,1,1,3))
+        coskz = np.tile(coskz[:,:,np.newaxis],(1,1,3))
 
         sinkz = np.sin(np.einsum("k,m->km",kz,R[:,-1].ravel())) * expkz
-        sinkz = np.tile(sinkz[:,np.newaxis,:,np.newaxis],(1,1,1,3))
+        sinkz = np.tile(sinkz[:,:,np.newaxis],(1,1,3))
 
         # calculating the (kappa / k) . z_vec       and tiling the result
         z_vec = z_vec * repeat_x3(kappa / k_val)
-        z_vec = np.tile(z_vec[:,np.newaxis,np.newaxis,:], (1,1,len(R),1))
+        z_vec = np.tile(z_vec[:,np.newaxis,:], (1,len(R),1))
 
         # calculating the (   kz / k) . kappa_unit  and tiling the result
         kappa = repeat_x3(kz / k_val) * kappa_unit
-        kappa = np.tile(kappa[:,np.newaxis,np.newaxis,:], (1,1,len(R),1))
+        kappa = np.tile(kappa[:,np.newaxis,:], (1,len(R),1))
 
         f_tm = coskz * z_vec - 1j * sinkz * kappa
 
+        """
         # concatenate along the i axis => 2 polarize
         f_r = np.concatenate((f_te, f_tm), axis = 1)
 
         if reshape:
             f_r = f_r.reshape(len(k_val) * 2, R.shape[0], 3)
+        """
 
-        return f_r
-
-    def get_hessian_diag(self):
-        dqdq = (self.get_omega())**2
-        dpdp = np.repeat(
-                np.ones(self.k_vector.shape[0]), 2
-            )
-
-        return dqdq, dpdp
+        return f_te, f_tm
 
 def kvec_generator(max_qx, max_qy, max_kz = 1, tm0 = False):
     kvec_list = []
@@ -185,6 +164,9 @@ def kvec_generator2(max_q, max_kz = 1):
         kvec_list += [[0, i, kz] for i in range(1, max_q)]
 
     return np.array(kvec_list)
+
+def calculate_cavity_length(cavity_freq):
+    return np.pi / (CONST.convert_wavenumber(cavity_freq) / CONST.c)
 
 def cavity_single_mode_function(k, R):
     assert k.shape[0] == 3 and len(k.shape) == 1
@@ -249,19 +231,18 @@ if __name__ == '__main__':
 
     np.random.seed(100)
     R = np.random.rand(1,3)
-    fr = field.eval_mode_function(R)
+    fte, ftm = field.eval_mode_function(R)
 
     for n in range(len(k_vec)):
         print(n,'--',k_vec[n])
 
-        print(fr.shape)
-        print(fr[2*n])
-        print(fr[2*n + 1])
+        print(fte[n])
+        print(ftm[n])
 
         print('___________')
-        fte,ftm = cavity_single_mode_function(k_vec[n], R[0])
-        print(fte)
-        print(ftm)
+        fte_, ftm_ = cavity_single_mode_function(k_vec[n], R[0])
+        print(fte_)
+        print(ftm_)
 
         print('###########')
 
