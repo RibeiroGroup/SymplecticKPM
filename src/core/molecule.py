@@ -155,7 +155,7 @@ class MoleculeEnsemble:
 
         return data
 
-    def get_all_sites_active_mode_property(self, prop, rotate = True):
+    def get_all_sites_active_modes_property(self, prop, rotate = True):
         """
         Get dipole active vibrational data for each site. Therefore the property only
         limit to 'reduced_mass', 'frequency', 'dipole_strength', and 'dipole_moment'.
@@ -377,9 +377,9 @@ if __name__ == '__main__':
 
     print(molecules.data['B'].keys())
 
-    freq_list = to_cm(molecules.get_all_sites_active_mode_property('frequency'))
-    redmass = molecules.get_all_sites_active_mode_property('reduced_mass')
-    mu_list = molecules.get_all_sites_active_mode_property('dipole_moment')
+    freq_list = to_cm(molecules.get_all_sites_active_modes_property('frequency'))
+    redmass = molecules.get_all_sites_active_modes_property('reduced_mass')
+    mu_list = molecules.get_all_sites_active_modes_property('dipole_moment')
 
     for i, freq in enumerate(freq_list):
         print('{:.2f} \t {:.2f} \t {}'.format(freq, redmass[i], mu_list[i]))

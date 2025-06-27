@@ -27,9 +27,9 @@ compositions = {
     'I' : N_B,
     'BI': N_BI
 }
-maximum_sites = N_B + N_BI
 molecule_active_frequency = None
 
 real_molar = 1e-3
 
-#LIGHT-MATTER COUPLING settings
+# SCAN mode - nothing for single calculation
+scan = None

@@ -33,9 +33,8 @@ def mean_field_frequency(
     return UP, LP
 
 def compute_hessian(
-    molecule, field, 
-    mode_function_val,
-    coupling_strength, 
+    molecules, field, coupling_strength, 
+    mode_function_val = None,
     dipole_interaction = False,
     verbose = False
     ):
@@ -60,66 +59,59 @@ def compute_hessian(
 
     # read dipole active data from molecule object
     g = coupling_strength
-    _, moldata = molecule.get_dipole_active_data()
-    # it is always better to output a organize dict than output tuple of miscellaneous stuff
-    mu = moldata['dipole_moment']
-    M = moldata['reduced_mass']
-    omega = moldata['frequency']
+    # retrieve data from the MoleculeEnsemble instance
+    dipole_moment = molecules.get_all_sites_active_modes_property('dipole_moment')
+    reduced_mass = molecules.get_all_sites_active_modes_property('reduced_mass')
+    frequency = molecules.get_all_sites_active_modes_property('frequency')
 
-    if verbose:
-        print('{} molecules normal mode frequencies considered: with unique modes:'.format(len(omega)))
-        print(set(CONST.convert_wavenumber_cm(omega)))
+    if mode_function_val is None:
+        mode_function_val = field.eval_mode_function(molecules.sites) 
 
-    try:
-        assert mode_function_val.shape == (field.n_modes * 2, molecule.maximum_sites, 3)
-    except:
-        raise Exception('Expected shape {}, input shape {}'.format(
-            (field.n_modes * 2, molecule.maximum_sites, 3),mode_function_val.shape)
-            )
+    F_kte, F_ktm = mode_function_val
 
-    # get values of mode function at sites that are occupied
-    mode_function_val = mode_function_val[:,:len(molecule.occupations),:]
     # since each molecules may have more than one vibrational modes, the values of 
     # mode function need to be repeated
-    # firstly, the number of normal modes at each sites need to be calculated
-    repeat_sites = [np.sum(molecule.active_modes[occ]) for occ in molecule.occupations]
-    # and then repeat
-    mode_function_val = np.repeat(mode_function_val, repeat_sites, axis = 1)
+    F_kte = np.repeat(F_kte, molecules.num_active_modes_per_site, axis = 1)
+    F_ktm = np.repeat(F_ktm, molecules.num_active_modes_per_site, axis = 1)
+    F_k = np.vstack([F_kte, F_ktm])
 
     # confirm that box size of the MoleculeEnsemble object and the MultimodeOpticalCavity are the same
-    assert molecule.box_dim[0] == field.box_dim[0]
-    assert molecule.box_dim[1] == field.box_dim[1]
-    assert molecule.box_dim[2] == field.box_dim[2]
+    assert molecules.box_dim[0] == field.box_dim[0]
+    assert molecules.box_dim[1] == field.box_dim[1]
+    assert molecules.box_dim[2] == field.box_dim[2]
     V = field.box_dim[0] * field.box_dim[1] * field.box_dim[2]
 
     # calculate number of degree of freedom (DoF)
     # each EM k-vector or mode contributes 2 DoF, 
-    dof_k = field.n_modes * 2
+    N_em = F_kte.shape[0] + F_ktm.shape[0]
     # while each normal mode contribute 1 DoF
-    dof_F = mu.shape[0] 
+    N_vib = frequency.shape[0] 
     # Hessian dimension is 2 times the DoF
-    N = (dof_k + dof_F)
+    N = (N_em + N_vib)
     N2 = int(N * 2)
     Hess = np.zeros((N2,N2))
 
-    ##################################
-    ### CALCULATE HESSIAN DIAGONAL ###
-    ##################################
-    DqF , DpF = molecule.get_hessian_diag()
-    Dqk , Dpk = field.get_hessian_diag()
-    diagonal = np.hstack([DqF, Dqk, DpF, Dpk])
+    #################################################################
+    ### CALCULATE HESSIAN DIAGONAL & SELF-DIPOLE INTERACTION TERM ###
+    #################################################################
+    diagonal = np.hstack([
+        reduced_mass * frequency**2,
+        np.tile(field.omega,2)**2,
+        1 / reduced_mass,
+        np.ones(N_em)
+        ])
     assert len(diagonal) == N2
     np.fill_diagonal(Hess, diagonal)
 
     #########################################
     ### CALCULATE DIPOLE INTERACTION TERM ###
     #########################################
-    M_omega = M * omega
+    M_omega = reduced_mass * frequency
 
     # mu_iF.F(R_F) * mu_jG.F*(R_G) + c.c. = 2 * Real[mu_iF.F(R_F) * mu_jG.F*(R_G)] 
     # (with . is dot product, * is multiply, and F* is c.c. of F)
-    mu_dot_F = np.einsum('nj,knj->nk',mu,mode_function_val)
-    mu_dot_Fs = np.einsum('nj,knj->nk',mu,np.conjugate(mode_function_val))
+    mu_dot_F = np.einsum('nj,knj->nk',dipole_moment,F_k)
+    mu_dot_Fs = np.einsum('nj,knj->nk',dipole_moment,np.conjugate(F_k))
 
     if dipole_interaction == True:
         mu_dot_F2 = 2 * np.real(
@@ -143,6 +135,7 @@ def compute_hessian(
     else:
         raise Exception('Expect argument for dipole_interaction to be boolean')
 
+
     ########################################
     ### CALCULATE THE Q_F - Q_k COUPLING ###
     ########################################
@@ -150,9 +143,9 @@ def compute_hessian(
     # thus is located in the upper triangle of the Hessian
     # while the transpose lie in the lower triangle
 
-    omega_k = field.get_omega()
-    omega_k = np.tile(omega_k[np.newaxis,:], (dof_F,1))
-    coeff = g * np.tile(np.sqrt(M_omega)[:,np.newaxis], (1, dof_k)) / np.sqrt(V)
+    omega_k = np.tile(field.omega, 2)
+    omega_k = np.tile(omega_k[np.newaxis,:], (N_vib,1))
+    coeff = g * np.tile(np.sqrt(M_omega)[:,np.newaxis], (1, N_em)) / np.sqrt(V)
 
     QQ = 2 * omega_k * coeff * np.real(mu_dot_F)
 
@@ -169,13 +162,13 @@ def compute_hessian(
     ### ASEMBLE THE HESSIAN MATRIX ###
     ##################################
 
-    Hess[:dof_F, :dof_F] += DSE
+    Hess[:N_vib, :N_vib] += DSE
 
-    Hess[:dof_F, dof_F:dof_F + dof_k] = QQ
-    Hess[dof_F:dof_F + dof_k, :dof_F] = QQ.T
+    Hess[:N_vib, N_vib:N_vib + N_em] = QQ
+    Hess[N_vib:N_vib + N_em, :N_vib] = QQ.T
 
-    Hess[:dof_F, N+dof_F:] = QP
-    Hess[N+dof_F:, :dof_F] = QP.T
+    Hess[:N_vib, N+N_vib:] = QP
+    Hess[N+N_vib:, :N_vib] = QP.T
 
     return Hess
 
@@ -243,7 +236,7 @@ def exact_williamson(hessian):
     return omega
 
 def compute_exact_polariton_frequency(
-    molecule, field, 
+    molecules, field, 
     mode_function_val,
     coupling_strength, 
     dipole_interaction = False):

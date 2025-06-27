@@ -1,6 +1,7 @@
 import numpy as np
 import scipy.constants as CONST
 
+Eh,_,_ = CONST.physical_constants['Hartree energy']
 Kb = CONST.k / Eh
 
 def beta(T):
