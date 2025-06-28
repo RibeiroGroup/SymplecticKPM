@@ -45,6 +45,7 @@ class MoleculeEnsemble:
         ):
 
         self.box_dim = np.array([Lx, Ly, Lz])
+        self.V = Lx * Ly * Lz
 
         # saving the compositions data
         self.compositions = compositions

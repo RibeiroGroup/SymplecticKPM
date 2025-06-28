@@ -71,5 +71,16 @@ assert isinstance(INP.compositions, dict)
 ########################################################################################
 ########################################################################################
 
+Lz = EM.calculate_cavity_length(INP.cavity_frequency)
+
+molecules = MOL.MoleculeEnsemble(
+    Lx = INP.Lx, Ly = INP.Ly, Lz = Lz,
+    compositions = INP.compositions, 
+    gaussian_output_path = INP.output_dict
+)
+
+cavity = EM.MultimodeOpticalCavity(
+    Lx = INP.Lx, Ly = INP.Ly, Lz = Lz
+)
 
 
