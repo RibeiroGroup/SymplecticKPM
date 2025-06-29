@@ -4,12 +4,14 @@ Main scripts for calculating the polariton-induced shift in thermodynamics prope
 
 import os, sys, pickle, tqdm
 import argparse as args
+from tqdm import tqdm as TQDM
+
 import numpy as np
 
 import core.molecule as MOL
 import core.electromagnetic as EM
 import core.polariton as POL
-import core.statmech as STM
+import core.statmech as STAT
 import core.constant as CONST
 
 ##########################
@@ -29,16 +31,6 @@ parser.add_argument(
 )
 
 parser.add_argument(
-    '-o', '--output', default = None, type = str,
-    help =  'Name of the output folder that contain result pickles. If not provided, the value of "config" will be used."'
-        )
-
-parser.add_argument(
-    '-O', '--output_root', default = 'pickle_jar', type = str,
-    help =  'Root for the output. Default: pickle_jar'
-        )
-
-parser.add_argument(
     '-f', '--force', default = 0, type = int,
     help = 'Write the output forcefully if the output folder exist.'
         )
@@ -54,6 +46,9 @@ exec('import {}.{} as INP'.format(args.root, args.config))
 ########################################################################################
 ###### CONFIRM THAT ALL VARIABLES NEEDED ARE DEFINED IN THE SIMULATION INPUT FILE ######
 ########################################################################################
+assert isinstance(INP.output_type, str)
+assert INP.runtype in ['single', 'multiple_cavity_frequency']
+
 assert isinstance(INP.random_seed, int)
 assert isinstance(INP.T, float) or isinstance(INP.T, int)
 
@@ -76,11 +71,67 @@ Lz = EM.calculate_cavity_length(INP.cavity_frequency)
 molecules = MOL.MoleculeEnsemble(
     Lx = INP.Lx, Ly = INP.Ly, Lz = Lz,
     compositions = INP.compositions, 
-    gaussian_output_path = INP.output_dict
+    gaussian_output_path = INP.output_dict,
+    active_frequency = INP.molecule_active_frequency 
 )
 
-cavity = EM.MultimodeOpticalCavity(
-    Lx = INP.Lx, Ly = INP.Ly, Lz = Lz
+cavity = EM.MultimodeOpticalCavity(Lx = INP.Lx, Ly = INP.Ly, Lz = Lz)
+
+k_vector_int = EM.kvec_generator(INP.max_qx, INP.max_qy, INP.max_kz)
+
+kvec, omega = cavity.calculate_kvector(k_vector_int, update = False)
+
+k_vector_int = k_vector_int[np.argsort(omega)]
+kvec, omega = cavity.calculate_kvector(k_vector_int, update = True)
+
+coupling_strength = np.sqrt(INP.real_molar / molecules.get_molar())
+
+hessian = POL.compute_hessian(
+    molecules = molecules, field = cavity, 
+    coupling_strength = coupling_strength,
+    dipole_interaction = INP.dipole_interaction
 )
+
+polariton_frequency = POL.exact_williamson(hessian)
+Apol = STAT.Avib(polariton_frequency, INP.T)
+
+mol_frequency = molecules.get_all_sites_active_modes_property('frequency')
+Amol = STAT.Avib(mol_frequency, INP.T)
+
+cavity_frequency = np.tile(cavity.omega, 2)
+Acavity = STAT.Avib(cavity_frequency, INP.T)
+
+assert len(Apol) == (len(Amol) + len(Acavity))
+
+deltaA_vib = np.sum(Apol) - np.sum(Amol) - np.sum(Acavity)
+
+metadata = {
+    'dimension': [INP.Lx, INP.Ly, Lz], 'k_vector_int': k_vector_int,
+    'compositions': INP.compositions, 'output_dict':INP.output_dict
+}
+
+result = {
+    'molecules': molecules, 'field': cavity,
+    'cavity_frequency': cavity_frequency,
+    'molecules_frequency': mol_frequency,
+    'polariton_frequency': polariton_frequency,
+    'deltaA_vib': deltaA_vib
+}
+
+if os.path.isdir(INP.output):
+    try:
+        assert args.force
+    except AssertionError:
+        raise Exception('Output folder detected. Argument -f need to be set to True to overwrite.')
+
+else:
+    os.mkdir(INP.output)
+
+with open(INP.output + '/metadata.pkl', 'wb') as handle:
+    pickle.dump(metadata, handle)
+
+with open(INP.output + '/result.pkl', 'wb') as handle:
+    pickle.dump(result, handle)
+
 
 

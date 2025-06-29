@@ -235,20 +235,6 @@ def exact_williamson(hessian):
     assert omega.shape[0] == int(hessian.shape[0] / 2)
     return omega
 
-def compute_exact_polariton_frequency(
-    molecules, field, 
-    mode_function_val,
-    coupling_strength, 
-    dipole_interaction = False):
-
-    hessian = compute_hessian(
-        molecule, field, mode_function_val,
-        coupling_strength, dipole_interaction)
-
-    freq = exact_williamson(hessian)
-
-    return freq
-
 if __name__ == '__main__':
     import argparse
     import molecule as MOL

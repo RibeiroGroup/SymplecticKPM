@@ -1,16 +1,19 @@
 # META parameters
+output = 'pickle_jar/simulation1'
+runtype = 'single'
+
 random_seed = 610
 T = 298
 
 # CAVITY settings
-Lx = 2e6
-Ly = 2e6
+Lx = 5e6
+Ly = 5e6
 # Lz will be calculated based on the cavity base frequency (1/cm)
-cavity_frequency = 1000
+cavity_frequency = 2000
 
-max_qx = 500
+max_qx = 99
 max_qy = 0
-max_kz = 5
+max_kz = 1
 
 tm0_mode = False
 
@@ -27,9 +30,11 @@ compositions = {
     'I' : N_B,
     'BI': N_BI
 }
-molecule_active_frequency = None
+molecule_active_frequency = 3103
 
-real_molar = 1e-3
+# INTERACTION parameters
+# real molar is parameter used to calculate the coupling strength
+real_molar = 1e-2
+# dipole - dipole interaction
+dipole_interaction = True
 
-# SCAN mode - nothing for single calculation
-scan = None

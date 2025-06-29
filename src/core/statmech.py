@@ -1,3 +1,6 @@
+"""
+Collection of function for calculating thermodynamics functions
+"""
 import numpy as np
 import scipy.constants as CONST
 
@@ -5,9 +8,19 @@ Eh,_,_ = CONST.physical_constants['Hartree energy']
 Kb = CONST.k / Eh
 
 def beta(T):
+    """
+    Calculate the invert temperature in atomic unit
+    Args:
+        + T (float): temperature in K
+    Return:
+        + float: 1 / (kT) in atomic unit
+    """
     return 1 / (Kb * T)
 
 def zpve(omega):
+    """
+    Calculating the zero-point vibrational energy
+    """
     return omega / 2
 
 def entropy(A, E, T):
@@ -53,8 +66,11 @@ def lnQrot(rot_temp, sigma, T):
     lnq_rot = np.log((np.pi**0.5 / sigma) * (T**3 / Theta)**0.5)
     return lnq_rot
 
-def helmholtz(lnQ, beta):
-    return -beta**(-1) * lnQ
+def helmholtz(lnQ, T):
+    return - Kb * T * lnQ
+
+def Avib(frequency, T):
+    return helmholtz(lnQvib(frequency, T), T) 
 
 def Evib(omega, beta):
     return zpve(omega) + omega / (np.exp(beta * omega) - 1)
