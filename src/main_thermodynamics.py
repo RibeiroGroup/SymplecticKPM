@@ -2,7 +2,7 @@
 Main scripts for calculating the polariton-induced shift in thermodynamics property of molecules ensemble
 """
 
-import os, sys, pickle, tqdm
+import os, sys, pickle, time
 import argparse as args
 from tqdm import tqdm as TQDM
 
@@ -46,7 +46,7 @@ exec('import {}.{} as INP'.format(args.root, args.config))
 ########################################################################################
 ###### CONFIRM THAT ALL VARIABLES NEEDED ARE DEFINED IN THE SIMULATION INPUT FILE ######
 ########################################################################################
-assert isinstance(INP.output_type, str)
+assert isinstance(INP.output, str)
 assert INP.runtype in ['single', 'multiple_cavity_frequency']
 
 assert isinstance(INP.random_seed, int)
@@ -66,8 +66,10 @@ assert isinstance(INP.compositions, dict)
 ########################################################################################
 ########################################################################################
 
+# calculating the cavity length based on the desired cavity frequency
 Lz = EM.calculate_cavity_length(INP.cavity_frequency)
 
+#preparing the molecules
 molecules = MOL.MoleculeEnsemble(
     Lx = INP.Lx, Ly = INP.Ly, Lz = Lz,
     compositions = INP.compositions, 
@@ -77,46 +79,50 @@ molecules = MOL.MoleculeEnsemble(
 
 cavity = EM.MultimodeOpticalCavity(Lx = INP.Lx, Ly = INP.Ly, Lz = Lz)
 
+# calculating the frequency
 k_vector_int = EM.kvec_generator(INP.max_qx, INP.max_qy, INP.max_kz)
-
 kvec, omega = cavity.calculate_kvector(k_vector_int, update = False)
-
+#  to sorted the wavevectors according to the frequency
 k_vector_int = k_vector_int[np.argsort(omega)]
-kvec, omega = cavity.calculate_kvector(k_vector_int, update = True)
 
 coupling_strength = np.sqrt(INP.real_molar / molecules.get_molar())
 
-hessian = POL.compute_hessian(
-    molecules = molecules, field = cavity, 
-    coupling_strength = coupling_strength,
-    dipole_interaction = INP.dipole_interaction
-)
-
-polariton_frequency = POL.exact_williamson(hessian)
-Apol = STAT.Avib(polariton_frequency, INP.T)
-
-mol_frequency = molecules.get_all_sites_active_modes_property('frequency')
-Amol = STAT.Avib(mol_frequency, INP.T)
-
-cavity_frequency = np.tile(cavity.omega, 2)
-Acavity = STAT.Avib(cavity_frequency, INP.T)
-
-assert len(Apol) == (len(Amol) + len(Acavity))
-
-deltaA_vib = np.sum(Apol) - np.sum(Amol) - np.sum(Acavity)
-
 metadata = {
-    'dimension': [INP.Lx, INP.Ly, Lz], 'k_vector_int': k_vector_int,
-    'compositions': INP.compositions, 'output_dict':INP.output_dict
+    'dimension': [INP.Lx, INP.Ly, Lz], 'compositions': INP.compositions, 
+    'output_dict':INP.output_dict, 'real_molar': INP.real_molar,
+    'coupling_strength': coupling_strength, 'success': True
 }
 
-result = {
-    'molecules': molecules, 'field': cavity,
-    'cavity_frequency': cavity_frequency,
-    'molecules_frequency': mol_frequency,
-    'polariton_frequency': polariton_frequency,
-    'deltaA_vib': deltaA_vib
-}
+def single_DeltaA(k_vector_int):
+
+    kvec, omega = cavity.calculate_kvector(k_vector_int, update = True)
+
+    hessian = POL.compute_hessian(
+        molecules = molecules, field = cavity, 
+        coupling_strength = coupling_strength,
+        dipole_interaction = INP.dipole_interaction
+    )
+
+    polariton_frequency = POL.exact_williamson(hessian)
+    Apol = STAT.Avib(polariton_frequency, INP.T)
+
+    mol_frequency = molecules.get_all_sites_active_modes_property('frequency')
+    Amol = STAT.Avib(mol_frequency, INP.T)
+
+    cavity_frequency = np.tile(omega, 2)
+    Acavity = STAT.Avib(cavity_frequency, INP.T)
+
+    assert len(Apol) == ( len(Amol) + len(Acavity) )
+
+    deltaA_vib = np.sum(Apol) - np.sum(Amol) - np.sum(Acavity)
+
+    result = {
+        'molecules': molecules, 'field': cavity, 'k_vector_int': k_vector_int, 
+        'cavity_frequency': omega, 'molecules_frequency': mol_frequency,
+        'polariton_frequency': polariton_frequency, 'DeltaA_vib': deltaA_vib
+    }
+
+    return result
 
 if os.path.isdir(INP.output):
     try:
@@ -124,14 +130,39 @@ if os.path.isdir(INP.output):
     except AssertionError:
         raise Exception('Output folder detected. Argument -f need to be set to True to overwrite.')
 
+    print('Overwrite data to: ', INP.output,'. Ctrl-C to stop. Program start in 10 seconds.')
+    time.sleep(10)
+
 else:
     os.mkdir(INP.output)
 
-with open(INP.output + '/metadata.pkl', 'wb') as handle:
-    pickle.dump(metadata, handle)
+if __name__ == '__main__':
+    if INP.runtype == 'single':
+        result = single_DeltaA(k_vector_int)
 
-with open(INP.output + '/result.pkl', 'wb') as handle:
-    pickle.dump(result, handle)
+    elif INP.runtype == 'multiple_cavity_frequency':
+        result = {'full_result':[], 'DeltaA':[], 'added_cavity_frequency':[]}
+
+        for i in TQDM(range(1,len(k_vector_int))):
+
+            try:
+                single_result = single_DeltaA(k_vector_int[:i])
+            except Exception:
+                print('Error encountered, run terminated.')
+                metadata.update({'success': False})
+                break 
+
+            result['full_result'].append(single_result)
+
+            result['DeltaA'].append(single_result['DeltaA_vib'])
+
+            result['added_cavity_frequency'].append(single_result['cavity_frequency'][-1])
+
+    with open(INP.output + '/metadata.pkl', 'wb') as handle:
+        pickle.dump(metadata, handle)
+
+    with open(INP.output + '/result.pkl', 'wb') as handle:
+        pickle.dump(result, handle)
 
 
 

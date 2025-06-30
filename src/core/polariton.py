@@ -133,7 +133,7 @@ def compute_hessian(
         DSE = np.diag(2 * DSE)
 
     else:
-        raise Exception('Expect argument for dipole_interaction to be boolean')
+        raise Exception('Expect argument for dipole_interaction to be a boolean')
 
 
     ########################################
