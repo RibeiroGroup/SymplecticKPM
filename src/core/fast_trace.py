@@ -1,4 +1,5 @@
 import numpy as np
+import matplotlib.pyplot as plt
 
 class ChebyshevPolynomial:
     """
@@ -20,11 +21,36 @@ class ChebyshevPolynomial:
             foo = 2 * np.concatenate([np.array([0]), self.cheb_coef[curr,:-1]])
             self.cheb_coef[i,:] = foo - self.cheb_coef[prev,:]
 
-        self.coef = np.zeros(degree)
+    def fit(self, func, domain = (0,1)):
+        xmin, xmax = domain
+        x = np.linspace(xmin, xmax, self.degree)
+        X = np.vstack([x**i for i in range(self.degree)])
 
-    def fit(self, func):
-        pass
+        AX = np.einsum('ij,jk->ik',self.cheb_coef,X)
+
+        Y = func(x)
+        self.W = np.einsum('i,ij->j', Y, np.linalg.inv(AX))
+
+    def predict(self, x):
+        assert isinstance(x, np.ndarray)
+        X = np.vstack([x**i for i in range(self.degree)])
+
+        AX = np.einsum('ij,jk->ik',self.cheb_coef,X)
+
+        Y_pred = np.einsum('i,ij->j', self.W, AX)
+
+        return Y_pred
 
 if __name__ == '__main__':
-    chebpoly = ChebyshevPolynomial(10)
-    print(chebpoly.cheb_coef)
+    func = lambda x: np.log(1 / np.sinh(x))
+    chebfunc = ChebyshevPolynomial(15)
+    chebfunc.fit(func,(0.001,1))
+
+    X = np.linspace(0.001,1,100)
+    Y_pred = chebfunc.predict(X)
+
+    fig,ax = plt.subplots()
+    ax.plot(X, func(X), c = 'red')
+    ax.scatter(X, Y_pred)
+
+    fig.savefig('figure/chebyshev_test.jpeg',dpi=600)
