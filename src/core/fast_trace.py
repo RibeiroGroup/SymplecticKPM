@@ -1,5 +1,6 @@
 import numpy as np
 import matplotlib.pyplot as plt
+from sklearn.linear_model import LinearRegression
 
 class ChebyshevPolynomial:
     """
@@ -21,7 +22,7 @@ class ChebyshevPolynomial:
             foo = 2 * np.concatenate([np.array([0]), self.cheb_coef[curr,:-1]])
             self.cheb_coef[i,:] = foo - self.cheb_coef[prev,:]
 
-    def fit(self, func, domain = (0,1)):
+    def fit(self, func, domain = (0,1), n_samples = 100):
         xmin, xmax = domain
         x = np.linspace(xmin, xmax, self.degree)
         X = np.vstack([x**i for i in range(self.degree)])
@@ -29,7 +30,8 @@ class ChebyshevPolynomial:
         AX = np.einsum('ij,jk->ik',self.cheb_coef,X)
 
         Y = func(x)
-        self.W = np.einsum('i,ij->j', Y, np.linalg.inv(AX))
+        self.lm = LinearRegression(fit_intercept = False)
+        self.lm.fit(AX.T, Y)
 
     def predict(self, x):
         assert isinstance(x, np.ndarray)
@@ -37,20 +39,21 @@ class ChebyshevPolynomial:
 
         AX = np.einsum('ij,jk->ik',self.cheb_coef,X)
 
-        Y_pred = np.einsum('i,ij->j', self.W, AX)
+        Y_pred = self.lm.predict(AX.T)
 
         return Y_pred
 
 if __name__ == '__main__':
-    func = lambda x: np.log(1 / np.sinh(x))
-    chebfunc = ChebyshevPolynomial(15)
-    chebfunc.fit(func,(0.001,1))
+    func1 = lambda x: np.sqrt(x)
+    func2 = lambda x: np.log()
+    chebfunc = ChebyshevPolynomial(20)
+    chebfunc.fit(func2,(0.0,1), n_samples = 1000)
 
-    X = np.linspace(0.001,1,100)
+    X = np.linspace(0.00,1,1000)
     Y_pred = chebfunc.predict(X)
 
     fig,ax = plt.subplots()
-    ax.plot(X, func(X), c = 'red')
+    ax.plot(X, func2(X), c = 'red')
     ax.scatter(X, Y_pred)
 
     fig.savefig('figure/chebyshev_test.jpeg',dpi=600)
