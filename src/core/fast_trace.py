@@ -43,17 +43,34 @@ class ChebyshevPolynomial:
 
         return Y_pred
 
+def stochastic_trace(M, n_vec):
+    pass
+    
+
 if __name__ == '__main__':
     func1 = lambda x: np.sqrt(x)
-    func2 = lambda x: np.log()
+    func2 = lambda x: np.log(1 - np.exp(-x))
+
+    fig,ax = plt.subplots(1,3, figsize = (15,4))
+
     chebfunc = ChebyshevPolynomial(20)
-    chebfunc.fit(func2,(0.0,1), n_samples = 1000)
+    chebfunc.fit(func1,(0.01,1), n_samples = 1000)
 
-    X = np.linspace(0.00,1,1000)
-    Y_pred = chebfunc.predict(X)
+    X = np.linspace(0.01,1,1000)
+    Y_pred1 = chebfunc.predict(X)
 
-    fig,ax = plt.subplots()
-    ax.plot(X, func2(X), c = 'red')
-    ax.scatter(X, Y_pred)
+    ax[0].plot(X, func1(X), c = 'red')
+    ax[0].scatter(X, Y_pred1)
+
+    chebfunc = ChebyshevPolynomial(20)
+    chebfunc.fit(func2,(0.01,1), n_samples = 1000)
+
+    Y_pred2 = chebfunc.predict(X)
+
+    ax[1].plot(X, func2(X), c = 'red')
+    ax[1].scatter(X, Y_pred2)
+
+    ax[2].plot(X, func1(X) + func2(X), c = 'red')
+    ax[2].scatter(X, Y_pred1 + Y_pred2)
 
     fig.savefig('figure/chebyshev_test.jpeg',dpi=600)
