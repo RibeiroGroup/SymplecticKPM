@@ -33,7 +33,7 @@ class ChebyshevPolynomial:
         self.lm = LinearRegression(fit_intercept = False)
         self.lm.fit(AX.T, Y)
 
-    def predict(self, x):
+    def predict_(self, x):
         assert isinstance(x, np.ndarray)
         X = np.vstack([x**i for i in range(self.degree)])
 
@@ -43,8 +43,24 @@ class ChebyshevPolynomial:
 
         return Y_pred
 
-def stochastic_trace(M, n_vec):
-    pass
+    def predict(self, X):
+        assert isinstance(X, np.ndarray)
+        assert len(X.shape) == 2
+        assert X.shape[0] == self.degree
+
+        AX = np.einsum('ij,jk->ik',self.cheb_coef,X)
+
+        Y_pred = self.lm.predict(AX.T)
+
+        return Y_pred
+
+def stochastic_trace(M, n_vec, order = 1):
+    stocvec = np.random.choice([-1,1],size = (M.shape[1], n_vec))
+    vec = stocvec
+    for i in range(order):
+        vec = np.einsum('ij,jk->ik', M, vec)
+    foo =  np.einsum('ik,ik->k', stocvec, vec)
+    return np.mean(foo)
     
 
 if __name__ == '__main__':
@@ -57,7 +73,7 @@ if __name__ == '__main__':
     chebfunc.fit(func1,(0.01,1), n_samples = 1000)
 
     X = np.linspace(0.01,1,1000)
-    Y_pred1 = chebfunc.predict(X)
+    Y_pred1 = chebfunc.predict_(X)
 
     ax[0].plot(X, func1(X), c = 'red')
     ax[0].scatter(X, Y_pred1)
@@ -65,7 +81,7 @@ if __name__ == '__main__':
     chebfunc = ChebyshevPolynomial(20)
     chebfunc.fit(func2,(0.01,1), n_samples = 1000)
 
-    Y_pred2 = chebfunc.predict(X)
+    Y_pred2 = chebfunc.predict_(X)
 
     ax[1].plot(X, func2(X), c = 'red')
     ax[1].scatter(X, Y_pred2)

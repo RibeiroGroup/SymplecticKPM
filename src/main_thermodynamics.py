@@ -60,6 +60,18 @@ assert isinstance(INP.max_qx, float) or isinstance(INP.max_qx,int)
 assert isinstance(INP.max_qy, float) or isinstance(INP.max_qy,int)
 assert isinstance(INP.max_kz, float) or isinstance(INP.max_kz,int)
 
+try:
+    assert isinstance(INP.dipole_threshold, float) or isinstance(INP.dipole_threshold, int)
+    dipole_threshold = INP.dipole_threshold
+except AssertionError:
+    dipole_threshold = 0
+
+try:
+    intensity_threshold = INP.intensity_threshold
+    assert isinstance(INP.intensity_threshold, float) or isinstance(INP.intensity_threshold, int)
+except AssertionError:
+    intensity_threshold  = 0
+
 assert isinstance(INP.output_dict, dict)
 assert isinstance(INP.compositions, dict)
 ########################################################################################
@@ -71,10 +83,9 @@ Lz = EM.calculate_cavity_length(INP.cavity_frequency)
 
 #preparing the molecules
 molecules = MOL.MoleculeEnsemble(
-    Lx = INP.Lx, Ly = INP.Ly, Lz = Lz,
-    compositions = INP.compositions, 
-    gaussian_output_path = INP.output_dict,
-    active_frequency = INP.molecule_active_frequency 
+    Lx = INP.Lx, Ly = INP.Ly, Lz = Lz, compositions = INP.compositions, 
+    gaussian_output_path = INP.output_dict, active_frequency = INP.molecule_active_frequency ,
+    dipole_threshold = dipole_threshold, intensity_threshold = intensity_threshold
 )
 
 cavity = EM.MultimodeOpticalCavity(Lx = INP.Lx, Ly = INP.Ly, Lz = Lz)
@@ -130,8 +141,8 @@ if os.path.isdir(INP.output):
     except AssertionError:
         raise Exception('Output folder detected. Argument -f need to be set to True to overwrite.')
 
-    print('Overwrite data to: ', INP.output,'. Ctrl-C to stop. Program start in 10 seconds.')
-    time.sleep(10)
+    print('Overwrite data to: ', INP.output,'. Ctrl-C to stop. Program start in 5 seconds.')
+    time.sleep(5) 
 
 else:
     os.mkdir(INP.output)

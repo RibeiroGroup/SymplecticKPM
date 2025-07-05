@@ -39,8 +39,8 @@ class MoleculeEnsemble:
     def __init__(
         self, 
         compositions, gaussian_output_path, Lx, Ly, Lz, 
-        active_frequency = None, frequency_cutoff = 0,
-        frequency_span = 10, dipole_threshold = 10,
+        active_frequency = None, frequency_cutoff = 0, frequency_span = 10, 
+        dipole_threshold = 0, intensity_threshold = 0,
         verbose = True, randomize = True, seed = None
         ):
 
@@ -64,16 +64,20 @@ class MoleculeEnsemble:
 
             # identify active vibrational modes
             nmfreq = np.array(raw_data['frequency'])
+
+            active_modes = nmfreq > frequency_cutoff
+
             mu_list = np.array(raw_data['dipole_strength'])
+            active_modes *= mu_list > dipole_threshold
 
-            crit_mu = mu_list > dipole_threshold
-            crit_freq = nmfreq > frequency_cutoff
+            intensity = np.array(raw_data['intensity']) 
+            active_modes *= intensity > intensity_threshold
 
+            # if active_frequency is not None, only frequency around this arg (up to the 
+            # threshold parameter) is chosen to be active
             if active_frequency:
                 foo = np.repeat(np.array([active_frequency]), len(nmfreq))
                 crit_freq *= np.isclose(nmfreq, foo, atol = frequency_span)
-
-            active_modes = crit_mu * crit_freq
 
             # keep track of chemical species with active normal modes
             self.active_modes.update({spec: active_modes})
