@@ -77,7 +77,7 @@ class MoleculeEnsemble:
             # threshold parameter) is chosen to be active
             if active_frequency:
                 foo = np.repeat(np.array([active_frequency]), len(nmfreq))
-                crit_freq *= np.isclose(nmfreq, foo, atol = frequency_span)
+                active_modes *= np.isclose(nmfreq, foo, atol = frequency_span)
 
             # keep track of chemical species with active normal modes
             self.active_modes.update({spec: active_modes})
