@@ -36,8 +36,8 @@ def lnQvib(omega, T):
     Returns:
     + np.array: array of partiton function of all input QHO
     """
-    lnq_vib = np.log(0.5 / np.sinh(beta(T) * omega / 2))
-    #lnq_vib = np.log(np.exp(-beta(T) * omega / 2) / (1 - np.exp(-beta(T) * omega)))
+    #lnq_vib = np.log(0.5 / np.sinh(beta(T) * omega / 2))
+    lnq_vib = np.log(np.exp(-beta(T) * omega / 2) / (1 - np.exp(-beta(T) * omega)))
     return lnq_vib
 
 def lnQel(E_el, T):

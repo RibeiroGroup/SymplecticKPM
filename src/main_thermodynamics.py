@@ -1,5 +1,7 @@
 """
-Main scripts for calculating the polariton-induced shift in thermodynamics property of molecules ensemble
+Scripts for calculating the polariton-induced shift in thermodynamics property of molecules ensemble
+The number of molecules and active modes are keep constant throughout the simulation.
+Once the set of wavevectors are determined, 
 """
 
 import os, sys, pickle, time
@@ -99,9 +101,13 @@ k_vector_int = k_vector_int[np.argsort(omega)]
 coupling_strength = np.sqrt(INP.real_molar / molecules.get_molar())
 
 metadata = {
-    'dimension': [INP.Lx, INP.Ly, Lz], 'compositions': INP.compositions, 
-    'output_dict':INP.output_dict, 'real_molar': INP.real_molar,
-    'coupling_strength': coupling_strength, 'success': True
+    'dimension': [INP.Lx, INP.Ly, Lz],
+    'output_dict':INP.output_dict, 
+    'real_molar': INP.real_molar,
+    'coupling_strength': coupling_strength, 
+    'molecules': molecules,
+    'k_vector_int': k_vector_int,
+    'success': True
 }
 
 def single_DeltaA(k_vector_int):
