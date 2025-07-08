@@ -6,8 +6,8 @@ random_seed = 71
 T = 298
 
 # CAVITY settings
-Lx = 4e5
-Ly = 4e5
+Lx = 5e5
+Ly = 5e5
 # Lz will be calculated based on the cavity base frequency (1/cm)
 cavity_frequency = 500
 
@@ -24,18 +24,19 @@ output_dict = {
     'BI': "gaussian_output/bzcomplexf.out",
 }
 N_B = 0
-N_BI = 200
+N_BI = 1000
 compositions = {
     'B' : N_B,
     'I' : N_B,
     'BI': N_BI
 }
 molecule_active_frequency = 187
-dipole_threshold = 10
+dipole_threshold = 0
+intensity_threshold = 0
 
 # INTERACTION parameters
 # real molar is parameter used to calculate the coupling strength
-real_molar = 1e-4
+real_molar = 1e-3
 # dipole - dipole interaction
 dipole_interaction = True
 

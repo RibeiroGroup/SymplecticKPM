@@ -134,9 +134,7 @@ def single_DeltaA(k_vector_int):
     deltaA_vib = np.sum(Apol) - np.sum(Amol) - np.sum(Acavity)
 
     result = {
-        'molecules': molecules, 'field': cavity, 'k_vector_int': k_vector_int, 
-        'cavity_frequency': omega, 'molecules_frequency': mol_frequency,
-        'polariton_frequency': polariton_frequency, 'DeltaA_vib': deltaA_vib
+        'k_vector_int': k_vector_int, 'polariton_frequency': polariton_frequency, 'DeltaA_vib': deltaA_vib
     }
 
     return result
@@ -172,8 +170,6 @@ if __name__ == '__main__':
             result['full_result'].append(single_result)
 
             result['DeltaA'].append(single_result['DeltaA_vib'])
-
-            result['added_cavity_frequency'].append(single_result['cavity_frequency'][-1])
 
     with open(INP.output + '/metadata.pkl', 'wb') as handle:
         pickle.dump(metadata, handle)

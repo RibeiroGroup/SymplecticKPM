@@ -31,6 +31,8 @@ compositions = {
     'BI': N_BI
 }
 molecule_active_frequency = 3103
+dipole_threshold = 0 
+intensity_threshold = 0
 
 # INTERACTION parameters
 # real molar is parameter used to calculate the coupling strength
