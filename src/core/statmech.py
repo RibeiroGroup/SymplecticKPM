@@ -17,14 +17,14 @@ def beta(T):
     """
     return 1 / (Kb * T)
 
+def entropy(A, E, T):
+    return (E - A) / T
+
 def zpve(omega):
     """
     Calculating the zero-point vibrational energy
     """
     return omega / 2
-
-def entropy(A, E, T):
-    return (E - A) / T
 
 def lnQvib(omega, T):
     """
@@ -71,6 +71,12 @@ def helmholtz(lnQ, T):
 
 def Avib(frequency, T):
     return helmholtz(lnQvib(frequency, T), T) 
+
+def ATvib(frequency,T):
+    """
+    Calculate the temperature dependent part of Avib, e.g. Avib - zpve
+    """
+    return Kb * T * np.log(1 - np.exp(-beta(T) * frequency))
 
 def Evib(omega, beta):
     return zpve(omega) + omega / (np.exp(beta * omega) - 1)

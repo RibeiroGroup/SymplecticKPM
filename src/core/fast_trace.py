@@ -54,14 +54,48 @@ class ChebyshevPolynomial:
 
         return Y_pred
 
-def stochastic_trace(M, n_vec, order = 1):
+def exact_trace(M, order, return_last_matrix = True):
+    trace_poly = [np.trace(M)]
+    MM = M
+    for i in range(order):
+        MM = np.einsum('ij,jk->ik', M, MM)
+        trace_poly.append(np.trace(MM))
+
+    trace_poly = np.array(trace_poly)
+    if return_last_matrix:
+        return trace_poly, MM
+    else:
+        return trace_poly
+
+def stochastic_trace(M, n_vec, MpowerN = None, order = 1):
     stocvec = np.random.choice([-1,1],size = (M.shape[1], n_vec))
     vec = stocvec
+
+    trace_poly = []
+    if MpowerN is not None:
+        vec = np.einsum('ij,jk->ik', MpowerN, vec)
+        order -= 1
+
+        trace =  np.mean(
+            np.einsum('ik,ik->k', stocvec, vec)
+            )
+        trace_poly.append(trace)
+
     for i in range(order):
         vec = np.einsum('ij,jk->ik', M, vec)
-    foo =  np.einsum('ik,ik->k', stocvec, vec)
-    return np.mean(foo)
+
+        trace =  np.mean(
+            np.einsum('ik,ik->k', stocvec, vec)
+            )
+        trace_poly.append(trace)
+
+    return np.array(trace_poly)
     
+def upperbound_eig(matrix, method = 'Gershgorin'):
+    if method == 'Gershgorin':
+        return np.max(np.sum(matrix,axis = 1))
+    else:
+        raise Exception("Method {} is not implemented!".format(method))
 
 if __name__ == '__main__':
     func1 = lambda x: np.sqrt(x)
