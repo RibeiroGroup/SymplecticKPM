@@ -15,6 +15,7 @@ import core.electromagnetic as EM
 import core.polariton as POL
 import core.statmech as STAT
 import core.constant as CONST
+import core.fast_trace as TR
 
 ##########################
 ### ARGUMENTS DEFINING ###
@@ -76,6 +77,19 @@ except AssertionError:
 
 assert isinstance(INP.output_dict, dict)
 assert isinstance(INP.compositions, dict)
+
+try:
+    assert INP.run_mode == 'diagonalization' or INP.run_mode == 'trace_polynomial'
+    run_mode = INP.run_mode
+except AttributeError:
+    run_mode = 'diagonalization'
+
+if run_mode == 'trace_polynomial':
+    assert isinstance(INP.highest_trace_power, int)
+    assert isinstance(INP.stochastic_trace, bool)
+    if INP.stochastic_trace:
+        assert isinstance(INP.stocvec_hessian_dim_ratio, float)
+
 ########################################################################################
 ########################################################################################
 ########################################################################################
@@ -106,13 +120,18 @@ metadata = {
     'real_molar': INP.real_molar,
     'coupling_strength': coupling_strength, 
     'molecules': molecules,
+    'nofield_cavity': cavity,
     'k_vector_int': k_vector_int,
     'success': True
 }
 
-def single_DeltaA(k_vector_int):
+def single_explicit_diagonalization(k_vector_int):
+    """
+    Single realization of the explicit diagonalization
+    """
 
-    kvec, omega = cavity.calculate_kvector(k_vector_int, update = True)
+    start = time.time()
+    kvec, cavity_frequency = cavity.calculate_kvector(k_vector_int, update = True)
 
     hessian = POL.compute_hessian(
         molecules = molecules, field = cavity, 
@@ -121,23 +140,47 @@ def single_DeltaA(k_vector_int):
     )
 
     polariton_frequency = POL.exact_williamson(hessian)
-    Apol = STAT.Avib(polariton_frequency, INP.T)
 
     mol_frequency = molecules.get_all_sites_active_modes_property('frequency')
-    Amol = STAT.Avib(mol_frequency, INP.T)
 
-    cavity_frequency = np.tile(omega, 2)
-    Acavity = STAT.Avib(cavity_frequency, INP.T)
+    assert len(polariton_frequency) == ( len(mol_frequency) + len(cavity_frequency) * 2 )
 
-    assert len(Apol) == ( len(Amol) + len(Acavity) )
+    return {
+            'polariton_frequency': polariton_frequency,
+            'runtime': time.time() - start
+            }
 
-    deltaA_vib = np.sum(Apol) - np.sum(Amol) - np.sum(Acavity)
+def single_trace(k_vector_int):
+
+    start = time.time()
+    kvec, cavity_frequency = cavity.calculate_kvector(k_vector_int, update = True)
+
+    hessian = POL.compute_hessian(
+        molecules = molecules, field = cavity, 
+        coupling_strength = coupling_strength,
+        dipole_interaction = INP.dipole_interaction
+    )
+
+    jhessian = POL.getJH(hessian)
+
+    mainM = - np.matmul(jhessian, jhessian)
+    upper_bound_eig = TR.upperbound_eig(mainM)
+    mainM /= upper_bound_eig
+
+    if INP.stochastic_trace:
+        n_stocvec = int(INP.stocvec_hessian_dim_ratio * mainM.shape[0])
+        trace_polynomial = TR.stochastic_trace(mainM, n_stocvec, INP.highest_trace_power)
+    else:
+        trace_polynomial = TR.exact_trace(mainM, INP.highest_trace_power, False)
 
     result = {
-        'k_vector_int': k_vector_int, 'polariton_frequency': polariton_frequency, 'DeltaA_vib': deltaA_vib
+        'trace_polynomial': trace_polynomial,
+        'eigenvalue_upper_bound': upper_bound_eig,
+        'runtime': time.time() - start
     }
 
     return result
+
 
 if os.path.isdir(INP.output):
     try:
@@ -152,24 +195,44 @@ else:
     os.mkdir(INP.output)
 
 if __name__ == '__main__':
-    if INP.runtype == 'single':
-        result = single_DeltaA(k_vector_int)
+    if run_mode == 'diagonalization':
+        if INP.runtype == 'single':
+            result = single_explicit_diagonalization(k_vector_int)
 
-    elif INP.runtype == 'multiple_cavity_frequency':
-        result = {'full_result':[], 'DeltaA':[], 'added_cavity_frequency':[]}
+        elif INP.runtype == 'multiple_cavity_frequency':
+            result = {'polariton_frequency':[], 'runtime':[]}
 
-        for i in TQDM(range(1,len(k_vector_int))):
+            for i in TQDM(range(0,len(k_vector_int))):
 
-            try:
-                single_result = single_DeltaA(k_vector_int[:i])
-            except Exception:
-                print('Error encountered, run terminated.')
-                metadata.update({'success': False})
-                break 
+                try:
+                    single_result = single_explicit_diagonalization(k_vector_int[:i+1])
+                except Exception:
+                    print('Error encountered, run terminated.')
+                    metadata.update({'success': False})
+                    break 
 
-            result['full_result'].append(single_result)
+                result['polariton_frequency'].append(single_result['polariton_frequency'])
+                result['runtime'].append(single_result['runtime'])
 
-            result['DeltaA'].append(single_result['DeltaA_vib'])
+    elif run_mode == 'trace_polynomial':
+        if INP.runtype == 'single':
+            result = single_trace(k_vector_int)
+
+        elif INP.runtype == 'multiple_cavity_frequency':
+            result = {'trace_polynomial':[], 'eigenvalue_upper_bound':[], 'runtime':[]}
+
+            for i in TQDM(range(0,len(k_vector_int))):
+
+                #try:
+                single_result = single_trace(k_vector_int[:i+1])
+                #except Exception:
+                    #print('Error encountered, run terminated.')
+                    #metadata.update({'success': False})
+                    #break 
+
+                result['eigenvalue_upper_bound'].append(single_result['eigenvalue_upper_bound'])
+                result['trace_polynomial'].append(single_result['trace_polynomial'])
+                result['runtime'].append(single_result['runtime'])
 
     with open(INP.output + '/metadata.pkl', 'wb') as handle:
         pickle.dump(metadata, handle)

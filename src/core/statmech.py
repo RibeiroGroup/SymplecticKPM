@@ -72,11 +72,11 @@ def helmholtz(lnQ, T):
 def Avib(frequency, T):
     return helmholtz(lnQvib(frequency, T), T) 
 
-def ATvib(frequency,T):
+def ATvib(frequency,T, coef = 1):
     """
     Calculate the temperature dependent part of Avib, e.g. Avib - zpve
     """
-    return Kb * T * np.log(1 - np.exp(-beta(T) * frequency))
+    return Kb * T * np.log(1 - np.exp(-beta(T) * coef * frequency))
 
 def Evib(omega, beta):
     return zpve(omega) + omega / (np.exp(beta * omega) - 1)

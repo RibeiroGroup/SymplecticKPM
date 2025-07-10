@@ -185,19 +185,6 @@ class MoleculeEnsemble:
 
         return all_sites_data
 
-def all_mode_inactive(nmfreq, mu_list):
-    """
-    Mode identifier for MoleculeEnsemble object above.
-    In this case, all input modes are dipole inactive
-    (used for calculating the 'dark' lnQ)
-    Args:
-    + nmfreq (np.array): array of normal mode frequencies,
-        preferabbly in raw_data (cm^-1, from Gaussian output)
-    + mu_list (np.array): array of dipole magnitude,
-        preferabbly in raw_data (from Gaussian output)
-    """
-    return np.zeros(len(nmfreq), dtype = bool)
-
 def sample_rotation_matrix_householder(N):
     """
     Generate N random 3x3 rotation matrices based on Householder method:

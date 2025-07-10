@@ -55,10 +55,14 @@ class ChebyshevPolynomial:
         return Y_pred
 
 def exact_trace(M, order, return_last_matrix = True):
-    trace_poly = [np.trace(M)]
+    """
+    Calculating the trace of M^n, n = 0, 1, ..., order - 1
+    by explicit matrix multiplication
+    """
+    trace_poly = [M.shape[0], np.trace(M)]
     MM = M
-    for i in range(order):
-        MM = np.einsum('ij,jk->ik', M, MM)
+    for i in range(2, order):
+        MM = np.matmul(M, MM)
         trace_poly.append(np.trace(MM))
 
     trace_poly = np.array(trace_poly)
@@ -67,22 +71,15 @@ def exact_trace(M, order, return_last_matrix = True):
     else:
         return trace_poly
 
-def stochastic_trace(M, n_vec, MpowerN = None, order = 1):
+def stochastic_trace(M, n_vec, highest_power = 1):
+    trace_poly = [M.shape[0], np.trace(M)]
+
     stocvec = np.random.choice([-1,1],size = (M.shape[1], n_vec))
-    vec = stocvec
 
-    trace_poly = []
-    if MpowerN is not None:
-        vec = np.einsum('ij,jk->ik', MpowerN, vec)
-        order -= 1
+    vec = np.matmul(M,stocvec)
 
-        trace =  np.mean(
-            np.einsum('ik,ik->k', stocvec, vec)
-            )
-        trace_poly.append(trace)
-
-    for i in range(order):
-        vec = np.einsum('ij,jk->ik', M, vec)
+    for i in range(2, highest_power + 1):
+        vec = np.matmul(M, vec)
 
         trace =  np.mean(
             np.einsum('ik,ik->k', stocvec, vec)

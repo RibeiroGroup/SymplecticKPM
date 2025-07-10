@@ -23,7 +23,7 @@ output_dict = {
     'I': "gaussian_output/iodine.out",
     'BI': "gaussian_output/bzcomplexf.out",
 }
-N_B = 256
+N_B = 128
 N_BI = 0
 compositions = {
     'B' : N_B,
@@ -36,7 +36,7 @@ intensity_threshold = 10
 
 # INTERACTION parameters
 # real molar is parameter used to calculate the coupling strength
-real_molar = 5e-3
+real_molar = 1e-3
 # dipole - dipole interaction
 dipole_interaction = True
 
