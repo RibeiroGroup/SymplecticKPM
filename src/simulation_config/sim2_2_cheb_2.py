@@ -43,4 +43,4 @@ dipole_interaction = True
 run_mode = 'trace_polynomial'
 stochastic_trace = False
 stocvec_hessian_dim_ratio = 0.75
-highest_trace_power = 35
+highest_trace_power = 25
