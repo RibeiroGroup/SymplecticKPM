@@ -1,17 +1,17 @@
 # META parameters
-output = 'pickle_jar/outf1_1'
+output = 'pickle_jar/out3_11'
 runtype = 'multiple_cavity_frequency'
 
-random_seed = 20
-T = 300
+random_seed = 71
+T = 298
 
 # CAVITY settings
-Lx = 1e6
-Ly = 1e6
+Lx = 2e6
+Ly = 2e6
 # Lz will be calculated based on the cavity base frequency (1/cm)
-cavity_frequency = 1000
+cavity_frequency = 1478
 
-max_qx = 512
+max_qx = 200
 max_qy = 0
 max_kz = 1
 
@@ -23,8 +23,8 @@ output_dict = {
     'I': "gaussian_output/iodine.out",
     'BI': "gaussian_output/bzcomplexf.out",
 }
-N_B = 512
-N_BI = 0
+N_B = 0
+N_BI = 512
 compositions = {
     'B' : N_B,
     'I' : N_B,
@@ -32,7 +32,7 @@ compositions = {
 }
 molecule_active_frequency = None
 dipole_threshold = 0
-intensity_threshold = 5
+intensity_threshold = 30
 
 # INTERACTION parameters
 # real molar is parameter used to calculate the coupling strength

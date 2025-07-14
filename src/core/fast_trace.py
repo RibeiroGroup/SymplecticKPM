@@ -11,7 +11,7 @@ class PowerSeries:
 
     def fit(self,func,domain = (0,10), n_samples = 100):
         x = np.linspace(domain[0], domain[1], n_samples)
-        self.coef = np.polyfit(x, func(x)) 
+        self.coef = np.polyfit(x, func(x), deg = self.degree) 
 
     def predict(self, x_poly):
         assert len(x_poly.shape) == 2
