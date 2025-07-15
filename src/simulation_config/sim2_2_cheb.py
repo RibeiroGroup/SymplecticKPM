@@ -42,4 +42,4 @@ dipole_interaction = True
 
 run_mode = 'trace_polynomial'
 stochastic_trace = False
-highest_trace_power = 28
+highest_trace_power = 35
