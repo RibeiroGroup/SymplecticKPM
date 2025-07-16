@@ -215,12 +215,17 @@ def exact_williamson(hessian):
     + omega (np.array): normal modes frequnecies, expected
         the array to be half the size of the hessian matrix
     """
+
+    np.linalg.cholesky(hessian)
+
+    """
+    # assert that the hessian is positive by calculating eignevalues of hessian
     eigval, _ = np.linalg.eig(hessian)
 
     try: assert np.all(eigval > 0) 
     except AssertionError:
         raise Exception('The Hessian matrix is indefinite! Reduce the coupling strength and try!')
-
+    """
     #J = getJ(hessian)
     #JH = np.matmul(J,hessian)
     JH = getJH(hessian)

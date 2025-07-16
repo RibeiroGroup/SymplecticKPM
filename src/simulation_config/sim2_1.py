@@ -2,7 +2,7 @@
 output = 'pickle_jar/out2_1'
 runtype = 'multiple_cavity_frequency'
 
-random_seed = 1
+random_seed = 2
 T = 298
 
 # CAVITY settings
