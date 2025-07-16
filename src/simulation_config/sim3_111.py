@@ -6,8 +6,8 @@ random_seed = 198
 T = 298
 
 # CAVITY settings
-Lx = 2e6
-Ly = 2e6
+Lx = 1e6
+Ly = 1e6
 # Lz will be calculated based on the cavity base frequency (1/cm)
 cavity_frequency = 1478
 
