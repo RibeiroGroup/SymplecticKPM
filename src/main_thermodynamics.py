@@ -107,7 +107,7 @@ molecules = MOL.MoleculeEnsemble(
 cavity = EM.MultimodeOpticalCavity(Lx = INP.Lx, Ly = INP.Ly, Lz = Lz)
 
 # calculating the frequency
-k_vector_int = EM.kvec_generator(INP.max_qx, INP.max_qy, INP.max_kz)
+k_vector_int = EM.kvec_generator(INP.max_qx, INP.max_qy, INP.max_kz, tm0 = INP.tm0_mode)
 kvec, omega = cavity.calculate_kvector(k_vector_int, update = False)
 #  to sorted the wavevectors according to the frequency
 k_vector_int = k_vector_int[np.argsort(omega)]
