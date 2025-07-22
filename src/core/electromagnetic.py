@@ -138,30 +138,33 @@ class MultimodeOpticalCavity:
 
         return f_te, f_tm
 
-def kvec_generator(max_qx, max_qy, max_kz = 1, tm0 = False):
+def kvec_generator(
+        max_nx, max_ny, max_nz = 1, pace = 1, nz_pace = 1, 
+        tm0 = None, max_nx0 = 0, max_ny0 = 0, tm0_pace = 1
+        ):
+    '''
+    Generating k_vector_int (vector of integer (nx, ny, nz) for calculating k_vector)
+    Args:
+        + max_nx (int): maximum value for n_x (not appicable for tm0 mode)
+        + max_ny (int): maximum value for n_y (not appicable for tm0 mode)
+        + max_nz (int): maximum value for n_z (not appicable for tm0 mode)
+        + pace (int)
+    '''
+
     kvec_list = []
     if tm0:
-        assert max_qx > 0 or max_qy > 0
-        for i in range(max_qx+1):
-            for j in range(max_qy+1):
+        assert max_nx > 0 or max_ny > 0
+        for i in range(0, max_nx0 + tm0_pace, tm0_pace):
+            for j in range(0, max_ny0 + tm0_pace, tm0_pace):
                 kvec_list.append([i,j,0])
 
         kvec_list.remove([0,0,0])
 
     # [kx, ky, 1]-type 
-    for k in range(1,max_kz+1):
-        for i in range(max_qx+1):
-            for j in range(max_qy+1):
-                kvec_list.append([i,j,k])
-
-    return np.array(kvec_list)
-
-def kvec_generator2(max_q, max_kz = 1):
-
-    kvec_list = []
-    for kz in range(1,max_kz+1):
-        kvec_list += [[i, 0, kz] for i in range(max_q)]
-        kvec_list += [[0, i, kz] for i in range(1, max_q)]
+    for k in range(nz_pace, max_nz + nz_pace, nz_pace):
+        for i in range(0, max_nx + pace, pace):
+            for j in range(0, max_ny + pace, pace):
+                kvec_list.append([i ,j ,k])
 
     return np.array(kvec_list)
 

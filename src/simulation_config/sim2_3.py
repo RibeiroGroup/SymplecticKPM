@@ -11,7 +11,7 @@ Ly = 1e7
 # Lz will be calculated based on the cavity base frequency (1/cm)
 cavity_frequency = 1478
 
-max_qx = 100
+max_qx = 200
 max_qy = 0
 max_kz = 1
 

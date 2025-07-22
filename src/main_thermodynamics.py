@@ -59,9 +59,9 @@ assert isinstance(INP.Lx, float) or isinstance(INP.Lx,int)
 assert isinstance(INP.Ly, float) or isinstance(INP.Ly, int)
 assert isinstance(INP.cavity_frequency, float) or isinstance(INP.cavity_frequency, int)
 
-assert isinstance(INP.max_qx, float) or isinstance(INP.max_qx,int)
-assert isinstance(INP.max_qy, float) or isinstance(INP.max_qy,int)
-assert isinstance(INP.max_kz, float) or isinstance(INP.max_kz,int)
+assert isinstance(INP.max_nx, float) or isinstance(INP.max_nx,int)
+assert isinstance(INP.max_ny, float) or isinstance(INP.max_ny,int)
+assert isinstance(INP.max_nz, float) or isinstance(INP.max_nz,int)
 
 try:
     assert isinstance(INP.dipole_threshold, float) or isinstance(INP.dipole_threshold, int)
@@ -83,6 +83,30 @@ try:
     run_mode = INP.run_mode
 except AttributeError:
     run_mode = 'diagonalization'
+
+try:
+    assert isinstance(INP.pace, int)
+    pace = INP.pace
+except AttributeError:
+    pace = 1
+
+try:
+    assert isinstance(INP.tm0_pace, int)
+    tm0_pace = INP.tm0_pace
+except AttributeError:
+    tm0_pace = 1
+
+try:
+    assert isinstance(INP.max_nx0, int)
+    max_nx0 = INP.max_nx0
+except AttributeError:
+    max_nx0 = INP.max_nx
+
+try:
+    assert isinstance(INP.max_ny0, int)
+    max_ny0 = INP.max_ny0
+except AttributeError:
+    max_ny0 = INP.max_ny
 
 if run_mode == 'trace_polynomial':
     assert isinstance(INP.highest_trace_power, int)
@@ -107,7 +131,11 @@ molecules = MOL.MoleculeEnsemble(
 cavity = EM.MultimodeOpticalCavity(Lx = INP.Lx, Ly = INP.Ly, Lz = Lz)
 
 # calculating the frequency
-k_vector_int = EM.kvec_generator(INP.max_qx, INP.max_qy, INP.max_kz, tm0 = INP.tm0_mode)
+k_vector_int = EM.kvec_generator(
+        INP.max_nx, INP.max_ny, INP.max_nz, pace = pace, nz_pace = 1,
+        tm0 = INP.tm0_mode, tm0_pace = tm0_pace, 
+        max_nx0 = max_nx0, max_ny0 = max_ny0
+        )
 kvec, omega = cavity.calculate_kvector(k_vector_int, update = False)
 #  to sorted the wavevectors according to the frequency
 k_vector_int = k_vector_int[np.argsort(omega)]
