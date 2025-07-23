@@ -4,7 +4,7 @@
 output = 'pickle_jar/out_bz512_1478_tm0_200'
 runtype = 'multiple_cavity_frequency'
 
-random_seed = 20
+random_seed = 102
 T = 298
 
 #######################
@@ -24,7 +24,7 @@ max_nz = 1
 tm0_mode = True
 tm0_pace = 1
 
-max_nx0 = 100 * tm0_pace
+max_nx0 = 156 * tm0_pace
 max_ny0 = 0
 
 #########################
@@ -44,7 +44,7 @@ compositions = {
 }
 molecule_active_frequency = None
 dipole_threshold = 0
-intensity_threshold = 10
+intensity_threshold = 20
 
 # INTERACTION parameters
 # real molar is parameter used to calculate the coupling strength
