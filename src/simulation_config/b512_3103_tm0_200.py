@@ -1,29 +1,41 @@
-# META parameters
-output = 'pickle_jar/out2_2_cheb_2'
+#######################
+### META parameters ###
+#######################
+output = 'pickle_jar/out_b512_3103_tm0_200'
 runtype = 'multiple_cavity_frequency'
 
-random_seed = 715
+random_seed = 1033
 T = 298
 
-# CAVITY settings
-Lx = 5e5
-Ly = 5e5
+#######################
+### CAVITY settings ###
+#######################
+Lx = 2e7
+Ly = 2e7
 # Lz will be calculated based on the cavity base frequency (1/cm)
-cavity_frequency = 1000
+cavity_frequency = 3103
 
-max_qx = 200
-max_qy = 0
-max_kz = 1
+pace = 10
 
-tm0_mode = False
+max_nx = 200 * pace
+max_ny = 0
+max_nz = 1
 
-# MOLECULE settings
+tm0_mode = True
+tm0_pace = 1
+
+max_nx0 = 328 * tm0_pace
+max_ny0 = 0
+
+#########################
+### MOLECULE settings ###
+#########################
 output_dict = {
     'B': "gaussian_output/benzenef.out",
     'I': "gaussian_output/iodine.out",
     'BI': "gaussian_output/bzcomplexf.out",
 }
-N_B = 128
+N_B = 512
 N_BI = 0
 compositions = {
     'B' : N_B,
@@ -32,15 +44,11 @@ compositions = {
 }
 molecule_active_frequency = None
 dipole_threshold = 0
-intensity_threshold = 10
+intensity_threshold = 20
 
 # INTERACTION parameters
 # real molar is parameter used to calculate the coupling strength
-real_molar = 1e-3
+real_molar = 5e-3
 # dipole - dipole interaction
 dipole_interaction = True
 
-run_mode = 'trace_polynomial'
-stochastic_trace = False
-stocvec_hessian_dim_ratio = 0.75
-highest_trace_power = 25
