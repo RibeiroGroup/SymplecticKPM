@@ -50,7 +50,7 @@ exec('import {}.{} as INP'.format(args.root, args.config))
 ###### CONFIRM THAT ALL VARIABLES NEEDED ARE DEFINED IN THE SIMULATION INPUT FILE ######
 ########################################################################################
 assert isinstance(INP.output, str)
-assert INP.runtype in ['single', 'multiple_cavity_frequency']
+assert INP.runtype in ['single', 'multiple_cavity_frequency', 'multiple_single_cavity_frequency']
 
 assert isinstance(INP.random_seed, int)
 assert isinstance(INP.T, float) or isinstance(INP.T, int)
@@ -227,13 +227,18 @@ if __name__ == '__main__':
         if INP.runtype == 'single':
             result = single_explicit_diagonalization(k_vector_int)
 
-        elif INP.runtype == 'multiple_cavity_frequency':
+        elif INP.runtype == 'multiple_cavity_frequency' or INP.runtype == 'multiple_single_cavity_frequency':
             result = {'polariton_frequency':[], 'runtime':[]}
 
             for i in TQDM(range(0,len(k_vector_int))):
 
+                if INP.runtype == 'multiple_cavity_frequency':
+                    subset_k_vector_int = k_vector_int[:i+1]
+                elif INP.runtype == 'multiple_single_cavity_frequency':
+                    subset_k_vector_int = np.array([k_vector_int[i]])
+
                 try:
-                    single_result = single_explicit_diagonalization(k_vector_int[:i+1])
+                    single_result = single_explicit_diagonalization(subset_k_vector_int)
                 except Exception:
                     print('Error encountered, run terminated.')
                     metadata.update({'success': False})
@@ -251,12 +256,12 @@ if __name__ == '__main__':
 
             for i in TQDM(range(0,len(k_vector_int))):
 
-                #try:
-                single_result = single_trace(k_vector_int[:i+1])
-                #except Exception:
-                    #print('Error encountered, run terminated.')
-                    #metadata.update({'success': False})
-                    #break 
+                try:
+                    single_result = single_trace(k_vector_int[:i+1])
+                except Exception:
+                    print('Error encountered, run terminated.')
+                    metadata.update({'success': False})
+                    break 
 
                 result['eigenvalue_upper_bound'].append(single_result['eigenvalue_upper_bound'])
                 result['trace_polynomial'].append(single_result['trace_polynomial'])
