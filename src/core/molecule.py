@@ -229,6 +229,8 @@ def read_gaussian_out(PATH):
     dip_trans_moment = []
     red_masses = []
 
+    read_elec_dipole_section_flag = False
+
     for i, line in enumerate(lines):
         if 'SCF Done' in line:
             # for each line with "SCF Done", look for all numbers in the line
@@ -274,6 +276,24 @@ def read_gaussian_out(PATH):
             assert len(numbers_in_line) == 1
             rot_sym_number = float(numbers_in_line[0])
 
+        if read_elec_dipole_section_flag:
+            def foo(line):
+                num = line.split()[1]
+                num = num.split('D')
+                print(num)
+                return float(num[0]) * 10 ** float(num[1])
+            if 'x  ' in line:
+                electric_dipole[0] = foo(line)
+            elif 'y  ' in line:
+                electric_dipole[1] = foo(line)
+            elif 'z  ' in line:
+                electric_dipole[2] = foo(line)
+                read_elec_dipole_section_flag = False
+
+        if 'Electric dipole moment (dipole orientation)' in line:
+            read_elec_dipole_section_flag = True
+            electric_dipole = np.zeros(3)
+
     assert len(numbers_in_SCF_done_line) <= 3
     if len(numbers_in_SCF_done_line) == 3:
         scf_energy = float(numbers_in_SCF_done_line[1])
@@ -287,7 +307,8 @@ def read_gaussian_out(PATH):
         'dipole_moment':np.array(dip_trans_moment),
         'rotational_temperature':np.array(rotational_temperature),
         'rotational_symmetry_number':rot_sym_number,
-        'molecular_mass':molecular_mass
+        'molecular_mass':molecular_mass,
+        'electric_dipole':electric_dipole
         }
 
     return result
