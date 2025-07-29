@@ -280,7 +280,6 @@ def read_gaussian_out(PATH):
             def foo(line):
                 num = line.split()[1]
                 num = num.split('D')
-                print(num)
                 return float(num[0]) * 10 ** float(num[1])
             if 'x  ' in line:
                 electric_dipole[0] = foo(line)
@@ -308,8 +307,12 @@ def read_gaussian_out(PATH):
         'rotational_temperature':np.array(rotational_temperature),
         'rotational_symmetry_number':rot_sym_number,
         'molecular_mass':molecular_mass,
-        'electric_dipole':electric_dipole
         }
+
+    try:
+        result.update({'electric_dipole':electric_dipole})
+    except:
+        pass
 
     return result
 
