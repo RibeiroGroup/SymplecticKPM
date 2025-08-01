@@ -2,10 +2,9 @@ import numpy as np
 
 from scipy.optimize import minimize
 
-class Basic:
+class MeanFieldZPVE:
     """
-    This model will attempt to fit ZPVE and A^T (all are delta_p, which means that
-    they are increment per wavevector). 
+    This model will attempt to fit ZPVE and A^T     
     """
     def __init__(self):
         pass
