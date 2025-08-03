@@ -1,5 +1,26 @@
 import numpy as np
 
+def pair_array(array):
+    """
+    Given array with shape N, generate two array array1 & array2
+    """
+
+    
+def pair_vector(r):
+    """
+    Given array of position r with shape N x 3, generate two array r1 & r2
+    such that r1[i] and r2[i] for all i = 0:N-1 given all unique vector pairs.
+    Useful for exhaustively calculating the 
+    Args:
+        + r (np.array): array with shape N x 3
+    Returns:
+        + r1 & r2 (np.array)
+    """
+    n = r.shape[0]
+    r1 = np.repeat(r[:-1, :], np.arange(n-1, 0, -1), axis = 0)
+    r2 = np.concatenate([r[i:,:] for i in range(1,n)])
+    return r1, r2
+
 def image_dipole(mu, r):
     """
     Caculating the dipole moment and the position of the image charge of 
@@ -26,8 +47,11 @@ def get_dipole_distance_matrix(r1, r2):
 
     r12 = r1 - r2
     R = np.sqrt(np.einsum('ni,ni->n',r12,r12))
+    R = np.tile(R[:,np.newaxis,np.newaxis], (1,3,3))
 
-    M = np.eyes(R.shape[0])/R**3 - 3 * np.einsum('ni,nj->nij', r12, r12)/R**5
+    I = np.tile(np.eye(3)[np.newaxis,:,:], (R.shape[0],1,1))
+
+    M = I/R**3 - 3*np.einsum('ni,nj->nij', r12, r12)/R**5
 
     return M
 
