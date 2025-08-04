@@ -5,9 +5,14 @@ import matplotlib.pyplot as plt
 Scripts for calculating the Hessian matrix from 
 """
 
+def get_coupling_strength(dipole_strength, volume, molecule_frequency, coupling_strength = 1):
+    mu = np.mean(dipole_strength) 
+    g = 2 * coupling_strength * mu * np.sqrt(molecule_frequency / volume)
+    return g
+
 def mean_field_frequency(
     molecule_frequency, cavity_frequency,
-    volume, dipole, coupling_strength):
+    volume, dipole_strength, coupling_strength):
 
     assert isinstance(molecule_frequency, float)
     wF = molecule_frequency
@@ -16,12 +21,7 @@ def mean_field_frequency(
             (isinstance(cavity_frequency, np.ndarray) and len(cavity_frequency.shape) == 1)
     wk = cavity_frequency
 
-    assert isinstance(dipole, float)
-    mu = dipole 
-    assert isinstance(volume, float)
-    V = volume
-
-    g = 2 * coupling_strength * mu * np.sqrt(wF / V)
+    g = get_coupling_strength(dipole_strength, volume, molecule_frequency, coupling_strength)
     wF_ = np.sqrt(wF**2 + g**2)
 
     UP = np.sqrt(wF_**2 + wk**2 + np.sqrt(4 * g**2 * wk**2 + (wF_**2 - wk**2)**2))

@@ -5,22 +5,53 @@ from scipy.optimize import minimize
 class CurveFitting:
     def __init__(self, curve_type):
         assert curve_type in ['zpve', 'at']
-        self.param = None
+        self.curve_type = curve_type
 
-    def zpve(self, omega_k, param = None):
+        if curve_type == 'zpve':
+            self.no_params = 2
+
+        elif curve_type == 'at':
+            self.no_params = 3
+
+        self.param = np.zeros(self.no_params)
+
+    def zpve(self, wf, param = None):
+        
         param = self.param if param is None else param
-        return param[0] / (param[1] + omega_k)
+        assert len(param) == 2
+        g = param[0] ; wm = param[1]
+
+        return g / (wm + wf)
+
+    def Atvib(self, wf, param = None):
+
+        param = self.param if param is None else param
+        assert len(param) == 3
+        return -param[0] * np.exp(param[1] / (param[2] + wf))
 
     def fit(self, omega_k, delta_a):
-        model = lambda param: self.zpve(omega_k, param = param)
-        loss = np.sum(
-            (model(omega_k) - delta_a)**2
-        )
-        result = minimize(loss, np.zeros(2), tol=1e-9)
-        self.param = param
+        if self.curve_type == 'zpve':
+            loss = lambda param: np.sum(
+                    (self.zpve(omega_k, param = param) - delta_a)**2
+                )
+        elif self.curve_type == 'at':
+            loss = lambda param: np.sum(
+                    (self.Atvib(omega_k, param = param) - delta_a)**2
+                )
+
+        result = minimize(
+            loss, np.zeros(self.no_params) , tol=1e-20,
+            #bounds = [(0, np.infty) for i in range(self.no_params)]
+            )
+
+        self.param = result['x']
+        return result
 
     def __call__(self, omega_k):
-        return self.zpve(omega_k) 
+        if self.curve_type == 'zpve':
+            return self.zpve(omega_k) 
+        elif self.curve_type == 'at':
+            return self.Atvib(omega_k) 
 
 def mean_field_polariton(omega_f, omega_m, g, up):
     omega_p = np.sqrt(4 * g**2 * omega_f) 
