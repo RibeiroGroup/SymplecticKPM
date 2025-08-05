@@ -3,12 +3,14 @@ import numpy as np
 from scipy.optimize import minimize
 
 class CurveFitting:
-    def __init__(self, curve_type):
+    def __init__(self, curve_type, order = 1):
         assert curve_type in ['zpve', 'at']
         self.curve_type = curve_type
+        assert order >= 1 and isinstance(order, int)
+        self.order = order
 
         if curve_type == 'zpve':
-            self.no_params = 2
+            self.no_params = 1 + self.order
 
         elif curve_type == 'at':
             self.no_params = 3
@@ -18,10 +20,14 @@ class CurveFitting:
     def zpve(self, wf, param = None):
         
         param = self.param if param is None else param
-        assert len(param) == 2
-        g = param[0] ; wm = param[1]
+        assert len(param) == self.order + 1
+        g = param[0]
 
-        return g / (wm + wf)
+        zpve = 0
+        for i in range(1,self.order + 1):
+            zpve += ((-1)**(i+1)) * g**i / (wf + param[i])**(2 * i - 1)
+
+        return zpve
 
     def Atvib(self, wf, param = None):
 
