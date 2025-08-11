@@ -5,14 +5,13 @@ import matplotlib.pyplot as plt
 Scripts for calculating the Hessian matrix from 
 """
 
-def get_coupling_strength(dipole_strength, volume, molecule_frequency, coupling_strength = 1):
-    mu = np.mean(dipole_strength) 
-    g = 2 * coupling_strength * mu * np.sqrt(molecule_frequency / volume)
+def get_coupling_strength(dipole, volume, molecule_frequency, coupling_strength = 1):
+    g = 2 * coupling_strength * dipole * np.sqrt(molecule_frequency / volume)
     return g
 
 def mean_field_frequency(
     molecule_frequency, cavity_frequency,
-    volume, dipole_strength, coupling_strength):
+    volume, dipole, coupling_strength):
 
     assert isinstance(molecule_frequency, float)
     wF = molecule_frequency
@@ -21,7 +20,7 @@ def mean_field_frequency(
             (isinstance(cavity_frequency, np.ndarray) and len(cavity_frequency.shape) == 1)
     wk = cavity_frequency
 
-    g = get_coupling_strength(dipole_strength, volume, molecule_frequency, coupling_strength)
+    g = get_coupling_strength(dipole, volume, molecule_frequency, coupling_strength)
     wF_ = np.sqrt(wF**2 + g**2)
 
     UP = np.sqrt(wF_**2 + wk**2 + np.sqrt(4 * g**2 * wk**2 + (wF_**2 - wk**2)**2))
@@ -31,6 +30,16 @@ def mean_field_frequency(
     LP /= np.sqrt(2)
 
     return UP, LP
+
+def multimode_mean_field(
+    molecule_frequency, cavity_frequency,
+    volume, dipole, coupling_strength):
+
+    assert isinstance(molecule_frequency, np.ndarray)
+    assert isinstance(cavity_frequency, float)
+    assert isinstance(dipole, np.ndarray) and len(dipole) == len(molecule_frequency)
+
+
 
 def compute_hessian(
     molecules, field, coupling_strength, 
