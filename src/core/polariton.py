@@ -5,22 +5,56 @@ import matplotlib.pyplot as plt
 Scripts for calculating the Hessian matrix from 
 """
 
-def get_coupling_strength(dipole, volume, molecule_frequency, coupling_strength = 1):
-    g = 2 * coupling_strength * dipole * np.sqrt(molecule_frequency / volume)
+def get_coupling_strength(
+        dipole, volume, mol_freq, dipole_scale = 1.0, vib_red_mass = None
+        ):
+    """
+    Calculating the coupling strength (e.g. g-term) from molecular vibrational frequency
+    dipole moment, and box volume
+    Args:
+    + dipole (float or np.ndarray): magnitude of dipole moment, preferably in atomic unit
+    + volume (float): volume of the simulated box, preferably in atomic unit
+    + mol_freq (float): molecular vibrational frequency
+    + dipole_scale (float): scalar for dipole moment, calculated from the number of molecules
+    Return
+    float or np.array, depend on the input: coupling strength
+    """
+    assert isinstance(mol_freq, np.ndarray) or isinstance(mol_freq, float)
+    assert isinstance(dipole, float) or (isinstance(dipole, np.ndarray) and len(dipole) == len(mol_freq))
+    assert isinstance(dipole_scale, float)
+
+    if vib_red_mass == None:
+        vib_red_mass = 1
+    else:
+        if isinstance(mol_freq, np.ndarray):
+            assert isinstance(vib_red_mass, np.ndarray) and len(vib_red_mass) == len(mol_freq)
+        elif isinstance(mol_freq, float):
+            assert isinstance(vib_red_mass, float)
+
+    g = 2 * dipole_scale * dipole * np.sqrt(vib_red_mass * mol_freq / volume)
     return g
 
-def mean_field_frequency(
-    molecule_frequency, cavity_frequency,
-    volume, dipole, coupling_strength):
+def analytical_mean_field(mol_freq, cav_freq, coupling_strength):
+    """
+    Mean field frequency calculated with exact formular for upper/lower polariton
+    Input:
+    + mol_freq (float): molecular vibrational frequency
+    + cav_freq (np.ndarray or float): cavity frequency
+    + coupling_strength (float): coupling strength calculated from get_coupling_strength function
+    Return:
+    + np.ndarray or float: mean field polariton frequencies
+    """
 
-    assert isinstance(molecule_frequency, float)
-    wF = molecule_frequency
+    assert isinstance(mol_freq, float)
+    wF = mol_freq
 
-    assert isinstance(cavity_frequency, float) or \
-            (isinstance(cavity_frequency, np.ndarray) and len(cavity_frequency.shape) == 1)
-    wk = cavity_frequency
+    assert isinstance(cav_freq, float) or \
+            (isinstance(cav_freq, np.ndarray) and len(cav_freq.shape) == 1)
+    wk = cav_freq
 
-    g = get_coupling_strength(dipole, volume, molecule_frequency, coupling_strength)
+    assert isinstance(coupling_strength, float)
+    g = coupling_strength
+
     wF_ = np.sqrt(wF**2 + g**2)
 
     UP = np.sqrt(wF_**2 + wk**2 + np.sqrt(4 * g**2 * wk**2 + (wF_**2 - wk**2)**2))
@@ -31,15 +65,57 @@ def mean_field_frequency(
 
     return UP, LP
 
-def multimode_mean_field(
-    molecule_frequency, cavity_frequency,
-    volume, dipole, coupling_strength):
+def numerical_mean_field(
+    mol_freq, cav_freq, coupling_strength
+    ):
+    """
+    calculating the mean field frequency using numerical scheme based on Williamson theorem,
+    e.g. constructing the Hessian matrix H, and diagonalized J.H to find polariton frequencies
+    for each cavity frequency
+    Input:
+    + mol_freq (np.ndarray): array of molecular vibrational frequencies
+    + cav_freq (np.ndarray): array of cavity frequency
+    + vib_red_mass (np.ndarray): array of vibrational reduced mass
+    + coupling_strength (np.ndarray): array of coupling strength. The order of this array
+        is assumed to match mol_freq, and vib_red_mass
+    """
 
-    assert isinstance(molecule_frequency, np.ndarray)
-    assert isinstance(cavity_frequency, float)
-    assert isinstance(dipole, np.ndarray) and len(dipole) == len(molecule_frequency)
+    assert isinstance(mol_freq, np.ndarray)
+    assert isinstance(cav_freq, np.ndarray)
+    assert isinstance(coupling_strength, np.ndarray) \
+            and len(coupling_strength) == len(mol_freq)
 
+    wF = mol_freq
+    g = coupling_strength
 
+    N = 1 + len(mol_freq)
+    
+    pol_freq_array = []
+
+    for wk in cav_freq:
+        Hessian = np.zeros( (N, N) )
+
+        diag = np.concatenate([wF**2 + g**2, np.array([wk**2])])
+
+        np.fill_diagonal(Hessian, diag)
+
+        mol_block = np.einsum('i,j->ij',g,g) / 2
+
+        np.fill_diagonal(mol_block, np.zeros(N))
+
+        Hessian[:len(mol_freq), :len(mol_freq)] += mol_block
+        
+        qqcoup = g * wk
+
+        Hessian[:len(mol_freq), -1] = qqcoup
+        Hessian[-1, :len(mol_freq)] = qqcoup
+
+        pol_freq, _ = np.linalg.eig(Hessian)
+        assert np.all(pol_freq > 0)
+
+        pol_freq_array.append(np.sqrt(pol_freq))
+
+    return np.array(pol_freq_array)
 
 def compute_hessian(
     molecules, field, coupling_strength, 
