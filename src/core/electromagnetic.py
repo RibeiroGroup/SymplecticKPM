@@ -153,7 +153,7 @@ def kvec_generator(
 
     kvec_list = []
     if tm0:
-        assert max_nx > 0 or max_ny > 0
+        assert max_nx0 > 0 or max_ny0 > 0
         for i in range(0, max_nx0 + tm0_pace, tm0_pace):
             for j in range(0, max_ny0 + tm0_pace, tm0_pace):
                 kvec_list.append([i,j,0])
