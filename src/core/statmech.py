@@ -20,20 +20,6 @@ def beta(T):
 def entropy(A, E, T):
     return (E - A) / T
 
-def lnQvib(omega, T):
-    """
-    Calculating ln(Q_vib) with Q_vib is the partition function
-    of the quantum harmonic oscillators (QHO)
-    Args:
-    + omega (np.array of float): array of frequencies of QHO in a.u.
-    + T (float): temperature
-    Returns:
-    + np.array: array of partiton function of all input QHO
-    """
-    #lnq_vib = np.log(0.5 / np.sinh(beta(T) * omega / 2))
-    lnq_vib = np.log(np.exp(-beta(T) * omega / 2) / (1 - np.exp(-beta(T) * omega)))
-    return lnq_vib
-
 def lnQel(E_el, T):
     return -beta(T) * E_el
 
@@ -63,9 +49,6 @@ def lnQrot(rot_temp, sigma, T):
 def helmholtz(lnQ, T):
     return - Kb * T * lnQ
 
-def Avib(frequency, T):
-    return helmholtz(lnQvib(frequency, T), T) 
-
 def zpve(omega, convert_to = None):
     """
     Calculating the zero-point vibrational energy.
@@ -82,7 +65,6 @@ def zpve(omega, convert_to = None):
 
     return convert_energy(z, convert_to)
     
-
 def ATvib(omega, T, convert_to = None):
     """
     Calculate the temperature dependent part of Avib, e.g. Avib - zpve
@@ -114,3 +96,18 @@ def convert_energy(array, unit):
     else:
         raise Exception('Unit {} not implemented'.format(unit))
     return array
+
+
+def polshift_A(pol_freq, cav_freq, mol_freq):
+    """
+    Calculate the polariton_induced shift in the Helmholtz energy
+    Args:
+    + pol_freq (np.ndarray): polariton frequency
+    + cav_freq (np.ndarray): cavity frequency
+    + mol_freq (np.ndarray): molecular vibrational frequency
+    Return:
+    + float, float: 
+    """
+    assert len(pol_freq) == len(cav_freq) + len(mol_freq)
+    
+    

@@ -4,7 +4,10 @@ def pair_array(array):
     """
     Given array with shape N, generate two array array1 & array2
     """
-
+    n = array.shape[0]
+    array1 = np.repeat(array[:-1], np.arange(n-1, 0, -1), axis = 0)
+    array2 = np.concatenate([array[i:] for i in range(1,n)])
+    return array1, array2
     
 def pair_vector(r):
     """
