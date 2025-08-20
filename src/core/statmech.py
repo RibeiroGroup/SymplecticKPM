@@ -98,7 +98,7 @@ def convert_energy(array, unit):
     return array
 
 
-def polshift_A(pol_freq, cav_freq, mol_freq):
+def meanfield_polshift_A(pol_freq, cav_freq, mol_freq, T):
     """
     Calculate the polariton_induced shift in the Helmholtz energy
     Args:
@@ -108,6 +108,18 @@ def polshift_A(pol_freq, cav_freq, mol_freq):
     Return:
     + float, float: 
     """
-    assert len(pol_freq) == len(cav_freq) + len(mol_freq)
     
+    mol_zpve = zpve(mol_freq.reshape(1,-1)) 
+    mol_zpve = np.tile(mol_zpve,len(cav_freq))
+    cav_zpve = zpve(cav_freq.reshape(-1,1)) 
+    
+    delta_zpve = zpve(pol_freq) - mol_zpve - cav_zpve
+    
+    mol_at = ATvib(mol_freq.reshape(1,-1), T) 
+    mol_at = np.tile(mol_at,len(cav_freq))
+    cav_at = ATvib(cav_freq.reshape(-1,1), T) 
+    
+    delta_at = ATvib(pol_freq,T) - mol_at - cav_at
+
+    return delta_zpve, delta_at
     
