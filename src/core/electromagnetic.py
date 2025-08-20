@@ -22,6 +22,7 @@ class MultimodeOpticalCavity:
     def __init__(self, Lx, Ly, Lz, k_vector_int = None):
 
         self.box_dim = np.array([Lx, Ly, Lz])
+        self.V = Lx * Ly * Lz
 
         if k_vector_int is not None:
             _ = self.calculate_kvector(k_vector_int, update = True)
