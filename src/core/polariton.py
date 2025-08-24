@@ -5,120 +5,8 @@ import matplotlib.pyplot as plt
 Scripts for calculating the Hessian matrix from 
 """
 
-def get_coupling_strength(
-        dipole, volume, mol_freq, dipole_scale = 1.0, vib_red_mass = None
-        ):
-    """
-    Calculating the coupling strength (e.g. g-term) from molecular vibrational frequency
-    dipole moment, and box volume
-    Args:
-    + dipole (float or np.ndarray): magnitude of dipole moment, preferably in atomic unit
-    + volume (float): volume of the simulated box, preferably in atomic unit
-    + mol_freq (float): molecular vibrational frequency
-    + dipole_scale (float): scalar for dipole moment, calculated from the number of molecules
-    Return
-    float or np.array, depend on the input: coupling strength
-    """
-    assert isinstance(mol_freq, np.ndarray) or isinstance(mol_freq, float)
-    assert isinstance(dipole, float) or (isinstance(dipole, np.ndarray) and len(dipole) == len(mol_freq))
-    assert isinstance(dipole_scale, float)
-
-    if vib_red_mass == None:
-        vib_red_mass = 1
-    else:
-        if isinstance(mol_freq, np.ndarray):
-            assert isinstance(vib_red_mass, np.ndarray) and len(vib_red_mass) == len(mol_freq)
-        elif isinstance(mol_freq, float):
-            assert isinstance(vib_red_mass, float)
-
-    g = 2 * dipole_scale * dipole * np.sqrt(vib_red_mass * mol_freq / volume)
-    return g
-
-def analytical_mean_field(mol_freq, cav_freq, coupling_strength):
-    """
-    Mean field frequency calculated with exact formular for upper/lower polariton
-    Input:
-    + mol_freq (float): molecular vibrational frequency
-    + cav_freq (np.ndarray or float): cavity frequency
-    + coupling_strength (float): coupling strength calculated from get_coupling_strength function
-    Return:
-    + np.ndarray or float: mean field polariton frequencies
-    """
-
-    assert isinstance(mol_freq, float)
-    wF = mol_freq
-
-    assert isinstance(cav_freq, float) or \
-            (isinstance(cav_freq, np.ndarray) and len(cav_freq.shape) == 1)
-    wk = cav_freq
-
-    assert isinstance(coupling_strength, float)
-    g = coupling_strength
-
-    wF_ = np.sqrt(wF**2 + g**2)
-
-    UP = np.sqrt(wF_**2 + wk**2 + np.sqrt(4 * g**2 * wk**2 + (wF_**2 - wk**2)**2))
-    UP /= np.sqrt(2)
-
-    LP = np.sqrt(wF_**2 + wk**2 - np.sqrt(4 * g**2 * wk**2 + (wF_**2 - wk**2)**2))
-    LP /= np.sqrt(2)
-
-    return UP, LP
-
-def numerical_mean_field(
-    mol_freq, cav_freq, coupling_strength
-    ):
-    """
-    calculating the mean field frequency using numerical scheme based on Williamson theorem,
-    e.g. constructing the Hessian matrix H, and diagonalized J.H to find polariton frequencies
-    for each cavity frequency
-    Input:
-    + mol_freq (np.ndarray): array of molecular vibrational frequencies
-    + cav_freq (np.ndarray): array of cavity frequency
-    + vib_red_mass (np.ndarray): array of vibrational reduced mass
-    + coupling_strength (np.ndarray): array of coupling strength. The order of this array
-        is assumed to match mol_freq, and vib_red_mass
-    """
-
-    assert isinstance(mol_freq, np.ndarray)
-    assert isinstance(cav_freq, np.ndarray)
-    assert isinstance(coupling_strength, np.ndarray) \
-            and len(coupling_strength) == len(mol_freq)
-
-    wF = mol_freq
-    g = coupling_strength
-
-    N = 1 + len(mol_freq)
-    
-    pol_freq_array = []
-
-    for wk in cav_freq:
-        Hessian = np.zeros( (N, N) )
-
-        diag = np.concatenate([wF**2 + g**2, np.array([wk**2])])
-
-        np.fill_diagonal(Hessian, diag)
-
-        mol_block = np.einsum('i,j->ij',g,g) / 2
-
-        np.fill_diagonal(mol_block, np.zeros(N))
-
-        Hessian[:len(mol_freq), :len(mol_freq)] += mol_block
-        
-        qqcoup = g * wk
-
-        Hessian[:len(mol_freq), -1] = qqcoup
-        Hessian[-1, :len(mol_freq)] = qqcoup
-
-        pol_freq, _ = np.linalg.eig(Hessian)
-        assert np.all(pol_freq > 0)
-
-        pol_freq_array.append(np.sqrt(pol_freq))
-
-    return np.array(pol_freq_array)
-
 def compute_hessian(
-    molecules, field, coupling_strength, 
+    molecules, field, dipole_scalar, 
     mode_function_val = None,
     dipole_interaction = False,
     verbose = False
@@ -143,7 +31,7 @@ def compute_hessian(
     """
 
     # read dipole active data from molecule object
-    g = coupling_strength
+    g = dipole_scalar
     # retrieve data from the MoleculeEnsemble instance
     dipole_moment = molecules.get_all_sites_active_modes_property('dipole_moment')
     reduced_mass = molecules.get_all_sites_active_modes_property('reduced_mass')
@@ -161,10 +49,10 @@ def compute_hessian(
     F_k = np.vstack([F_kte, F_ktm])
 
     # confirm that box size of the MoleculeEnsemble object and the MultimodeOpticalCavity are the same
-    # assert molecules.box_dim[0] == field.box_dim[0]
-    # assert molecules.box_dim[1] == field.box_dim[1]
-    # assert molecules.box_dim[2] == field.box_dim[2]
-    # revision: the volume of the field and the box need not to be the same
+    assert molecules.box_dim[0] == field.box_dim[0]
+    assert molecules.box_dim[1] == field.box_dim[1]
+    assert molecules.box_dim[2] == field.box_dim[2]
+    # revision: the volume of the field and the box need not to be the same (??)
     V = field.box_dim[0] * field.box_dim[1] * field.box_dim[2]
 
     # calculate number of degree of freedom (DoF)
@@ -220,7 +108,6 @@ def compute_hessian(
 
     else:
         raise Exception('Expect argument for dipole_interaction to be a boolean')
-
 
     ########################################
     ### CALCULATE THE Q_F - Q_k COUPLING ###

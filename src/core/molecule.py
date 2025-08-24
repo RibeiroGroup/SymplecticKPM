@@ -82,7 +82,7 @@ class MoleculeEnsemble:
             # keep track of chemical species with active normal modes
             self.active_modes.update({spec: active_modes})
             # register if the species is dipole active
-            if np.any(active_modes):
+            if np.any(active_modes) and self.compositions[spec] > 0:
                 self.active_species.append(spec)
                 self.N_active += self.compositions[spec]
 
