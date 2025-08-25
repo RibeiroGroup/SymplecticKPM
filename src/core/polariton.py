@@ -53,7 +53,7 @@ def compute_hessian(
     assert molecules.box_dim[1] == field.box_dim[1]
     assert molecules.box_dim[2] == field.box_dim[2]
     # revision: the volume of the field and the box need not to be the same (??)
-    V = field.box_dim[0] * field.box_dim[1] * field.box_dim[2]
+    V = field.V
 
     # calculate number of degree of freedom (DoF)
     # each EM k-vector or mode contributes 2 DoF, 

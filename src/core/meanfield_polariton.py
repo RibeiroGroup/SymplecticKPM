@@ -18,9 +18,9 @@ def mean_field_coefficient(cavity, rotation_matrix_sampler, N = 1000):
     each is an array of shape (k) with k is the number of wavevector in the cavity object
     """
     mc_position = np.hstack([
-        np.random.uniform(low=0,high=cavity.Lx,size=(N,1)),
-        np.random.uniform(low=0,high=cavity.Ly,size=(N,1)),
-        np.random.uniform(low=0,high=cavity.Lz,size=(N,1)),
+        np.random.uniform(low=0,high=cavity.box_dim[0],size=(N,1)),
+        np.random.uniform(low=0,high=cavity.box_dim[1],size=(N,1)),
+        np.random.uniform(low=0,high=cavity.box_dim[2],size=(N,1)),
     ])
 
     rotation_matrix = rotation_matrix_sampler(N)
@@ -154,17 +154,120 @@ def numerical_mean_field(
     return np.array(pol_freq_array)
 
 def full_mean_field(
-    molecules, field, dipole_scalar, mean_field_coefficient,
-    dipole_interaction = False,
+    molecules, cavity_frequency, dipole_multiplier, 
+    mean_field_coefficient, dipole_interaction = False,
     verbose = False
     ):
+    """
+    Solving for mean field polariton by constructing Hessian and applying Williamsom's theorem
+    The difference is that 
+    """
 
-    g = dipole_scalar
+    ### Molecular data ###
+    omega_m = np.hstack(
+        [molecules.get_property(spec,'frequency',True) for spec in molecules.active_species]
+    )
 
+    dipole_moment = np.sqrt(np.hstack(
+        [molecules.get_property(spec,'dipole_strength',True) for spec in molecules.active_species]
+    ))
+    dipole_moment *= dipole_multiplier
+
+    reduced_mass = np.hstack(
+        [molecules.get_property(spec,'reduced_mass',True) for spec in molecules.active_species]
+    )
+
+    V = molecules.V
+
+    #omega_m = np.tile(omega_m, 2)
+    #dipole_moment = np.tile(dipole_moment, 2)    #reduced_mass = np.tile(reduced_mass, 2)
+
+    ### Validating the mean field coefficient ###
     assert len(mean_field_coefficient) == 4
     for coef in mean_field_coefficient:
-        assert len(coef) == len(cavity.omega)
+        assert len(coef) == len(cavity_frequency)
+    ckl = mean_field_coefficient
 
-    frequency = 
+    ### Calculating degree of freedom (dof) and size of the Hessian matrix ###
+    vib_dof = len(omega_m)
+    em_dof = 2
+    tot_dof = vib_dof + em_dof
 
-    hessian = np.zeros()
+    def hessian(omega_cav, re_fte, im_fte, re_ftm, im_ftm):
+
+        hessian = np.zeros((2 * tot_dof, 2 * tot_dof))
+
+        # Fill the diagonal of the hessian matrix
+        diagonal = np.hstack([
+            reduced_mass * omega_m**2,
+            np.array([omega_cav, omega_cav])**2,
+            1 / reduced_mass,
+            np.ones(2)
+            ])
+
+        np.fill_diagonal(hessian, diagonal)
+
+        # Dipole self energy and transverse dipole - dipole interaction
+        coef = dipole_moment * np.sqrt(reduced_mass * omega_m / V)
+
+        dse = 2 * np.outer(coef, coef) * (re_fte**2 + im_fte**2 + re_ftm**2 + im_ftm**2)
+        np.fill_diagonal(dse, np.diag(dse) * 2)
+
+        # Q - Q light-matter coupling
+        qq = np.vstack([
+            2 * omega_cav * re_fte * coef,
+            2 * omega_cav * re_ftm * coef 
+        ])
+
+        # P - Q light-matter coupling
+        pq = np.vstack([
+            -2 * im_fte * coef,
+            -2 * im_ftm * coef 
+        ])
+
+        hessian[:vib_dof, :vib_dof] += dse
+
+        hessian[:vib_dof, vib_dof: vib_dof + em_dof] = qq.T
+        hessian[vib_dof:vib_dof + em_dof, :vib_dof] = qq
+
+        hessian[:vib_dof, tot_dof+vib_dof:] = pq.T
+        hessian[tot_dof+vib_dof:, :vib_dof] = pq
+
+        return hessian
+
+    def williamson(hessian):
+
+        n = int(hessian.shape[0] / 2)
+
+        JH = np.zeros(hessian.shape)
+        JH[:n,:n] =  hessian[n:,:n] 
+        JH[n:,n:] = -hessian[:n,n:] 
+        JH[n:,:n] = -hessian[:n,:n]
+        JH[:n,n:] =  hessian[n:,n:]
+
+        np.linalg.cholesky(hessian)
+
+        omega, _ = np.linalg.eig(JH) 
+
+        assert np.isclose(np.sum(np.real(omega)), 0) 
+        omega = np.imag(omega)
+
+        assert np.all(np.sort(omega[omega > 0]) == np.sort(-omega[omega < 0]))
+        omega = omega[omega > 0]
+
+        assert omega.shape[0] == int(hessian.shape[0] / 2)
+        return omega
+
+    bare_frequency = []
+    polariton_frequency = []
+    for i,w in enumerate(cavity_frequency):
+
+        bare_frequency.append(
+                np.hstack([omega_m, np.array([w,w])])
+                )
+
+        H = hessian(w, ckl[0][i], ckl[1][i], ckl[2][i], ckl[3][i])
+
+        polariton_frequency.append(williamson(H))
+
+    return np.array(bare_frequency), np.array(polariton_frequency)
