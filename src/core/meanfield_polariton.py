@@ -1,6 +1,9 @@
 import numpy as np
 
-def mean_field_coefficient(cavity, rotation_matrix_sampler, N = 1000):
+def mean_field_coefficient(
+    cavity, rotation_matrix_sampler, 
+    Lx = None, Ly = None, Lz = None, N = 1000
+    ):
     """
     Approximating the mean field coefficient by Monte Carlo evaluation of 
     e \cdot f_{k\lambda} (R) at N random position and randomly oriented unit vector
@@ -17,10 +20,14 @@ def mean_field_coefficient(cavity, rotation_matrix_sampler, N = 1000):
         mean_imag_mu_ftm: mean of absolute of image value of e \cdot f_{kTM}(R)
     each is an array of shape (k) with k is the number of wavevector in the cavity object
     """
+    Lx = cavity.box_dim[0] if Lx is None else Lx
+    Ly = cavity.box_dim[1] if Ly is None else Ly
+    Lz = cavity.box_dim[2] if Lz is None else Lz
+
     mc_position = np.hstack([
-        np.random.uniform(low=0,high=cavity.box_dim[0],size=(N,1)),
-        np.random.uniform(low=0,high=cavity.box_dim[1],size=(N,1)),
-        np.random.uniform(low=0,high=cavity.box_dim[2],size=(N,1)),
+        np.random.uniform(low=0,high=Lx,size=(N,1)),
+        np.random.uniform(low=0,high=Ly,size=(N,1)),
+        np.random.uniform(low=0,high=Lz,size=(N,1)),
     ])
 
     rotation_matrix = rotation_matrix_sampler(N)
