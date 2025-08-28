@@ -173,7 +173,7 @@ def full_mean_field(
     ### Molecular data ###
     omega_m = np.hstack(
         [molecules.get_property(spec,'frequency',True) for spec in molecules.active_species]
-    )
+    )PchipInterpolator
 
     dipole_moment = np.sqrt(np.hstack(
         [molecules.get_property(spec,'dipole_strength',True) for spec in molecules.active_species]
