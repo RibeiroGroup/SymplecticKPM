@@ -47,7 +47,8 @@ def convert_dipole(array):
     + array (np.array or list): array of dipole
     """
     array = np.array(array)
-    dipole =  array * 1e-22 * np.sqrt(4 * np.pi * CONST.epsilon_0) 
+    # Note: dipole strength in Gaussian has 10^-40, not 10^-44
+    dipole =  array * 1e-20 * np.sqrt(4 * np.pi * CONST.epsilon_0) 
     dipole /= (1e2  * CONST.e * a0)
 
     return dipole

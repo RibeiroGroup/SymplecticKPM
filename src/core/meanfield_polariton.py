@@ -173,7 +173,7 @@ def full_mean_field(
     ### Molecular data ###
     omega_m = np.hstack(
         [molecules.get_property(spec,'frequency',True) for spec in molecules.active_species]
-    )PchipInterpolator
+        )
 
     dipole_moment = np.sqrt(np.hstack(
         [molecules.get_property(spec,'dipole_strength',True) for spec in molecules.active_species]
@@ -190,10 +190,23 @@ def full_mean_field(
     #dipole_moment = np.tile(dipole_moment, 2)    #reduced_mass = np.tile(reduced_mass, 2)
 
     ### Validating the mean field coefficient ###
-    assert len(mean_field_coefficient) == 4
-    for coef in mean_field_coefficient:
-        assert len(coef) == len(cavity_frequency)
-    ckl = mean_field_coefficient
+    if isinstance(mean_field_coefficient, float):
+        ckl = mean_field_coefficient * np.ones((4, len(cavity_frequency)))
+
+    elif isinstance(mean_field_coefficient, tuple):
+        assert len(mean_field_coefficient) == 4
+
+        ckl = []
+        for coef in mean_field_coefficient:
+            if isinstance(coef, np.ndarray):
+                assert len(coef) == len(cavity_frequency)
+            elif isinstance(coef, float):
+                coef = np.ones(len(cavity_frequency)) * coef
+            else: raise Exception("Unexpected mean_field_coefficient element of type:", type(coef))
+
+            ckl.append(coef)
+
+    else:raise Exception("Unexpected mean_field_coefficient element of type:", type(coef))
 
     ### Calculating degree of freedom (dof) and size of the Hessian matrix ###
     vib_dof = len(omega_m)
