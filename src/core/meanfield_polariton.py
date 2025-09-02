@@ -1,5 +1,20 @@
 import numpy as np
 
+def get_mean_field_coefficient(k_vector, cav_omega):
+
+    re_kte = np.ones(len(cav_omega)) * (2**3/np.pi**3)
+    im_kte = np.zeros(len(cav_omega))
+    re_ktm = []
+    im_ktm = []
+    for k in k_vector:
+        kval = np.linalg.norm(k)
+        q = np.linalg.norm(k[:2])
+        
+        re_ktm.append((2**3/np.pi**3) * (q/kval))
+        im_ktm.append((2**3/np.pi**3) * (k[-1]/kval))
+
+    return (re_kte, im_kte, np.array(re_ktm), np.array(im_ktm))
+
 def mean_field_coefficient(
     cavity, rotation_matrix_sampler, 
     Lx = None, Ly = None, Lz = None, N = 1000
@@ -74,7 +89,7 @@ def get_coupling_strength(
         elif isinstance(mol_freq, float):
             assert isinstance(vib_red_mass, float)
 
-    g = 2 * dipole_multiplier * dipole * np.sqrt(vib_red_mass * mol_freq / volume)
+    g = dipole_multiplier * dipole * np.sqrt(vib_red_mass * mol_freq / volume)
     return g
 
 def numerical_mean_field(
@@ -116,17 +131,20 @@ def numerical_mean_field(
     for wk in cavity.omega:
         Hessian = np.zeros( (N, N) )
 
-        diag = np.concatenate([wF**2 + g**2, np.array([wk**2])])
+        diag = np.concatenate([
+            red_mass * wF**2 + 4 * g**2, 
+            np.array([wk**2])
+            ])
 
         np.fill_diagonal(Hessian, diag)
 
-        mol_block = np.einsum('i,j->ij',g,g) / 2
+        mol_block = 2 * np.einsum('i,j->ij',g,g)
 
         np.fill_diagonal(mol_block, np.zeros(N))
 
         Hessian[:len(wF), :len(wF)] += mol_block
         
-        qqcoup = g * wk
+        qqcoup = 2 * g * wk
 
         Hessian[:len(wF), -1] = qqcoup
         Hessian[-1, :len(wF)] = qqcoup
