@@ -3,15 +3,21 @@ import numpy as np
 def get_mean_field_coefficient(k_vector, cav_omega):
 
     re_kte = np.ones(len(cav_omega)) * (2**3/np.pi**3)
-    im_kte = np.zeros(len(cav_omega))
-    re_ktm = []
-    im_ktm = []
+    im_kte = np.ones(len(cav_omega)) * (2**3/np.pi**3)
+    #im_kte = np.zeros(len(cav_omega))
+
+    re_ktm = np.ones(len(cav_omega)) * (2**3/np.pi**3)
+    im_ktm = np.ones(len(cav_omega)) * (2**3/np.pi**3)
+    #re_ktm = []
+    #im_ktm = []
+    """
     for k in k_vector:
         kval = np.linalg.norm(k)
         q = np.linalg.norm(k[:2])
         
         re_ktm.append((2**3/np.pi**3) * (q/kval))
         im_ktm.append((2**3/np.pi**3) * (k[-1]/kval))
+    """
 
     return (re_kte, im_kte, np.array(re_ktm), np.array(im_ktm))
 
@@ -215,8 +221,12 @@ def full_mean_field(
         hessian = np.zeros((2 * tot_dof, 2 * tot_dof))
 
         # Fill the diagonal of the hessian matrix
+        coef = dipole_moment * np.sqrt(reduced_mass * omega_m / V)
+
+        dse = 4 * coef * coef * (re_fte**2 + im_fte**2 + re_ftm**2 + im_ftm**2)
+
         diagonal = np.hstack([
-            reduced_mass * omega_m**2,
+            reduced_mass * omega_m**2 + dse,
             np.array([omega_cav, omega_cav])**2,
             1 / reduced_mass,
             np.ones(2)
@@ -225,10 +235,8 @@ def full_mean_field(
         np.fill_diagonal(hessian, diagonal)
 
         # Dipole self energy and transverse dipole - dipole interaction
-        coef = dipole_moment * np.sqrt(reduced_mass * omega_m / V)
-
-        dse = 2 * np.outer(coef, coef) * (re_fte**2 + im_fte**2 + re_ftm**2 + im_ftm**2)
-        np.fill_diagonal(dse, np.diag(dse) * 2)
+        #dse = 2 * np.outer(coef, coef) * (re_fte**2 + im_fte**2 + re_ftm**2 + im_ftm**2)
+        #np.fill_diagonal(dse, np.diag(dse) * 2)
 
         # Q - Q light-matter coupling
         qq = np.vstack([
@@ -242,7 +250,7 @@ def full_mean_field(
             -2 * im_ftm * coef 
         ])
 
-        hessian[:vib_dof, :vib_dof] += dse
+        #hessian[:vib_dof, :vib_dof] += dse
 
         hessian[:vib_dof, vib_dof: vib_dof + em_dof] = qq.T
         hessian[vib_dof:vib_dof + em_dof, :vib_dof] = qq

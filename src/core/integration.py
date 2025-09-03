@@ -65,7 +65,8 @@ def integrate_freespace_wwdA(
 
     total_deltaA = integral(0, cutoff_freq)
 
-    total_deltaA *= (cavity.V / (4 * np.pi**2 * speed_of_light**3))
+    V = cavity.box_dim[0] * cavity.box_dim[1] * cavity.box_dim[2]
+    total_deltaA *= (V / (4 * np.pi**2 * speed_of_light**3))
     
     return total_deltaA
 
