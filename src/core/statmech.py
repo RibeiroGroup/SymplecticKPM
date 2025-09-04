@@ -97,29 +97,9 @@ def convert_energy(array, unit):
         raise Exception('Unit {} not implemented'.format(unit))
     return array
 
-
-def meanfield_polshift_A(pol_freq, cav_freq, mol_freq, T):
-    """
-    Calculate the polariton_induced shift in the Helmholtz energy
-    Args:
-    + pol_freq (np.ndarray): polariton frequency
-    + cav_freq (np.ndarray): cavity frequency
-    + mol_freq (np.ndarray): molecular vibrational frequency
-    Return:
-    + float, float: 
-    """
-    
-    mol_zpve = zpve(mol_freq.reshape(1,-1)) 
-    mol_zpve = np.tile(mol_zpve,len(cav_freq))
-    cav_zpve = zpve(cav_freq.reshape(-1,1)) 
-    
-    delta_zpve = zpve(pol_freq) - mol_zpve - cav_zpve
-    
-    mol_at = ATvib(mol_freq.reshape(1,-1), T) 
-    mol_at = np.tile(mol_at,len(cav_freq))
-    cav_at = ATvib(cav_freq.reshape(-1,1), T) 
-    
-    delta_at = ATvib(pol_freq,T) - mol_at - cav_at
-
-    return delta_zpve, delta_at
-    
+def Ashift(omega_m, omega_k, omega_pol, T, convert_to = None):
+    zpve = zpve(omega_pol, convert_to) \
+        - zpve(omega_m, convert_to) - zpve(omega_k, convert_to)
+    at = ATvib(omega_pol, T, convert_to) \
+        - ATvib(omega_m, T, convert_to) - ATvib(omega_k, T, convert_to)
+    return zpve, at
