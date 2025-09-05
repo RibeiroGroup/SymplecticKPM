@@ -42,13 +42,16 @@ def convert_mass(array):
 
 def convert_dipole(array):
     """
-    Convert dipole from 1e-22 statC.cm (e.g. Gaussian output) to a.u.
+    Convert dipole from 1e-20 statC.cm (e.g. Gaussian output) to a.u.
     Args:
     + array (np.array or list): array of dipole
     """
     array = np.array(array)
     # Note: dipole strength in Gaussian has 10^-40, not 10^-44
-    dipole =  array * 1e-20 * np.sqrt(4 * np.pi * CONST.epsilon_0) 
+    #dipole =  array * 1e-20 * np.sqrt(4 * np.pi * CONST.epsilon_0) 
+
+    dipole =  array * 1e-20 * np.sqrt(np.pi * 4 * CONST.epsilon_0 * 1e-3 * 1e-6)
+    #dipole =  array * 1e-20 * 3.33564e-10
     dipole /= (1e2  * CONST.e * a0)
 
     return dipole
