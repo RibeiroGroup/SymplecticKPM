@@ -15,7 +15,6 @@ import core.electromagnetic as EM
 import core.polariton as POL
 import core.statmech as STAT
 import core.constant as CONST
-import core.fast_trace as TR
 
 ##########################
 ### ARGUMENTS DEFINING ###
@@ -163,7 +162,7 @@ def single_explicit_diagonalization(k_vector_int):
 
     hessian = POL.compute_hessian(
         molecules = molecules, field = cavity, 
-        coupling_strength = coupling_strength,
+        dipole_scalar = coupling_strength,
         dipole_interaction = INP.dipole_interaction
     )
 
@@ -237,12 +236,14 @@ if __name__ == '__main__':
                 elif INP.runtype == 'multiple_single_cavity_frequency':
                     subset_k_vector_int = np.array([k_vector_int[i]])
 
-                try:
-                    single_result = single_explicit_diagonalization(subset_k_vector_int)
+                #try:
+                single_result = single_explicit_diagonalization(subset_k_vector_int)
+                """
                 except Exception:
                     print('Error encountered, run terminated.')
                     metadata.update({'success': False})
                     break 
+                """
 
                 result['polariton_frequency'].append(single_result['polariton_frequency'])
                 result['runtime'].append(single_result['runtime'])

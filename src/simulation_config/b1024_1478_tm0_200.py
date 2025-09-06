@@ -44,11 +44,11 @@ compositions = {
 }
 molecule_active_frequency = None
 dipole_threshold = 0
-intensity_threshold = 10
+intensity_threshold = 20
 
 # INTERACTION parameters
 # real molar is parameter used to calculate the coupling strength
-real_molar = 5e-3
+real_molar = 1e-3
 # dipole - dipole interaction
-dipole_interaction = True
+dipole_interaction = False
 
