@@ -1,7 +1,6 @@
 #######################
 ### META parameters ###
 #######################
-#output = 'pickle_jar/delete_this'
 output = 'pickle_jar/out_b512_1478_tm0_200'
 runtype = 'multiple_cavity_frequency'
 
@@ -51,5 +50,5 @@ intensity_threshold = 20
 # real molar is parameter used to calculate the coupling strength
 real_molar = 5e-3
 # dipole - dipole interaction
-dipole_interaction = True
+dipole_interaction = False
 
