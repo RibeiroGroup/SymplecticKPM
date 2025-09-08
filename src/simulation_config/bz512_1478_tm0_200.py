@@ -50,5 +50,5 @@ intensity_threshold = 20
 # real molar is parameter used to calculate the coupling strength
 real_molar = 5e-3
 # dipole - dipole interaction
-dipole_interaction = True
+dipole_interaction = False
 
