@@ -169,6 +169,27 @@ def kvec_generator(
 
     return np.array(kvec_list)
 
+def kvec_generator2(base_freq, max_freq, Lx, Lz):
+    """
+    k_x = 2 * n_x * pi / Lx
+    k_z = n_z * pi / Lz
+    For TMO mode: k = [kx, 0, 0]
+        \omega = c kx
+    For TE1/TM1 mode: k = [kx, 0, 1]
+        \omega = c \sqrt{ (2 * n_x * pi / Lx)^2 + (n_z * pi / Lz)^2}
+    """
+    c = 137
+
+    assert np.isclose(base_freq, c * (np.pi / Lz))
+
+    base_k = base_freq / c
+    max_k = max_freq / c
+
+    max_tm0_nx = int(np.floor(base_k * Lx / (2 * np.pi)))
+    max_te1_nx = int(np.ceil(Lx * np.sqrt(max_k**2 - base_k**2) / (2*np.pi)))
+
+    return np.array([[i,0,0] for i in range(1,max_tm0_nx+1)] + [[i,0,1] for i in range(0,max_te1_nx+1)])
+    
 def calculate_cavity_length(cavity_freq):
     return np.pi / (CONST.convert_wavenumber(cavity_freq) / CONST.c)
 

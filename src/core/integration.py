@@ -23,23 +23,27 @@ class Integral:
             raise Exception("Invalid integration method. Only 'spline', and 'quad' are implemented currently.")
 
 def integrate_cavity_wdA(
-    cavity, deltaA, cav_base_freq, cutoff_freq,
+    cavity_omega, deltaA, cutoff_freq, cav_base_freq, Lz,
     method = 'spline', spline = None
     ):
     """
     Compute the double integral and sum of omega * dA(omega)
+    Return the total polaritonic Helmholtz energy shift per unit volume 
+        \Delta A / V 
     Args:
-    + omega_cav (): 
+    + cavity_omega (): 
     """
-    omega_cav = cavity.omega
-
     try:
-        assert len(omega_cav) == len(deltaA)
+        assert len(cavity_omega) == len(deltaA)
     except AssertionError:
-        raise Exception("Mismatch dimension between omega_cav and deltaA:", len(omega_cav), len(deltaA))
-    assert np.max(omega_cav) >= cutoff_freq
+        raise Exception("Mismatch dimension between cavity_omega and deltaA:", len(cavity_omega), len(deltaA))
+    try:
+        assert np.max(cavity_omega) >= cutoff_freq
+    except AssertionError:
+        raise Exception("The maximum frequency of cavity_omega ({}) lower than the cutoff frequency ({})!".format(
+            np.max(cavity_omega), cutoff_freq))
 
-    integral = Integral(omega_cav, omega_cav * deltaA,spline = spline)
+    integral = Integral(cavity_omega, cavity_omega * deltaA,spline = spline)
 
     max_nz = int(np.floor(cutoff_freq / cav_base_freq))
 
@@ -48,25 +52,22 @@ def integrate_cavity_wdA(
     for n in range(1, max_nz + 1):
         total_delta += 2 * integral(n * cav_base_freq, cutoff_freq, method = method)
 
-    total_delta *= (cavity.box_dim[0] * cavity.box_dim[1]) / (8 * np.pi * speed_of_light**2)
+    total_delta *= (1 / (8 * np.pi * speed_of_light**2 * Lz))
 
     return total_delta
 
 def integrate_freespace_wwdA(
-    cavity, deltaA, cutoff_freq,
+    cavity_omega, deltaA, cutoff_freq,
     spline = None):
 
-    omega_cav = cavity.omega
+    assert len(cavity_omega) == len(deltaA)
+    assert np.max(cavity_omega) >= cutoff_freq
 
-    assert len(omega_cav) == len(deltaA)
-    assert np.max(omega_cav) >= cutoff_freq
-
-    integral = Integral(omega_cav, omega_cav * omega_cav * deltaA, spline = spline)
+    integral = Integral(cavity_omega, cavity_omega * cavity_omega * deltaA, spline = spline)
 
     total_deltaA = integral(0, cutoff_freq)
 
-    V = cavity.box_dim[0] * cavity.box_dim[1] * cavity.box_dim[2]
-    total_deltaA *= (V / (4 * np.pi**2 * speed_of_light**3))
+    total_deltaA *= (1 / (4 * np.pi**2 * speed_of_light**3))
     
     return total_deltaA
 
