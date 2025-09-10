@@ -221,7 +221,7 @@ def full_mean_field(
         hessian = np.zeros((2 * tot_dof, 2 * tot_dof))
 
         # Fill the diagonal of the hessian matrix
-        coef = dipole_moment * np.sqrt(reduced_mass * omega_m / V)
+        coef = 2 * np.sqrt(np.pi) * dipole_moment * np.sqrt(reduced_mass * omega_m / V)
 
         dse = 4 * coef * coef * (re_fte**2 + im_fte**2 + re_ftm**2 + im_ftm**2)
 
