@@ -98,8 +98,8 @@ def convert_energy(array, unit):
     return array
 
 def Ashift(omega_m, omega_k, omega_pol, T, convert_to = None):
-    zpve = zpve(omega_pol, convert_to) \
+    d_zpve = zpve(omega_pol, convert_to) \
         - zpve(omega_m, convert_to) - zpve(omega_k, convert_to)
-    at = ATvib(omega_pol, T, convert_to) \
+    d_at = ATvib(omega_pol, T, convert_to) \
         - ATvib(omega_m, T, convert_to) - ATvib(omega_k, T, convert_to)
-    return zpve, at
+    return d_zpve, d_at
