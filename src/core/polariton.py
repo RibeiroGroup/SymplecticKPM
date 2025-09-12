@@ -80,7 +80,7 @@ def compute_hessian(
     #########################################
     ### CALCULATE DIPOLE INTERACTION TERM ###
     #########################################
-    M_omega = reduced_mass * frequency
+    M_omega = 4 * np.pi * reduced_mass * frequency
 
     # mu_iF.F(R_F) * mu_jG.F*(R_G) + c.c. = 2 * Real[mu_iF.F(R_F) * mu_jG.F*(R_G)] 
     # (with . is dot product, * is multiply, and F* is c.c. of F)
