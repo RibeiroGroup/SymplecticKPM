@@ -80,6 +80,7 @@ def compute_hessian(
     #########################################
     ### CALCULATE DIPOLE INTERACTION TERM ###
     #########################################
+    # factor of 4\pi come from the atomic unit where \epsilon0 = 1/ (4\pi)
     M_omega = 4 * np.pi * reduced_mass * frequency
 
     # mu_iF.F(R_F) * mu_jG.F*(R_G) + c.c. = 2 * Real[mu_iF.F(R_F) * mu_jG.F*(R_G)] 

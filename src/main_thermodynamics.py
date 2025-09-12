@@ -56,11 +56,12 @@ assert isinstance(INP.T, float) or isinstance(INP.T, int)
 
 assert isinstance(INP.Lx, float) or isinstance(INP.Lx,int)
 assert isinstance(INP.Ly, float) or isinstance(INP.Ly, int)
-assert isinstance(INP.cavity_frequency, float) or isinstance(INP.cavity_frequency, int)
 
-assert isinstance(INP.max_nx, float) or isinstance(INP.max_nx,int)
-assert isinstance(INP.max_ny, float) or isinstance(INP.max_ny,int)
-assert isinstance(INP.max_nz, float) or isinstance(INP.max_nz,int)
+assert isinstance(INP.cavity_frequency, float) or isinstance(INP.cavity_frequency, int)
+cavity_frequency = CONST.convert_wavenumber(INP.cavity_frequency)
+
+assert isinstance(INP.max_frequency, float) or isinstance(INP.max_frequency, int)
+max_frequency = CONST.convert_wavenumber(INP.max_frequency)
 
 try:
     assert isinstance(INP.dipole_threshold, float) or isinstance(INP.dipole_threshold, int)
@@ -83,35 +84,23 @@ try:
 except AttributeError:
     run_mode = 'diagonalization'
 
-try:
-    assert isinstance(INP.pace, int)
-    pace = INP.pace
-except AttributeError:
-    pace = 1
-
-try:
-    assert isinstance(INP.tm0_pace, int)
-    tm0_pace = INP.tm0_pace
-except AttributeError:
-    tm0_pace = 1
-
-try:
-    assert isinstance(INP.max_nx0, int)
-    max_nx0 = INP.max_nx0
-except AttributeError:
-    max_nx0 = INP.max_nx
-
-try:
-    assert isinstance(INP.max_ny0, int)
-    max_ny0 = INP.max_ny0
-except AttributeError:
-    max_ny0 = INP.max_ny
-
 if run_mode == 'trace_polynomial':
     assert isinstance(INP.highest_trace_power, int)
     assert isinstance(INP.stochastic_trace, bool)
     if INP.stochastic_trace:
         assert isinstance(INP.stocvec_hessian_dim_ratio, float)
+
+try:
+    isinstance(INP.tm0_pace, int)
+    tm0_pace = INP.tm0_pace
+except AttributeError:
+    tm0_pace = 1
+
+try:
+    isinstance(INP.te1_pace, int)
+    te1_pace = INP.te1_pace
+except AttributeError:
+    te1_pace = 1
 
 ########################################################################################
 ########################################################################################
@@ -130,11 +119,12 @@ molecules = MOL.MoleculeEnsemble(
 cavity = EM.MultimodeOpticalCavity(Lx = INP.Lx, Ly = INP.Ly, Lz = Lz)
 
 # calculating the frequency
-k_vector_int = EM.kvec_generator(
-        INP.max_nx, INP.max_ny, INP.max_nz, pace = pace, nz_pace = 1,
-        tm0 = INP.tm0_mode, tm0_pace = tm0_pace, 
-        max_nx0 = max_nx0, max_ny0 = max_ny0
+k_vector_int = EM.kvec_generator2(
+        base_freq = cavity_frequency, 
+        max_freq = max_frequency, Lx = INP.Lx,
+        tm0_pace = tm0_pace, te1_pace = te1_pace
         )
+
 kvec, omega = cavity.calculate_kvector(k_vector_int, update = False)
 #  to sorted the wavevectors according to the frequency
 k_vector_int = k_vector_int[np.argsort(omega)]

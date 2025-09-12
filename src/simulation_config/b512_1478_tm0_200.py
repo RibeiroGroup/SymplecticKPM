@@ -15,17 +15,10 @@ Ly = 2e7
 # Lz will be calculated based on the cavity base frequency (1/cm)
 cavity_frequency = 1478
 
-pace = 10
+max_frequency = 20000
 
-max_nx = 200 * pace
-max_ny = 0
-max_nz = 1
-
-tm0_mode = True
 tm0_pace = 1
-
-max_nx0 = 156 * tm0_pace
-max_ny0 = 0
+te1_pace = 2
 
 #########################
 ### MOLECULE settings ###
