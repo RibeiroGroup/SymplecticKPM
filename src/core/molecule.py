@@ -8,7 +8,93 @@ import matplotlib.pyplot as plt
 
 from constant import a0, to_cm, convert_wavenumber, \
     convert_mass, convert_mass, convert_dipole
+
 #from utils import sample_rotation_matrix_householder, read_gaussian_out
+
+class GenMoleculeEnsemble:
+    def __init__(
+        self, quantity, Lx, Ly, Lz, frequency, dipole_moment,
+        reduced_mass = 1, verbose = True, randomize = True, seed = None
+        ):
+
+        self.box_dim = np.array([Lx, Ly, Lz])
+        self.V = Lx * Ly * Lz
+
+        # saving the compositions data
+        self.N = quantity
+        self.num_active_modes_per_site = 1
+
+        try:
+            assert isinstance(dipole_moment, np.ndarray) and dipole_moment.shape[0] == 3\
+                and len(dipole_moment.shape) == 1
+        except AssertionError:
+            raise Exception('Expect dipole_moment to have shape of (3,)')
+
+        self.data = {
+            "frequency": frequency,
+            "dipole_moment":np.array([dipole_moment]),
+            "reduced_mass":reduced_mass
+        }
+
+        if randomize == True:
+            self.sample(seed = seed)
+        else:
+            self.sites = np.zeros((self.N, 3))
+            self.rotation_matrices = np.tile(
+                np.eye(3)[np.newaxis, :,:], (self.N, 1,1)
+            )
+
+    def sample(self, seed = None):
+        """
+        Sample the molecule position and rotation matrices
+        Args:
+            + seed (int): random seed
+        """
+        if seed: np.random.seed(seed)
+        self.sites = np.hstack([
+            np.random.uniform(low=0,high=self.box_dim[0],size=(self.N,1)),
+            np.random.uniform(low=0,high=self.box_dim[1],size=(self.N,1)),
+            np.random.uniform(low=0,high=self.box_dim[2],size=(self.N,1)),
+            ])
+        self.rotation_matrices = sample_rotation_matrix_householder(self.N )
+
+    def get_property(self, prop):
+        """
+        Get property of species.
+        Args:
+        + spec (str): name of the species
+        + prop (str): name of the property. This should be identical to the 
+            key in the data dictionary.
+        + dipole_active (True, False, or None): True/False to return data correspond to 
+            dipole active/inactive modes, None to return all.
+        + tile (True or False):
+        """
+
+        data = self.data[prop]
+
+        return data
+
+    def get_all_sites_active_modes_property(self, prop, rotate = True):
+        """
+        Get dipole active vibrational data for each site. Therefore the property only
+        limit to 'reduced_mass', 'frequency', 'dipole_strength', and 'dipole_moment'.
+        """
+        
+        assert prop in ['frequency', 'dipole_moment', 'reduced_mass']
+        all_sites_data = [self.get_property(prop) for i in range(self.N)]
+
+        if prop == 'dipole_moment':
+            all_sites_data = np.vstack(all_sites_data)
+        else:
+            all_sites_data = np.hstack(all_sites_data)
+
+        if rotate and prop == 'dipole_moment':
+            rotation_matrices = np.repeat(
+                self.rotation_matrices, self.num_active_modes_per_site, axis = 0)
+
+            all_sites_data = np.einsum('nij,ni->nj', rotation_matrices, all_sites_data)
+
+        return all_sites_data
 
 class MoleculeEnsemble:
     '''
