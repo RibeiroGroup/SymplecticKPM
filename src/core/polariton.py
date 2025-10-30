@@ -1,9 +1,54 @@
+from numba import jit
 import copy
 import numpy as np
 import matplotlib.pyplot as plt
+from scipy.linalg import sqrtm, block_diag, polar, schur
 """
 Scripts for calculating the Hessian matrix from 
 """
+
+def get_invZ(molecules, field):
+    """
+    Calculate the Z matrix that is required when changing the position-momentum
+    representation to the creation-annihilation representation. It has the form:
+        Z = Diag(\sqrt{m\omega_i}, ..., 1 / \sqrt{m\omega_i})
+    Args:
+        +
+    Returns:
+        +
+    """
+    frequency = molecules.get_all_sites_active_modes_property('frequency')
+    reduced_mass = molecules.get_all_sites_active_modes_property('reduced_mass')
+
+    omega = field.omega
+
+    N_em = len(omega)*2
+    N_vib = frequency.shape[0] 
+
+    Z = np.hstack([
+            np.sqrt(reduced_mass * frequency),
+            np.tile(np.sqrt(omega), 2),
+            1 / np.sqrt(reduced_mass * frequency),
+            1 / np.tile(np.sqrt(omega), 2)
+        ])
+    return np.diag(1/Z)
+
+def get_invW(molecules, field):
+    frequency = molecules.get_all_sites_active_modes_property('frequency')
+
+    N_em = len(field.omega) * 2
+    N_vib = frequency.shape[0] 
+    N = N_em + N_vib
+
+    W = np.zeros((2*N,2*N), dtype = np.complex128)
+    W[:N,:N] = np.eye(N) 
+    W[N:,N:] = np.eye(N)
+    W[:N,N:] = 1j * np.eye(N) 
+    W[N:,:N] = 1j * np.eye(N)
+
+    W /= np.sqrt(2)
+
+    return np.linalg.inv(W)
 
 def compute_hessian(
     molecules, field, dipole_scalar, 
@@ -213,6 +258,99 @@ def exact_williamson(hessian):
 
     assert omega.shape[0] == int(hessian.shape[0] / 2)
     return omega
+
+def xpxp_to_xxpp(S):
+    """Permutes the entries of the input from xpxp ordering to xxpp ordering.
+
+    Args:
+        S (array): input even dimensional square matrix or vector
+
+    Returns:
+        (array): permuted matrix or vector
+    """
+    shape = S.shape
+    n = shape[0]
+
+    if n % 2 != 0:
+        raise ValueError("The input array is not even-dimensional")
+
+    n = n // 2
+    ind = np.arange(2 * n).reshape(-1, 2).T.flatten()
+
+    if len(shape) == 2:
+        if shape[0] != shape[1]:
+            raise ValueError("The input matrix is not square")
+        return S[:, ind][ind]
+
+    return S[ind]
+
+def full_williamson(hessian):
+    """
+    Calculating the symplectic eigenvalues and the symplectic matrix via Williamson theorem.
+    Adapted from: 
+        https://strawberryfields.readthedocs.io/en/stable/_modules/strawberryfields/decompositions.html#williamson
+    Also see this link for implementation using Schur decomposition:
+       https://math.stackexchange.com/questions/1171842/how-do-i-construct-the-symplectic-matrix-in-williamsons-theorem/2682630#2682630 
+
+    Args:
+        + hessian (np.ndarray):
+    Return:
+        + diagonal matrix D and symplectic matrix S such that:
+            S @ D @ S.T = hessian
+    """
+    (n, m) = hessian.shape
+    n = n // 2
+
+    # calculating H^{-1/2}
+    Mm12 = sqrtm(np.linalg.inv(hessian)).real
+
+    # calculating H^{-1/2} J H^{-1/2}
+    r1 = Mm12 @ getJH(Mm12)
+
+    s1, K = schur(r1)
+
+    X = np.array([[0, 1], [1, 0]])
+    I = np.identity(2)
+    seq = []
+
+    # In what follows they construct a permutation matrix p  so that the Schur matrix has
+    # only positive elements above the diagonal
+    # Also the Schur matrix uses the x_1,p_1, ..., x_n,p_n  ordering thus they use rotmat to
+    # go to the ordering x_1, ..., x_n, p_1, ... , p_n
+    for i in range(n):
+        if s1[2 * i, 2 * i + 1] > 0:
+            seq.append(I)
+        else:
+            seq.append(X)
+
+    p = block_diag(*seq)
+    Kt = K @ p
+    s1t = p @ s1 @ p
+
+    dd = xpxp_to_xxpp(s1t)
+    perm_indices = xpxp_to_xxpp(np.arange(2 * n))
+
+    Ktt = Kt[:, perm_indices]
+    Db = np.diag([1 / dd[i, i + n] for i in range(n)] + [1 / dd[i, i + n] for i in range(n)])
+    S = Mm12 @ Ktt @ sqrtm(Db)
+
+    return Db, np.linalg.inv(S).T
+
+def full_williamson2(hessian):
+    """
+    Another way to calculate the Williamson decomposition. Note that the definition of 
+    S is different that: S @ hessian @ S.T = Lambda
+    """
+    M = sqrtm(hessian) @ POL.getJH(hessian @ POL.getJH(sqrtm(hessian)))
+
+    sympspec, O = np.linalg.eig(M)
+    sympspec = np.sqrt(-sympspec)
+
+    Lambda = np.diag(sympspec)
+
+    S = np.sqrt(Lambda) @ O @ np.linalg.inv(sqrtm(hessian))
+    #S @ hessian @ S.T
+    return sympspec, S
 
 if __name__ == '__main__':
     import argparse
