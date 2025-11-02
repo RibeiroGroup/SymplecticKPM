@@ -7,7 +7,7 @@ from scipy.linalg import sqrtm, block_diag, polar, schur
 Scripts for calculating the Hessian matrix from 
 """
 
-def get_invZ(molecules, field):
+def get_Z(molecules, field, inv = True):
     """
     Calculate the Z matrix that is required when changing the position-momentum
     representation to the creation-annihilation representation. It has the form:
@@ -31,9 +31,13 @@ def get_invZ(molecules, field):
             1 / np.sqrt(reduced_mass * frequency),
             1 / np.tile(np.sqrt(omega), 2)
         ])
-    return np.diag(1/Z)
 
-def get_invW(molecules, field):
+    if inv:
+        return np.diag(1/Z)
+    else:
+        return np.diag(Z)
+
+def get_W(molecules, field, inv = True):
     frequency = molecules.get_all_sites_active_modes_property('frequency')
 
     N_em = len(field.omega) * 2
@@ -48,7 +52,10 @@ def get_invW(molecules, field):
 
     W /= np.sqrt(2)
 
-    return np.linalg.inv(W)
+    if inv:
+        return np.linalg.inv(W)
+    else:
+        return W
 
 def compute_hessian(
     molecules, field, dipole_scalar, 
@@ -341,7 +348,7 @@ def full_williamson2(hessian):
     Another way to calculate the Williamson decomposition. Note that the definition of 
     S is different that: S @ hessian @ S.T = Lambda
     """
-    M = sqrtm(hessian) @ POL.getJH(hessian @ POL.getJH(sqrtm(hessian)))
+    M = sqrtm(hessian) @ getJH(hessian @ getJH(sqrtm(hessian)))
 
     sympspec, O = np.linalg.eig(M)
     sympspec = np.sqrt(-sympspec)
