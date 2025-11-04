@@ -2,7 +2,8 @@ from numba import jit
 import copy
 import numpy as np
 import matplotlib.pyplot as plt
-from scipy.linalg import sqrtm, block_diag, polar, schur
+from scipy.linalg import sqrtm, block_diag, polar, schur,\
+    inv as invm, eig
 """
 Scripts for calculating the Hessian matrix from 
 """
@@ -341,7 +342,7 @@ def full_williamson(hessian):
     Db = np.diag([1 / dd[i, i + n] for i in range(n)] + [1 / dd[i, i + n] for i in range(n)])
     S = Mm12 @ Ktt @ sqrtm(Db)
 
-    return Db, np.linalg.inv(S).T
+    return Db, invm(S).T
 
 def full_williamson2(hessian):
     """
@@ -350,12 +351,12 @@ def full_williamson2(hessian):
     """
     M = sqrtm(hessian) @ getJH(hessian @ getJH(sqrtm(hessian)))
 
-    sympspec, O = np.linalg.eig(M)
+    sympspec, O = eig(M)
     sympspec = np.sqrt(-sympspec)
 
     Lambda = np.diag(sympspec)
 
-    S = np.sqrt(Lambda) @ O @ np.linalg.inv(sqrtm(hessian))
+    S = np.sqrt(Lambda) @ O @ invm(sqrtm(hessian))
     #S @ hessian @ S.T
     return sympspec, S
 
