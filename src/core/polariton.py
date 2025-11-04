@@ -1,5 +1,6 @@
-from numba import jit
 import copy
+from copy import deepcopy
+
 import numpy as np
 import matplotlib.pyplot as plt
 from scipy.linalg import sqrtm, block_diag, polar, schur,\
@@ -233,7 +234,7 @@ def getJH(hessian):
 
     return JH_
 
-def exact_williamson(hessian):
+def exact_williamson(hessian, return_sympmat = False):
     """
     Using Williamson theorem on the Hessian matrix.
     Args:
@@ -243,18 +244,20 @@ def exact_williamson(hessian):
         the array to be half the size of the hessian matrix
     """
 
-    np.linalg.cholesky(hessian)
+    # assert that the hessian is positive by cholesky decomposition
+    if return_sympmat == False:
+        np.linalg.cholesky(hessian)
 
-    """
     # assert that the hessian is positive by calculating eignevalues of hessian
-    eigval, _ = np.linalg.eig(hessian)
+    elif return_sympmat == True:
+        D, U = np.linalg.eigh(hessian)
+        try: 
+            assert np.all(D > 0) 
+        except AssertionError:
+            raise Exception('The Hessian matrix is indefinite! Reduce the coupling strength and try!')
 
-    try: assert np.all(eigval > 0) 
-    except AssertionError:
-        raise Exception('The Hessian matrix is indefinite! Reduce the coupling strength and try!')
-    """
-    #J = getJ(hessian)
-    #JH = np.matmul(J,hessian)
+    else: raise Exception('Unexpected')
+
     JH = getJH(hessian)
     omega, _ = np.linalg.eig(JH) 
 
@@ -262,10 +265,44 @@ def exact_williamson(hessian):
     omega = np.imag(omega)
 
     assert np.all(np.sort(omega[omega > 0]) == np.sort(-omega[omega < 0]))
+
+    Lambda = deepcopy(abs(omega))
+
     omega = omega[omega > 0]
 
     assert omega.shape[0] == int(hessian.shape[0] / 2)
-    return omega
+
+    if return_sympmat == False:
+        return omega
+
+    elif return_sympmat == True:
+        S =  U @ np.diag(D**(-1/2)) @ np.diag(np.sqrt(Lambda))
+        return omega, S
+
+def xxpp_to_xpxp(S):
+    """Permutes the entries of the input from xxpp ordering to xpxp ordering.
+
+    Args:
+        S (array): input even dimensional square matrix or array
+
+    Returns:
+        (array): permuted matrix or array
+    """
+    shape = S.shape
+    n = shape[0]
+
+    if n % 2 != 0:
+        raise ValueError("The input array is not even-dimensional")
+
+    n = n // 2
+    ind = np.arange(2 * n).reshape(2, -1).T.flatten()
+
+    if len(shape) == 2:
+        if shape[0] != shape[1]:
+            raise ValueError("The input matrix is not square")
+        return S[:, ind][ind]
+
+    return S[ind]
 
 def xpxp_to_xxpp(S):
     """Permutes the entries of the input from xpxp ordering to xxpp ordering.
@@ -349,14 +386,14 @@ def full_williamson2(hessian):
     Another way to calculate the Williamson decomposition. Note that the definition of 
     S is different that: S @ hessian @ S.T = Lambda
     """
-    M = sqrtm(hessian) @ getJH(hessian @ getJH(sqrtm(hessian)))
+    M = sqrtm(hessian) @ getJ(hessian) @ hessian @ getJ(hessian) @ sqrtm(hessian)
 
     sympspec, O = eig(M)
     sympspec = np.sqrt(-sympspec)
 
     Lambda = np.diag(sympspec)
 
-    S = np.sqrt(Lambda) @ O @ invm(sqrtm(hessian))
+    S = np.sqrt(Lambda) @ O.T @ invm(sqrtm(hessian))
     #S @ hessian @ S.T
     return sympspec, S
 
