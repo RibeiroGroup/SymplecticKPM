@@ -360,8 +360,6 @@ def full_williamson(hessian):
 
     # In what follows they construct a permutation matrix p  so that the Schur matrix has
     # only positive elements above the diagonal
-    # Also the Schur matrix uses the x_1,p_1, ..., x_n,p_n  ordering thus they use rotmat to
-    # go to the ordering x_1, ..., x_n, p_1, ... , p_n
     for i in range(n):
         if s1[2 * i, 2 * i + 1] > 0:
             seq.append(I)
@@ -372,6 +370,8 @@ def full_williamson(hessian):
     Kt = K @ p
     s1t = p @ s1 @ p
 
+    # Also the Schur matrix uses the x_1,p_1, ..., x_n,p_n  ordering thus they use rotmat to
+    # go to the ordering x_1, ..., x_n, p_1, ... , p_n
     dd = xpxp_to_xxpp(s1t)
     perm_indices = xpxp_to_xxpp(np.arange(2 * n))
 
