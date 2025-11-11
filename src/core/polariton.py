@@ -9,56 +9,6 @@ from scipy.linalg import sqrtm, block_diag, polar, schur,\
 Scripts for calculating the Hessian matrix from 
 """
 
-def get_Z(molecules, field, inv = True):
-    """
-    Calculate the Z matrix that is required when changing the position-momentum
-    representation to the creation-annihilation representation. It has the form:
-        Z = Diag(\sqrt{m\omega_i}, ..., 1 / \sqrt{m\omega_i})
-    Args:
-        +
-    Returns:
-        +
-    """
-    frequency = molecules.get_all_sites_active_modes_property('frequency')
-    reduced_mass = molecules.get_all_sites_active_modes_property('reduced_mass')
-
-    omega = field.omega
-
-    N_em = len(omega)*2
-    N_vib = frequency.shape[0] 
-
-    Z = np.hstack([
-            np.sqrt(reduced_mass * frequency),
-            np.tile(np.sqrt(omega), 2),
-            1 / np.sqrt(reduced_mass * frequency),
-            1 / np.tile(np.sqrt(omega), 2)
-        ])
-
-    if inv:
-        return np.diag(1/Z)
-    else:
-        return np.diag(Z)
-
-def get_W(molecules, field, inv = True):
-    frequency = molecules.get_all_sites_active_modes_property('frequency')
-
-    N_em = len(field.omega) * 2
-    N_vib = frequency.shape[0] 
-    N = N_em + N_vib
-
-    W = np.zeros((2*N,2*N), dtype = np.complex128)
-    W[:N,:N] = np.eye(N) 
-    W[N:,N:] = np.eye(N)
-    W[:N,N:] = 1j * np.eye(N) 
-    W[N:,:N] = 1j * np.eye(N)
-
-    W /= np.sqrt(2)
-
-    if inv:
-        return np.linalg.inv(W)
-    else:
-        return W
-
 def compute_hessian(
     molecules, field, dipole_scalar, 
     mode_function_val = None,
@@ -234,7 +184,7 @@ def getJH(hessian):
 
     return JH_
 
-def exact_williamson(hessian, return_sympmat = False):
+def exact_williamson(hessian):
     """
     Using Williamson theorem on the Hessian matrix.
     Args:
@@ -245,18 +195,7 @@ def exact_williamson(hessian, return_sympmat = False):
     """
 
     # assert that the hessian is positive by cholesky decomposition
-    if return_sympmat == False:
-        np.linalg.cholesky(hessian)
-
-    # assert that the hessian is positive by calculating eignevalues of hessian
-    elif return_sympmat == True:
-        D, U = np.linalg.eigh(hessian)
-        try: 
-            assert np.all(D > 0) 
-        except AssertionError:
-            raise Exception('The Hessian matrix is indefinite! Reduce the coupling strength and try!')
-
-    else: raise Exception('Unexpected')
+    np.linalg.cholesky(hessian)
 
     JH = getJH(hessian)
     omega, _ = np.linalg.eig(JH) 
@@ -272,12 +211,7 @@ def exact_williamson(hessian, return_sympmat = False):
 
     assert omega.shape[0] == int(hessian.shape[0] / 2)
 
-    if return_sympmat == False:
-        return omega
-
-    elif return_sympmat == True:
-        S =  U @ np.diag(D**(-1/2)) @ np.diag(np.sqrt(Lambda))
-        return omega, S
+    return omega
 
 def xxpp_to_xpxp(S):
     """Permutes the entries of the input from xxpp ordering to xpxp ordering.
@@ -343,6 +277,10 @@ def full_williamson(hessian):
         + diagonal matrix D and symplectic matrix S such that:
             S @ D @ S.T = hessian
     """
+
+    # utilizing cholesky decomposition to assert that the Hessian is positive-definite
+    np.linalg.cholesky(hessian)
+
     (n, m) = hessian.shape
     n = n // 2
 
@@ -381,21 +319,6 @@ def full_williamson(hessian):
 
     return Db, invm(S).T
 
-def full_williamson2(hessian):
-    """
-    Another way to calculate the Williamson decomposition. Note that the definition of 
-    S is different that: S @ hessian @ S.T = Lambda
-    """
-    M = sqrtm(hessian) @ getJ(hessian) @ hessian @ getJ(hessian) @ sqrtm(hessian)
-
-    sympspec, O = eig(M)
-    sympspec = np.sqrt(-sympspec)
-
-    Lambda = np.diag(sympspec)
-
-    S = np.sqrt(Lambda) @ O.T @ invm(sqrtm(hessian))
-    #S @ hessian @ S.T
-    return sympspec, S
 
 if __name__ == '__main__':
     import argparse
