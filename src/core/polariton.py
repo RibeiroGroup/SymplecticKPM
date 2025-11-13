@@ -148,7 +148,16 @@ def compute_hessian(
     Hess[:N_vib, N+N_vib:] = QP
     Hess[N+N_vib:, :N_vib] = QP.T
 
-    return Hess
+    metadata = {
+            'reduced_mass': np.hstack([
+                reduced_mass, np.ones_like(np.tile(field.omega,2)), 
+                ]),
+            'frequency': np.hstack([
+                frequency, np.tile(field.omega,2), 
+                ])
+            }
+    
+    return Hess, metadata
 
 def getJ(hessian):
     """

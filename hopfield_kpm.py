@@ -33,7 +33,7 @@ def K_half(K: np.ndarray) -> np.ndarray:
     return vecs @ np.diag(np.sqrt(vals)) @ vecs.T
 
 def build_H_and_Nem(K: np.ndarray, Pi: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
-    """
+    """self.
     Given K (4N×4N in [q, p] ordering) and the EM projector Π (same shape),
     returns H_ω = i K^{1/2} J K^{1/2} and N_em = i K^{1/2} Π J Π K^{1/2}.
     """
@@ -139,6 +139,7 @@ def kpm_projected_dos(H: np.ndarray,
 
     # Average for stochastic; exact method uses denom=1.0 (sum over basis)
     mu = (mu / denom).real
+    #print(mu)
 
     # Reconstruct spectral density on ε ∈ (-1,1)
     g = jackson_kernel(M)
@@ -188,6 +189,27 @@ def example_B() -> Tuple[np.ndarray, np.ndarray]:
     ])
     Pi = np.diag([1, 0, 1, 0])
     return K, Pi
+
+def example_C() -> Tuple[np.ndarray, np.ndarray]:
+    """
+    Example C (with q–q and p–q mixing).
+    """
+    mol_freq = 0.007
+    cav_freq = 0.007
+    g = 0.0008
+
+    hessian = np.zeros((4,4))
+        
+    hessian[0,0] = mol_freq**2 + g**2
+    hessian[1,1] = cav_freq**2
+    hessian[2,2] = 1
+    hessian[3,3] = 1
+
+    hessian[0,1] = g * cav_freq
+    hessian[1,0] = g * cav_freq
+
+    Pi = np.diag([0,1,0,1])
+    return hessian, Pi
 
 # ---------- Utilities ----------
 
