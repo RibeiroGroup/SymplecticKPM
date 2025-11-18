@@ -1,5 +1,6 @@
 import copy
 from copy import deepcopy
+from dataclasses import dataclass
 
 import numpy as np
 import matplotlib.pyplot as plt
@@ -8,6 +9,36 @@ from scipy.linalg import sqrtm, block_diag, polar, schur,\
 """
 Scripts for calculating the Hessian matrix from 
 """
+
+@dataclass
+class VibCouplHessian:
+    N_em      : int
+    N_vib     : int
+    diagonal  : np.ndarray
+    dse_block : np.ndarray
+    pq_block  : np.ndarray
+    qq_block  : np.ndarray
+
+    def __call__(self, omit_dse = False):
+
+        n = self.N_em + self.N_vib
+        Hess = np.zeros((2 * n, 2 * n))
+
+        np.fill_diagonal(Hess, self.diagonal)
+
+        if not omit_dse:
+            Hess[: self.N_vib, : self.N_vib] += self.dse_block
+
+        Hess[: self.N_vib, self.N_vib : self.N_vib + self.N_em] = self.qq_block
+        Hess[self.N_vib : self.N_vib + self.N_em, : self.N_vib] = self.qq_block.T
+
+        Hess[: self.N_vib, n + self.N_vib : ] = self.pq_block
+        Hess[n + self.N_vib : , : self.N_vib] = self.pq_block.T
+
+        return Hess
+
+    def half_size(self):
+        return self.N_em + self.N_vib
 
 def compute_hessian(
     molecules, field, dipole_scalar, 
@@ -67,7 +98,8 @@ def compute_hessian(
     # Hessian dimension is 2 times the DoF
     N = (N_em + N_vib)
     N2 = int(N * 2)
-    Hess = np.zeros((N2,N2))
+
+    #Hess = np.zeros((N2,N2))
 
     #################################################################
     ### CALCULATE HESSIAN DIAGONAL & SELF-DIPOLE INTERACTION TERM ###
@@ -79,11 +111,15 @@ def compute_hessian(
         np.ones(N_em)
         ])
     assert len(diagonal) == N2
-    np.fill_diagonal(Hess, diagonal)
+
+    #np.fill_diagonal(Hess, diagonal)
 
     #########################################
     ### CALCULATE DIPOLE INTERACTION TERM ###
     #########################################
+
+    # np.fill_diagonal(Hess, diagonal)
+
     # factor of 4\pi come from the atomic unit where \epsilon0 = 1/ (4\pi)
     M_omega = 4 * np.pi * reduced_mass * frequency
 
@@ -102,6 +138,14 @@ def compute_hessian(
 
         # the diagonal of DSE has an additional factor of 2 due to derivative of q^2
         np.fill_diagonal(DSE, 2 * np.diag(DSE))
+
+    #Hess[:N_vib, :N_vib] += DSE
+
+    #Hess[:N_vib, N_vib:N_vib + N_em] = QQ
+    #Hess[N_vib:N_vib + N_em, :N_vib] = QQ.T
+
+    #Hess[:N_vib, N+N_vib:] = QP
+    #Hess[N+N_vib:, :N_vib] = QP.T
 
     elif dipole_interaction == False:
         mu_dot_F2 = 2 * np.real(
@@ -127,6 +171,14 @@ def compute_hessian(
 
     QQ = 2 * omega_k * coeff * np.real(mu_dot_F)
 
+    #Hess[:N_vib, :N_vib] += DSE
+
+    #Hess[:N_vib, N_vib:N_vib + N_em] = QQ
+    #Hess[N_vib:N_vib + N_em, :N_vib] = QQ.T
+
+    #Hess[:N_vib, N+N_vib:] = QP
+    #Hess[N+N_vib:, :N_vib] = QP.T
+
     ########################################
     ### CALCULATE THE Q_F - P_k COUPLING ###
     ########################################
@@ -140,24 +192,21 @@ def compute_hessian(
     ### ASEMBLE THE HESSIAN MATRIX ###
     ##################################
 
-    Hess[:N_vib, :N_vib] += DSE
+    #Hess[:N_vib, :N_vib] += DSE
 
-    Hess[:N_vib, N_vib:N_vib + N_em] = QQ
-    Hess[N_vib:N_vib + N_em, :N_vib] = QQ.T
+    #Hess[:N_vib, N_vib:N_vib + N_em] = QQ
+    #Hess[N_vib:N_vib + N_em, :N_vib] = QQ.T
 
-    Hess[:N_vib, N+N_vib:] = QP
-    Hess[N+N_vib:, :N_vib] = QP.T
+    #Hess[:N_vib, N+N_vib:] = QP
+    #Hess[N+N_vib:, :N_vib] = QP.T
 
-    metadata = {
-            'reduced_mass': np.hstack([
-                reduced_mass, np.ones_like(np.tile(field.omega,2)), 
-                ]),
-            'frequency': np.hstack([
-                frequency, np.tile(field.omega,2), 
-                ])
-            }
-    
-    return Hess, metadata
+    return VibCouplHessian(
+            N_em = N_em, N_vib = N_vib,
+            diagonal = diagonal,
+            dse_block = DSE,
+            pq_block = QP,
+            qq_block = QQ
+            )
 
 def getJ(hessian):
     """
@@ -328,6 +377,44 @@ def full_williamson(hessian):
 
     return Db, invm(S).T
 
+def getWZ(hessian):
+    """
+    Get WZ matrix such that 
+        X = WZ @ zeta
+    given that X is the vector of operator [xi,..., pi,...] for position and momentum 
+    operator xi, pi of particle i; 
+    zeta is the vector of operator [ai,...,aTi,...] for annihilation and creation 
+    operator ai, aTi of particle i; 
+    """
+    n = hessian.half_size()
+    
+    WZ = np.zeros((n * 2, n * 2), dtype = np.complex128)
+
+    mw = hessian.diagonal[:n]
+    x_coeff = np.array(np.sqrt(1 / (2 * mw)), dtype = np.complex128)
+    p_coeff = 1j * np.array(np.sqrt(mw / 2), dtype = np.complex128)
+    
+    for i in range(n):
+        WZ[i,i] = x_coeff[i]
+        WZ[i,i + n] = x_coeff[i]
+
+        WZ[n + i,i] = - p_coeff[i]
+        WZ[n + i,i+n] = p_coeff[i]
+
+    return WZ / np.sqrt(2)
+
+def get_mode_content(hessian, S):
+
+    WZ = getWZ(hessian)
+
+    N = S.shape[0] // 2
+    
+    part = S.T @ WZ
+    part = part[:N,:] + 1j * part[N:,:]
+    part = part * np.conjugate(part)
+    part = part[:,:N] - part[:,N:]
+    
+    return part
 
 if __name__ == '__main__':
     import argparse

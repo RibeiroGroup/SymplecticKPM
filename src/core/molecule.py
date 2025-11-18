@@ -39,7 +39,14 @@ class GenMoleculeEnsemble:
         if randomize == True:
             self.sample(seed = seed)
         else:
-            self.sites = np.zeros((self.N, 3))
+            sites = np.array([
+                    np.random.uniform(low=0,high=self.box_dim[0]),
+                    np.random.uniform(low=0,high=self.box_dim[0]),
+                    np.random.uniform(low=0,high=self.box_dim[0])
+                    ])
+            self.sites = np.tile(
+                    sites[np.newaxis, :], (self.N,1)
+                    )
             self.rotation_matrices = np.tile(
                 np.eye(3)[np.newaxis, :,:], (self.N, 1,1)
             )
