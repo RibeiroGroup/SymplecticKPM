@@ -103,7 +103,8 @@ class BaseKPM:
                 'E':E, 
                 'rho_A':rho_A,
                 'rho_ph':rho_ph,
-                'scale': (a, b, Emin, Emax)
+                'scale': (a, b, Emin, Emax),
+                'moment': mu
                 }
 
 class SymplecticKPM(BaseKPM):
