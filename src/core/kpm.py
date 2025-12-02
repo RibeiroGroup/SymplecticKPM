@@ -54,13 +54,13 @@ def hutchinson_trace(M, initial_matrix, jk, scalar, nvecs, seed):
 
     result = np.zeros(M, dtype = np.complex128)
 
-    Q = rademacher_probe(
-        rows = initial_matrix.shape[0], columns = nvecs, seed = seed
-        )
+    #Q = rademacher_probe(
+    #    rows = initial_matrix.shape[0], columns = nvecs, seed = seed
+    #    )
 
-    #Q = normal_probe(
-    #    rows = nvecs, columns = initial_matrix.shape[0], seed = seed
-    #    ).T # shape = n x nvecs (n is shape of hessian) 
+    Q = normal_probe(
+        rows = nvecs, columns = initial_matrix.shape[0], seed = seed
+        ).T # shape = n x nvecs (n is shape of hessian) 
 
     alpha_prev = initial_matrix @ Q #n x nvecs 
 
@@ -172,7 +172,50 @@ def na_hutchpp_trace(M, initial_matrix, jk, scalar, nvecs, seed):
 
     return result
 
-def hutchpp_trace():
+def hutchpp_trace(M, initial_matrix, jk, scalar, nvecs, seed):
+
+    result = np.zeros(M, dtype = np.complex128)
+
+    S = rademacher_probe(
+            rows = initial_matrix.shape[0],
+            columns = nvecs, seed = seed
+            ) #shape = N x m3
+
+    G = rademacher_probe(
+            rows = initial_matrix.shape[0],
+            columns = nvecs, seed = seed + 1
+            ) #shape = N x m3
+
+    def trace(A, AS):
+        qr = np.linalg.qr(AS)
+        Q = qr.Q
+
+        AQ = A @ Q
+        tr = np.trace(Q.T @ AQ)
+        
+        prod = G - Q @ (Q.T @ G)
+        tr_res = np.trace(prod.T @ (A @ prod))
+
+        return tr + tr_res / nvecs
+
+    AS_prev = initial_matrix @ S
+    A_prev = initial_matrix
+    result[0] = trace(A_prev, AS_prev)
+
+    AS_curr = 1j * scalar * jk @ AS_prev
+    A_curr = 1j * scalar * jk @ A_prev
+    result[1] = trace(A_curr, AS_curr)
+
+    for i in range(2, M):
+        AS_next = 2j * scalar * jk @ AS_curr - AS_prev
+        A_next = 2j * scalar * jk @ A_curr - A_prev
+
+        result[i] = trace(A_next, AS_next)
+
+        A_curr, A_prev = A_next, A_curr
+        AS_curr, AS_prev = AS_next, AS_curr
+
+    return result
 
 def kpm(
     K, Pi, M, nvecs = 64, seed = 1, pad = 1.01,
@@ -222,6 +265,12 @@ def kpm(
 
     elif trace_eval_mode == 'NA-Hutch++':
         mu = na_hutchpp_trace(
+            initial_matrix = initial_matrix, M = M, 
+            jk = jk, scalar = Hw_scalar, nvecs = nvecs, seed = seed
+        )
+
+    elif trace_eval_mode == 'Hutch++':
+        mu = hutchpp_trace(
             initial_matrix = initial_matrix, M = M, 
             jk = jk, scalar = Hw_scalar, nvecs = nvecs, seed = seed
         )
