@@ -1,18 +1,148 @@
+import time
 import math
 from dataclasses import dataclass
 
-from numba import jit
 import numpy as np
 from scipy.linalg import hadamard
 from scipy.sparse.linalg import eigs
+from numba import jit
 
 @dataclass
 class KpmResult:
-    moment : np.ndarray
-    E : np.ndarray
-    Emax : np.float64
-    rho_A : np.ndarray
-    rho_ph : np.ndarray
+    moment : np.ndarray  # moment of the KPM
+    E : np.ndarray       # energy/frequency grid
+    Emax : np.float64    # maximum energy/frequency
+    rho_A : np.ndarray   # DOS prior to division by omega, given as array of values
+                         # corresponding to grid of energy/frequency
+    rho_ph : np.ndarray  # projected (photonic) DOS, given as array of values
+                         # corresponding to grid of energy/frequency
+    runtime : dict       # runtime
+
+def kpm(
+    K, Pi, M, nvecs = 64, seed = 1, pad = 1.01,
+    trace_eval_mode = 'stochastic', grid_size = 4000
+    ):
+    """
+    Main function for computing the projected DOS via Kernel Polynomial Method.
+    Args:
+        + K (np.ndarray): Pseudo-Hessian matrix, which is a 2D square matrix
+        + Pi (np.ndarray): Projection matrix, which is also a square matrix with
+            the same size as K. 
+        + nvecs (np.ndarray): number of stochastic probe vectors
+        + seed (int): random seed
+        + pad (float): padding for re-scaling of the Hessian matrix
+        + trace_eval_mode (str):
+            -- 'exact' for exact calculation of the matrix trace
+            -- 'stochastic' or 'hutchinson' for trace estimation with Hutchinson's trick
+            -- 'NA-Hutch++' for non-adaptive Hutch++ algorithm 
+            -- 'Hutch++' for Hutch++
+        + grid_size (int): grid size for generating grid of energy/frequency ranging from 
+            0 to maximum energy/frequency
+
+    Returns:
+        + KpmResult (see above)
+    """
+    runtime = {}
+
+    #---------------------------------------------------------------------#
+    start = time.time()
+
+    n = K.shape[0] // 2
+    jk = np.array(
+        getJK(K), dtype = np.complex128
+        )
+
+    Emax = abs(eigs(-1j * jk, 1, return_eigenvectors = False)[0].real)
+    Hw_scalar = 1 / (Emax * pad)
+    #---------------------------------------------------------------------#
+    if len(Pi.shape) == 1:
+        assert len(Pi) == n * 2
+        foo = Pi[:n] * Pi[n:]
+        PiJPi = np.block([
+            [np.zeros((n,n)) , np.diag(foo)],
+            [-np.diag(foo), np.zeros((n,n))]
+        ])
+    elif len(Pi.shape) == 2:
+        J = np.block([
+            [np.zeros((n,n)), np.eye(n)],
+            [-np.eye(n), np.zeros((n,n))]
+        ])
+        PiJPi = Pi @ J @ Pi
+    else:
+        raise Exception('Unexpected Pi. Expected 1D or 2D np.ndarray!')
+
+    initial_matrix = 1j * np.array(PiJPi @ K, dtype=np.complex128)
+    runtime.update({'construct initial_matrix':time.time()-start})
+    #---------------------------------------------------------------------#
+    start = time.time()
+    if trace_eval_mode == 'exact':
+        mu = exact_trace(
+            initial_matrix = initial_matrix, M = M, 
+            jk = jk, scalar = Hw_scalar
+        )
+
+    elif trace_eval_mode == 'stochastic' or trace_eval_mode == 'hutchinson':
+        mu = hutchinson_trace(
+            initial_matrix = initial_matrix, M = M, 
+            jk = jk, scalar = Hw_scalar, nvecs = nvecs, seed = seed
+        )
+
+    elif trace_eval_mode == 'NA-Hutch++':
+        mu = na_hutchpp_trace(
+            initial_matrix = initial_matrix, M = M, 
+            jk = jk, scalar = Hw_scalar, nvecs = nvecs, seed = seed
+        )
+
+    elif trace_eval_mode == 'Hutch++':
+        mu = hutchpp_trace(
+            initial_matrix = initial_matrix, M = M, 
+            jk = jk, scalar = Hw_scalar, nvecs = nvecs, seed = seed
+        )
+
+    mu = mu.real
+    runtime.update({'eval moment': time.time() - start})
+    #---------------------------------------------------------------------#
+    start = time.time()
+    
+    # Reconstruct spectral density on ε ∈ (-1,1)
+    g = jackson_kernel(M)
+    eps = np.linspace(0.000001, 0.999999, grid_size)
+
+    # Chebyshev polynomials T_m(ε) via recurrence
+    T = np.zeros((M, grid_size))
+    T[0, :] = 1.0
+    if M > 1:
+        T[1, :] = eps
+    for m in range(2, M):
+        T[m, :] = 2 * eps * T[m - 1, :] - T[m - 2, :]
+
+    # KPM reconstruction (note the 1/(π√(1-ε^2)) weight)
+    denom_w = np.pi * np.sqrt(1.0 - eps**2)
+    f_eps = (g[0] * mu[0] + 2.0 * np.sum((g[1:, None] * mu[1:, None]) * T[1:, :], axis=0)) / denom_w
+    
+    E = eps * Emax
+    rho_A = f_eps / Emax
+
+    # Photon-weighted DOS: ρ_ph(E) = ρ_A(E)/E for E>0, else 0.
+    eps_floor = 1e-14
+    rho_ph = np.where(E > 0.0, rho_A / np.maximum(E, eps_floor), 0.0)
+
+    runtime.update({'eval DOS': time.time() - start})
+
+    #---------------------------------------------------------------------#
+
+    result = KpmResult(
+            moment = mu,
+            E = E,
+            Emax = Emax,
+            rho_A = rho_A,
+            rho_ph = rho_ph,
+            runtime = runtime
+            )
+    
+    return result
+
+### DRIVER FUNCTION ONLY FROM HERE ###
 
 def getJK(K):
     n = int(K.shape[0] / 2)
@@ -215,99 +345,6 @@ def hutchpp_trace(M, initial_matrix, jk, scalar, nvecs, seed):
         A_curr, A_prev = A_next, A_curr
         AS_curr, AS_prev = AS_next, AS_curr
 
-    return result
-
-def kpm(
-    K, Pi, M, nvecs = 64, seed = 1, pad = 1.01,
-    trace_eval_mode = 'stochastic', grid_size = 4000
-    ):
-    """
-    """
-
-    #---------------------------------------------------------------------#
-    n = K.shape[0] // 2
-    jk = np.array(
-        getJK(K), dtype = np.complex128
-        )
-
-    Emax = abs(eigs(-1j * jk, 1, return_eigenvectors = False)[0].real)
-    Hw_scalar = 1 / (Emax * pad)
-    #---------------------------------------------------------------------#
-    if len(Pi.shape) == 1:
-        assert len(Pi) == n * 2
-        foo = Pi[:n] * Pi[n:]
-        PiJPi = np.block([
-            [np.zeros((n,n)) , np.diag(foo)],
-            [-np.diag(foo), np.zeros((n,n))]
-        ])
-    elif len(Pi.shape) == 2:
-        J = np.block([
-            [np.zeros((n,n)), np.eye(n)],
-            [-np.eye(n), np.zeros((n,n))]
-        ])
-        PiJPi = Pi @ J @ Pi
-    else:
-        raise Exception('Unexpected Pi. Expected 1D or 2D np.ndarray!')
-
-    initial_matrix = 1j * np.array(PiJPi @ K, dtype=np.complex128)
-
-    if trace_eval_mode == 'exact':
-        mu = exact_trace(
-            initial_matrix = initial_matrix, M = M, 
-            jk = jk, scalar = Hw_scalar
-        )
-
-    elif trace_eval_mode == 'stochastic' or trace_eval_mode == 'hutchinson':
-        mu = hutchinson_trace(
-            initial_matrix = initial_matrix, M = M, 
-            jk = jk, scalar = Hw_scalar, nvecs = nvecs, seed = seed
-        )
-
-    elif trace_eval_mode == 'NA-Hutch++':
-        mu = na_hutchpp_trace(
-            initial_matrix = initial_matrix, M = M, 
-            jk = jk, scalar = Hw_scalar, nvecs = nvecs, seed = seed
-        )
-
-    elif trace_eval_mode == 'Hutch++':
-        mu = hutchpp_trace(
-            initial_matrix = initial_matrix, M = M, 
-            jk = jk, scalar = Hw_scalar, nvecs = nvecs, seed = seed
-        )
-
-    mu = mu.real
-
-    # Reconstruct spectral density on ε ∈ (-1,1)
-    g = jackson_kernel(M)
-    eps = np.linspace(0.000001, 0.999999, grid_size)
-
-    # Chebyshev polynomials T_m(ε) via recurrence
-    T = np.zeros((M, grid_size))
-    T[0, :] = 1.0
-    if M > 1:
-        T[1, :] = eps
-    for m in range(2, M):
-        T[m, :] = 2 * eps * T[m - 1, :] - T[m - 2, :]
-
-    # KPM reconstruction (note the 1/(π√(1-ε^2)) weight)
-    denom_w = np.pi * np.sqrt(1.0 - eps**2)
-    f_eps = (g[0] * mu[0] + 2.0 * np.sum((g[1:, None] * mu[1:, None]) * T[1:, :], axis=0)) / denom_w
-    
-    E = eps * Emax
-    rho_A = f_eps / Emax
-
-    # Photon-weighted DOS: ρ_ph(E) = ρ_A(E)/E for E>0, else 0.
-    eps_floor = 1e-14
-    rho_ph = np.where(E > 0.0, rho_A / np.maximum(E, eps_floor), 0.0)
-
-    result = KpmResult(
-            moment = mu,
-            E = E,
-            Emax = Emax,
-            rho_A = rho_A,
-            rho_ph = rho_ph
-            )
-    
     return result
 
 def jackson_kernel(M: int) -> np.ndarray:
