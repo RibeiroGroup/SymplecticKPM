@@ -27,7 +27,7 @@ class MultimodeOpticalCavity:
         if k_vector_int is not None:
             _ = self.calculate_kvector(k_vector_int, update = True)
 
-    def calculate_kvector(self, k_vector_int, update = True):
+    def calculate_kvector(self, k_vector_int, dos = None, update = True):
         """
         Calculating the k-vectors from the list of integers k_vector_int
         """
