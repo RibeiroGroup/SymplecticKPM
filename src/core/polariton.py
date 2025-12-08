@@ -386,11 +386,15 @@ def getWZ(hessian):
     zeta is the vector of operator [ai,...,aTi,...] for annihilation and creation 
     operator ai, aTi of particle i; 
     """
-    n = hessian.half_size()
+    if isinstance(hessian, VibCouplHessian):
+        n = hessian.half_size()
+        mw = hessian.diagonal[:n]
+    elif isinstance(hessian, np.ndarray):
+        n = hessian.shape[0] // 2
+        mw = np.diag(hessian)[:n]
     
     WZ = np.zeros((n * 2, n * 2), dtype = np.complex128)
 
-    mw = hessian.diagonal[:n]
     x_coeff = np.array(np.sqrt(1 / (2 * mw)), dtype = np.complex128)
     p_coeff = 1j * np.array(np.sqrt(mw / 2), dtype = np.complex128)
     
