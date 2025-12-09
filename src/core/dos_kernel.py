@@ -2,9 +2,14 @@ import numpy as np
 from scipy.interpolate import CubicSpline, PchipInterpolator
 
 class BaseKernelDOS:
-    def __init__(self, discrete_points):
+    def __init__(self, discrete_points, scale = None):
         self.xref = discrete_points
         self.nref = len(self.xref)
+        if scale is None:
+            self.scale = np.ones(self.nref)
+        else:
+            assert scale.shape[0] == self.nref
+            self.scale = scale
 
     def kernel(self, x, xref):
         pass
@@ -12,11 +17,12 @@ class BaseKernelDOS:
     def __call__(self, x):
         x = np.tile(x[:, np.newaxis], (1 , self.nref))
         xref = np.tile(self.xref[np.newaxis, :], (len(x), 1))
+        scale = np.tile(self.scale[np.newaxis, :], (len(x), 1))
 
-        return np.sum(self.kernel(x, xref), axis = 1)
+        return np.sum(self.kernel(x, xref) * scale, axis = 1)
 
 class GaussianKernelDOS(BaseKernelDOS):
-    def __init__(self, discrete_points, gamma = None):
+    def __init__(self, discrete_points, scale = None, gamma = None):
         if isinstance(gamma, np.ndarray):
             assert len(gamma) == len(discrete_points)
             self.gamma = gamma
@@ -27,7 +33,7 @@ class GaussianKernelDOS(BaseKernelDOS):
         else:
             raise Exception
 
-        super().__init__(discrete_points)
+        super().__init__(discrete_points, scale)
 
     def kernel(self, x, xref):
         if isinstance(self.gamma, np.ndarray):
