@@ -48,7 +48,7 @@ class MultimodeOpticalCavity:
 
         return k_vector, omega
 
-    def eval_mode_function(self, R, reshape = True):
+    def eval_mode_function(self, R, reshape = True, return_norm_only = False):
         """
         Evaluate the mode function of the electromagnetic field
         at the given spatial position
@@ -106,10 +106,11 @@ class MultimodeOpticalCavity:
         # k = #k-vec, i = 1 (# polarize), m = #atoms, j = 3
         f_te = expkz * np.sin(np.einsum("k,m->km",kz,R[:,-1].ravel()))
 
-        f_te = np.tile(f_te[:,:,np.newaxis], (1,1,3))
-        eta = np.tile(eta[:,np.newaxis,:], (1,len(R),1))
+        if not return_norm_only:
+            f_te = np.tile(f_te[:,:,np.newaxis], (1,1,3))
+            eta = np.tile(eta[:,np.newaxis,:], (1,len(R),1))
 
-        f_te = f_te * eta
+            f_te = f_te * eta
 
         #TM mode, shape (k, i, m, j), 
         # k = #k-vec, m = #atoms, i = 1 (# polarize), j = 3
@@ -119,15 +120,18 @@ class MultimodeOpticalCavity:
         sinkz = np.sin(np.einsum("k,m->km",kz,R[:,-1].ravel())) * expkz
         sinkz = np.tile(sinkz[:,:,np.newaxis],(1,1,3))
 
-        # calculating the (kappa / k) . z_vec       and tiling the result
-        z_vec = z_vec * repeat_x3(kappa / k_val)
-        z_vec = np.tile(z_vec[:,np.newaxis,:], (1,len(R),1))
+        if return_norm_only:
+            ftm = coskz - 1j * sinkz
+        else:
+            # calculating the (kappa / k) . z_vec       and tiling the result
+            z_vec = z_vec * repeat_x3(kappa / k_val)
+            z_vec = np.tile(z_vec[:,np.newaxis,:], (1,len(R),1))
 
-        # calculating the (   kz / k) . kappa_unit  and tiling the result
-        kappa = repeat_x3(kz / k_val) * kappa_unit
-        kappa = np.tile(kappa[:,np.newaxis,:], (1,len(R),1))
+            # calculating the (   kz / k) . kappa_unit  and tiling the result
+            kappa = repeat_x3(kz / k_val) * kappa_unit
+            kappa = np.tile(kappa[:,np.newaxis,:], (1,len(R),1))
 
-        f_tm = coskz * z_vec - 1j * sinkz * kappa
+            f_tm = coskz * z_vec - 1j * sinkz * kappa
 
         """
         # concatenate along the i axis => 2 polarize
