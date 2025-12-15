@@ -256,7 +256,7 @@ if __name__ == '__main__':
     cavity = EM.MultimodeOpticalCavity(
         Lx=Lx, Ly=Ly, Lz=Lz, k_vector_int = np.array([[i,0,1] for i in range(n_kvec)])
     )
-
+-1.82981424e-09,
     # evaluate the mode function  
     FR = cavity.eval_mode_function(molecule)
     omega = compute_exact_polariton_frequency(

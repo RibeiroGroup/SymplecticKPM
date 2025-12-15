@@ -1,6 +1,33 @@
+import sys, os
+
+path = '/'.join(os.getcwd().split('/')[:-1])
+sys.path.append(path + '/core')
+
+import copy
+
+import itertools
 from dataclasses import dataclass
 
 import numpy as np
+
+def random_vector_on_unit_sphere(N, seed = 1):
+
+    rng = np.random.default_rng(seed = seed) 
+
+    random_vec = []
+
+    while len(random_vec) < N:
+
+        test = rng.normal(size = 3)
+
+        norm = np.linalg.norm(test)
+
+        if np.isclose(norm, 1e-5):
+            continue
+
+        random_vec.append(test / norm)
+
+    return np.vstack(random_vec)
 
 @dataclass
 class PhononPolaritonHessian:
@@ -9,8 +36,8 @@ class PhononPolaritonHessian:
     diagonal :          np.ndarray
     nearest_neighbor :  np.ndarray
     dse_block :         np.ndarray
-    pq_block :          np.ndarray
-    qq_block :          np.ndarray
+    p_phi_block :       np.ndarray
+    q_phi_block :       np.ndarray
 
     def __call__(self, omit_dse = False):
 
@@ -22,132 +49,145 @@ class PhononPolaritonHessian:
         if not omit_dse:
             Hess[: self.N_phonon, : self.N_phonon] += self.dse_block
 
-        Hess[: self.N_phonon, self.N_phonon : self.N_phonon + self.N_photon] = self.qq_block
-        Hess[self.N_phonon : self.N_phonon + self.N_photon, : self.N_phonon] = self.qq_block.T
+        Hess[: self.N_phonon, self.N_phonon : self.N_phonon + self.N_photon] = self.q_phi_block.T
+        Hess[self.N_phonon : self.N_phonon + self.N_photon, : self.N_phonon] = self.q_phi_block
 
-        Hess[: self.N_phonon, n + self.N_phonon : ] = self.pq_block
-        Hess[n + self.N_phonon : , : self.N_phonon] = self.pq_block.T
+        Hess[: self.N_phonon, n + self.N_phonon : ] = self.p_phi_block.T
+        Hess[n + self.N_phonon : , : self.N_phonon] = self.p_phi_block
 
         return Hess
 
     def half_size(self):
         return self.N_phonon + self.N_photon
 
+
 class Phonon:
-    """
-    Phonon with discretization along the Z-axis:
-        \phi(x) = \sum_n \phi_n \delta(x - a * n)
-    """
     def __init__(
-        self, box, Nz, Nxy, frequency, mass, eZ, pad_z, pad_xy
-        ):
+            self, xcoord, ycoord, zcoord, 
+            x_ngrid, y_ngrid, z_ngrid, 
+            mass, frequency, grid_deviation = 0, random_seed = 1
+            ):
 
-        left, right = pad_z
+        try:
+            assert isinstance(xcoord, tuple) and len(xcoord) == 2
+            x1,x2 = xcoord 
 
-        self.box = box
-        Lx = self.box[0]
-        Ly = self.box[1]
-        Lz = self.box[2]
+            assert isinstance(ycoord, tuple) and len(ycoord) == 2
+            y1,y2 = ycoord 
 
-        z_array = np.linspace(0 + left, Lz - right, Nz) 
-        a = z_array[1] - z_array[0]
-        print('distance between two sites:', a)
+            assert isinstance(zcoord, tuple) and len(zcoord) == 2
+            z1,z2 = zcoord 
 
-        left, right = pad_xy
-        dx = (Lx - left - right) / (2 * Nxy)
-        dy = (Ly - left - right) / (2 * Nxy)
+        except AssertionError:
+            raise Exception('Expect xcoord, ycoord, zcoord are tuple of length 2!')
+        
+        self.sites_idx = [
+                list(i) for i in itertools.product(
+                    np.arange(x_ngrid), np.arange(y_ngrid), np.arange(z_ngrid)
+                    )
+                ]
+        self.sites_idx = np.array(self.sites_idx)
 
-        xy_center = np.array([Lx/2, Ly/2])
-        xy_grid = []
-        for i in np.arange(-Nxy,Nxy):
-            for j in np.arange(-Nxy, Nxy):
-                xy_grid.append(xy_center + np.array([i * dx, j* dy])) 
+        self.sites = np.array(
+                copy.deepcopy(self.sites_idx), dtype = np.float64
+                )
 
-        xy_grid = np.array(xy_grid)
+        assert grid_deviation <= 1.0
+        dev = grid_deviation
 
-        self.R = np.vstack(
-            [np.hstack([xy_grid, np.ones((xy_grid.shape[0],1)) * z]) for z in z_array ]
-        )
+        if x_ngrid == 1:
+            self.sites[:, 0] = x1
+        elif x_ngrid > 1:
+            dx = (x2 - x1) / (x_ngrid)
+            self.sites[:, 0] = x1 + self.sites[:, 0] * dx 
+            #self.sites[:, 0] += np.random.normal(size = self.sites.shape[0]) * dx * dev
+        else:
+            raise Exception
 
-        self.wC = frequency
-        self.V = box[0] * box[1] * box[2]
+        if y_ngrid == 1:
+            self.sites[:, 1] = y1
+        elif y_ngrid > 1:
+            dy = (y2 - y1) / (y_ngrid)
+            self.sites[:, 1] = y1 + self.sites[:, 1] * dy 
+            #self.sites[:, 1] += np.random.normal(size = self.sites.shape[0]) * dy * dev
+        else:
+            raise Exception
 
-        self.eZ = eZ
-        self.mass = mass
+        if z_ngrid == 1:
+            self.sites[:, 2] = z1
+        elif z_ngrid > 1:
+            dz = (z2 - z1) / (z_ngrid)
+            self.sites[:, 2] = z1 + self.sites[:, 2] * dz 
+            #self.sites[:, 2] += np.random.normal(size = self.sites.shape[0]) * dz * dev
+        else:
+            raise Exception
 
-    def __len__(self):
+        self.dx = dx
+        self.dy = dy
+        self.dz = dz
 
-        return self.R.shape[0]
+        self.N_phonon = len(self.sites)
 
-    def get_hessian(self, field, g = 1):
+        self.M = mass
 
-        V = self.V
+        self.wM = frequency
+
+        self.u = random_vector_on_unit_sphere(len(self.sites), seed = random_seed)
+
+    def sample_point_in_grid(self):
+
+        random_deviation = np.hstack([
+            np.random.uniform(0, self.dx, size = (self.N_phonon,1)),
+            np.random.uniform(0, self.dy, size = (self.N_phonon,1)),
+            np.random.uniform(0, self.dz, size = (self.N_phonon,1))
+            ])
+
+        return self.sites + random_deviation
+
+    def get_hessian(self, field, Omega_R, num_sample = 100):
+
+        N_phonon = len(self.sites)
+        N_photon = len(field.omega) * 2
+        wC = np.tile(field.omega, 2)
+
+        mode_func = np.zeros((N_photon, N_phonon, 3), dtype = np.complex128)
+
+        for i in range(num_sample):
+            # fte, ftm has shape [K, N, 3]
+            fte, ftm = field.eval_mode_function(self.sample_point_in_grid())
+
+            # now, the array of all mode function has shape [2K, N ,3]
+            mode_func += np.vstack([fte, ftm])
+
+        mode_func /= num_sample
 
         diagonal = np.hstack([
-                self.mass * [self.wC**2] * len(self.R) , 
-                np.tile(field.omega, 2)**2,
-                np.ones(len(self.R)) / self.mass,
-                np.ones(len(field.omega) * 2)
-            ])  
+            [self.M * self.wM**2] * N_phonon,
+            wC**2,
+            [1 / self.M] * N_phonon,
+            [1] * len(field.omega) * 2
+            ])
 
-        F_kte, F_ktm = field.eval_mode_function(self.R, return_norm_only = True)
-        F_k = np.vstack([F_kte, F_ktm])
+        dse_block = np.diag([Omega_R ** 2 / 2] * N_phonon) 
 
-        # calculate number of degree of freedom (DoF)
-        # each EM k-vector or mode contributes 2 DoF, 
-        N_em = F_kte.shape[0] + F_ktm.shape[0]
-        # while each normal mode contribute 1 DoF
-        N_vib = len(self)
-        # Hessian dimension is 2 times the DoF
-        N = (N_em + N_vib)
-        N2 = int(N * 2)
+        # calculate the dot product u.f_{kl}, result in array with shape 
+        # 2K x N or N_photon x N_phonon
+        fk_dot_u = np.einsum('kni,ni->kn', mode_func, self.u)
 
-        ### ===== CALCULATE MODE FUNCTION ======== ###
+        wC_ = np.tile(wC[:,np.newaxis], (1, N_phonon))
+        q_phi_block = Omega_R * wC_ * np.imag(fk_dot_u)
 
-        mu_dot_F = (self.eZ * F_k).T
-        mu_dot_Fs = (self.eZ * np.conjugate(F_k)).T
-        M_omega = 4 * np.pi * self.mass * self.wC
-
-        mu_dot_F2 = 2 * np.real(
-            np.einsum('nk,nk->n', mu_dot_F, mu_dot_Fs))
-
-        mmww = M_omega
-
-        ### ===== CALCULATE DIPOLE SELF ENERGY ======== ###
-
-        DSE = mmww * g**2 * mu_dot_F2 / V
-        DSE = np.diag(2 * DSE)
-
-        omega_k = np.tile(field.omega, 2)
-        omega_k = np.tile(omega_k[np.newaxis,:], (N_vib,1))
-        coeff = g * M_omega / np.sqrt(V)
-
-        ### ===== CALCULATE QQ PHONON-PHOTON COUPLING TERM ======== ###
-
-        QQ = 2 * omega_k * coeff * np.real(mu_dot_F)
-
-        #Hess[:N_vib, :N_vib] += DSE
-
-        #Hess[:N_vib, N_vib:N_vib + N_em] = QQ
-        #Hess[N_vib:N_vib + N_em, :N_vib] = QQ.T
-
-        #Hess[:N_vib, N+N_vib:] = QP
-        #Hess[N+N_vib:, :N_vib] = QP.T
-
-        ########################################
-        ### CALCULATE THE Q_F - P_k COUPLING ###
-        ########################################
-        # this block, denote by QP, will have dimension dof_F x dof_K
-        # thus is located in the upper triangle of the Hessian
-        # while the transpose lie in the lower triangle
-
-        QP = - 2 * coeff * np.imag(mu_dot_F)
+        p_phi_block = Omega_R * np.real(fk_dot_u)
 
         return PhononPolaritonHessian(
-                N_photon = N_em, N_phonon = N_vib,
+                N_phonon = N_phonon, 
+                N_photon = N_photon,
                 diagonal = diagonal,
-                dse_block = DSE,
-                pq_block = QP,
-                qq_block = QQ,
+                dse_block = dse_block,
+                p_phi_block = p_phi_block,
+                q_phi_block = q_phi_block,
                 nearest_neighbor = None
                 )
+
+
+

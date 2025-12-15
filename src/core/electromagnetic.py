@@ -53,7 +53,12 @@ class MultimodeOpticalCavity:
         Evaluate the mode function of the electromagnetic field
         at the given spatial position
         Args:
-        + molecule (MoleculeEnsemble object):
+        + R (np.ndarray): position
+
+        Returns:
+        + (np.dnarray, np.ndarray): mode function for TE and TM mode, bundled into a tuple.
+            Each is a 2d array with shape [K, N, 3] for K is the number of k-vectors, M is
+            the number of position
         """
         k_val = np.sqrt(np.einsum("ni,ni->n",self.k_vector,self.k_vector)) 
 
