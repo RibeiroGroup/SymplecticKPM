@@ -1,3 +1,12 @@
+import copy
+from copy import deepcopy
+from dataclasses import dataclass
+
+import numpy as np
+import matplotlib.pyplot as plt
+from scipy.linalg import sqrtm, block_diag, polar, schur,\
+    inv as invm, eig
+
 def getJ(hessian):
     """
     Get the J matrix which is:

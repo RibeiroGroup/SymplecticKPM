@@ -1,3 +1,5 @@
+import math
+from tqdm import tqdm
 import numpy as np
 from scipy.interpolate import CubicSpline, PchipInterpolator
 
@@ -14,12 +16,24 @@ class BaseKernelDOS:
     def kernel(self, x, xref):
         pass
 
-    def __call__(self, x):
-        x = np.tile(x[:, np.newaxis], (1 , self.nref))
-        xref = np.tile(self.xref[np.newaxis, :], (len(x), 1))
-        scale = np.tile(self.scale[np.newaxis, :], (len(x), 1))
+    def __call__(self, x, batch_size = 100):
+    
+        num_batch = math.ceil(len(self.xref) / batch_size)
 
-        return np.sum(self.kernel(x, xref) * scale, axis = 1)
+        result = 0
+        for i in tqdm(range(num_batch)):
+
+            xref = np.tile(self.xref[np.newaxis , i * batch_size : (i+1) * batch_size], (len(x), 1))
+
+            n = xref.shape[1]
+
+            scale = np.tile(self.scale[np.newaxis, i * batch_size : (i+1) * batch_size], (len(x), 1))
+
+            x_ = np.tile(x[:, np.newaxis], (1 , n))
+
+            result += np.sum(self.kernel(x_, xref) * scale, axis = 1)
+
+        return result
 
 class GaussianKernelDOS(BaseKernelDOS):
     def __init__(self, discrete_points, scale = None, gamma = None):

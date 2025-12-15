@@ -115,14 +115,15 @@ class MultimodeOpticalCavity:
         #TM mode, shape (k, i, m, j), 
         # k = #k-vec, m = #atoms, i = 1 (# polarize), j = 3
         coskz = np.cos(np.einsum("k,m->km",kz,R[:,-1].ravel())) * expkz
-        coskz = np.tile(coskz[:,:,np.newaxis],(1,1,3))
 
         sinkz = np.sin(np.einsum("k,m->km",kz,R[:,-1].ravel())) * expkz
-        sinkz = np.tile(sinkz[:,:,np.newaxis],(1,1,3))
 
         if return_norm_only:
-            ftm = coskz - 1j * sinkz
+            f_tm = coskz - 1j * sinkz
         else:
+            sinkz = np.tile(sinkz[:,:,np.newaxis],(1,1,3))
+            coskz = np.tile(coskz[:,:,np.newaxis],(1,1,3))
+
             # calculating the (kappa / k) . z_vec       and tiling the result
             z_vec = z_vec * repeat_x3(kappa / k_val)
             z_vec = np.tile(z_vec[:,np.newaxis,:], (1,len(R),1))
