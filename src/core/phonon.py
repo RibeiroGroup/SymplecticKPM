@@ -88,6 +88,10 @@ class Phonon:
                 ]
         self.sites_idx = np.array(self.sites_idx)
 
+        self.x_ngrid = x_ngrid
+        self.y_ngrid = y_ngrid
+        self.z_ngrid = z_ngrid
+
         self.sites = np.array(
                 copy.deepcopy(self.sites_idx), dtype = np.float64
                 )
@@ -147,40 +151,78 @@ class Phonon:
 
         return self.sites + random_deviation
 
-    def get_hessian(self, field, Omega_R, num_sample = 100):
+    def get_hessian(
+            self, field, Omega_R, 
+            coupling_disorder = 0, energy_disorder = 0,
+            random_position = False
+            ):
 
+        #===== INITIALIZATION =====
         N_phonon = len(self.sites)
         N_photon = len(field.omega) * 2
+
         wC = np.tile(field.omega, 2)
 
-        mode_func = np.zeros((N_photon, N_phonon, 3), dtype = np.complex128)
+        wM = np.array([self.wM] * N_phonon)
 
-        for i in range(num_sample):
-            # fte, ftm has shape [K, N, 3]
-            fte, ftm = field.eval_mode_function(self.sample_point_in_grid())
+        #===== ADD ENERGETIC DISORDER =====
+        if energy_disorder > 0:
+            assert energy_disorder <= 1
+            wM += np.random.normal(size = N_phonon) * wM * energy_disorder
 
-            # now, the array of all mode function has shape [2K, N ,3]
-            mode_func += np.vstack([fte, ftm])
+        #===== CALCULATING f_kl(R) - SPATIAL PROFILE OF THE FIELD =====
+        if random_position is False:
+            R = self.sites
+        elif random_position is True:
+            R = self.sample_point_in_grid()
+        else:
+            raise Exception('Expect use_grid_points to be a boolean!')
+        # fte, ftm has shape [K, N, 3]
+        fte, ftm = field.eval_mode_function(R)
 
-        mode_func /= num_sample
+        # now, the array of all mode function has shape [2K, N ,3]
+        mode_func = np.vstack([fte, ftm])
 
+        #===== FORMING THE DIAGONAL OF THE HESSIAN MATRIX =====
         diagonal = np.hstack([
-            [self.M * self.wM**2] * N_phonon,
+            self.M * wM**2,
             wC**2,
             [1 / self.M] * N_phonon,
             [1] * len(field.omega) * 2
             ])
 
+        #===== FORMING THE DIPOLE SELF-ENERGY =====
         dse_block = np.diag([Omega_R ** 2 / 2] * N_phonon) 
 
+        Omega_R = Omega_R * np.ones((N_photon, N_phonon))
+
+        #===== ADDING THE COUPLING STRENGTH VARIATIONAL DISORDER =====
+        if coupling_disorder > 0:
+            Omega_R1 = Omega_R + np.random.normal(size = (N_photon, N_phonon)) * Omega_R * coupling_disorder
+            Omega_R2 = Omega_R + np.random.normal(size = (N_photon, N_phonon)) * Omega_R * coupling_disorder
+        else:
+            Omega_R1 = Omega_R
+            Omega_R2 = Omega_R
+
+        #===== CALCULATING THE TERM u . f_kl(R) =====
         # calculate the dot product u.f_{kl}, result in array with shape 
         # 2K x N or N_photon x N_phonon
         fk_dot_u = np.einsum('kni,ni->kn', mode_func, self.u)
 
         wC_ = np.tile(wC[:,np.newaxis], (1, N_phonon))
-        q_phi_block = Omega_R * wC_ * np.imag(fk_dot_u)
 
-        p_phi_block = Omega_R * np.real(fk_dot_u)
+        # ===== FORMING THE q . phi AND p. phi BLOCK =====
+        q_phi_block = Omega_R1 * wC_ * np.imag(fk_dot_u)
+
+        p_phi_block = Omega_R2 * np.real(fk_dot_u)
+
+        # ===== CALCULATING DISPERSIVE/NEAREST NEIGHBOR BLOCK =====
+
+        nn = np.zeros((N_phonon, N_phonon))
+
+
+
+        # ===========
 
         return PhononPolaritonHessian(
                 N_phonon = N_phonon, 
@@ -189,7 +231,7 @@ class Phonon:
                 dse_block = dse_block,
                 p_phi_block = p_phi_block,
                 q_phi_block = q_phi_block,
-                nearest_neighbor = None
+                nearest_neighbor = nn
                 )
 
 
