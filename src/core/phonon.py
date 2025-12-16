@@ -34,12 +34,12 @@ class PhononPolaritonHessian:
     N_phonon :          int
     N_photon :          int
     diagonal :          np.ndarray
-    nearest_neighbor :  np.ndarray
+    nn_block :          np.ndarray
     dse_block :         np.ndarray
     p_phi_block :       np.ndarray
     q_phi_block :       np.ndarray
 
-    def __call__(self, omit_dse = False):
+    def __call__(self, omit_dse = False, omit_nn = False):
 
         n = self.N_phonon + self.N_photon
         Hess = np.zeros((2 * n, 2 * n))
@@ -48,6 +48,9 @@ class PhononPolaritonHessian:
 
         if not omit_dse:
             Hess[: self.N_phonon, : self.N_phonon] += self.dse_block
+
+        if not omit_nn:
+            Hess[: self.N_phonon, : self.N_phonon] += self.nn_block
 
         Hess[: self.N_phonon, self.N_phonon : self.N_phonon + self.N_photon] = self.q_phi_block.T
         Hess[self.N_phonon : self.N_phonon + self.N_photon, : self.N_phonon] = self.q_phi_block
@@ -154,7 +157,7 @@ class Phonon:
     def get_hessian(
             self, field, Omega_R, 
             coupling_disorder = 0, energy_disorder = 0,
-            random_position = False
+            random_position = False, alpha = 0.1
             ):
 
         #===== INITIALIZATION =====
@@ -217,10 +220,47 @@ class Phonon:
         p_phi_block = Omega_R2 * np.real(fk_dot_u)
 
         # ===== CALCULATING DISPERSIVE/NEAREST NEIGHBOR BLOCK =====
+        Lambda = alpha * self.M * self.wM**2
 
-        nn = np.zeros((N_phonon, N_phonon))
+        nn_block = np.zeros((N_phonon, N_phonon))
 
+        idx_lattice = np.arange(N_phonon).reshape(self.x_ngrid, self.y_ngrid, self.z_ngrid) 
 
+        nn_pairs_x = []
+        nn_pairs_y = []
+        nn_pairs_z = []
+
+        for z in range(self.z_ngrid):
+            idx_slice = idx_lattice[:,:,z]
+
+            nn_pairs_x += list(zip(idx_slice[:-1,:].flatten(), idx_slice[1:,:].flatten()))
+            nn_pairs_y += list(zip(idx_slice[:,:-1].flatten(), idx_slice[:,1:].flatten()))
+
+        for y in range(self.y_ngrid):
+            idx_slice = idx_lattice[:,y,:]
+
+            nn_pairs_z += list(zip(idx_slice[:,:-1].flatten(), idx_slice[:,1:].flatten()))
+
+        print('Number of nearest-neighbor pairs: ' + str(len(nn_pairs_x) + len(nn_pairs_y) + len(nn_pairs_z)))
+
+        nn_pairs_ = [nn_pairs_x, nn_pairs_y, nn_pairs_z]
+        dd = [self.dx, self.dy, self.dz]
+
+        for i,nn_pairs in enumerate(nn_pairs_):
+
+            d = dd[i]
+
+            for pair in nn_pairs:
+
+                phi1, phi2 = pair
+
+                nn_block[phi1, phi2] -= 2 * Lambda / d**2
+
+                nn_block[phi2, phi1] -= 2 * Lambda / d**2
+
+                nn_block[phi1, phi1] += Lambda / d**2
+
+                nn_block[phi2, phi2] += Lambda / d**2
 
         # ===========
 
@@ -231,7 +271,7 @@ class Phonon:
                 dse_block = dse_block,
                 p_phi_block = p_phi_block,
                 q_phi_block = q_phi_block,
-                nearest_neighbor = nn
+                nn_block = nn_block
                 )
 
 
