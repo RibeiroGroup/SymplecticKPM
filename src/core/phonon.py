@@ -97,6 +97,7 @@ class Phonon:
 
         if x_ngrid == 1:
             self.sites[:, 0] = x1
+            dx = x2 - x1
         elif x_ngrid > 1:
             dx = (x2 - x1) / (x_ngrid)
             self.sites[:, 0] = x1 + self.sites[:, 0] * dx 
@@ -106,6 +107,7 @@ class Phonon:
 
         if y_ngrid == 1:
             self.sites[:, 1] = y1
+            dy = y2 - y1
         elif y_ngrid > 1:
             dy = (y2 - y1) / (y_ngrid)
             self.sites[:, 1] = y1 + self.sites[:, 1] * dy 
@@ -115,6 +117,7 @@ class Phonon:
 
         if z_ngrid == 1:
             self.sites[:, 2] = z1
+            dz = z2 - z1
         elif z_ngrid > 1:
             dz = (z2 - z1) / (z_ngrid)
             self.sites[:, 2] = z1 + self.sites[:, 2] * dz 
