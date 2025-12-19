@@ -1,5 +1,8 @@
 import argparse
 import re
+import math
+from tqdm import tqdm
+
 import numpy as np
 
 def sample_rotation_matrix_householder(N):
@@ -109,6 +112,65 @@ def read_gaussian_out(PATH):
 
     return result
 
+class BaseKernelDOS:
+    def __init__(self, discrete_points, scale = None):
+        self.xref = discrete_points
+        self.nref = len(self.xref)
+        if scale is None:
+            self.scale = np.ones(self.nref)
+        else:
+            assert scale.shape[0] == self.nref
+            self.scale = scale
+
+    def kernel(self, x, xref):
+        pass
+
+    def __call__(self, x, batch_size = 100):
+    
+        num_batch = math.ceil(len(self.xref) / batch_size)
+
+        result = 0
+
+        for i in tqdm(range(num_batch)):
+
+            xref = np.tile(self.xref[np.newaxis , i * batch_size : (i+1) * batch_size], (len(x), 1))
+
+            n = xref.shape[1]
+
+            scale = np.tile(self.scale[np.newaxis, i * batch_size : (i+1) * batch_size], (len(x), 1))
+
+            x_ = np.tile(x[:, np.newaxis], (1 , n))
+
+            result += np.sum(self.kernel(x_, xref) * scale, axis = 1)
+
+        return result
+
+class GaussianKernelDOS(BaseKernelDOS):
+    def __init__(self, discrete_points, scale = None, gamma = None):
+        if isinstance(gamma, np.ndarray):
+            assert len(gamma) == len(discrete_points)
+            self.gamma = gamma
+        if isinstance(gamma, float):
+            self.gamma = gamma
+        elif gamma is None:
+            pass
+        else:
+            raise Exception
+
+        super().__init__(discrete_points, scale)
+
+    def kernel(self, x, xref):
+        if isinstance(self.gamma, np.ndarray):
+            gamma = np.tile(self.gamma[np.newaxis, :], (len(x), 1))
+
+        else:
+            gamma = self.gamma
+
+        denom = np.sqrt(2 * np.pi) * gamma
+
+        gauss = np.exp(-0.5 * (x - xref) ** 2 / gamma ** 2)
+
+        return gauss / denom
 
 
 

@@ -9,8 +9,6 @@ import matplotlib.pyplot as plt
 from constant import a0, to_cm, convert_wavenumber, \
     convert_mass, convert_mass, convert_dipole
 
-#from utils import sample_rotation_matrix_householder, read_gaussian_out
-
 class GenMoleculeEnsemble:
     def __init__(
         self, quantity, Lx, Ly, Lz, frequency, dipole_moment,
@@ -438,58 +436,4 @@ def convert_data(raw_data):
         }) #convert to (mass a.u.), caution big number
 
     return data
-
-if __name__ == '__main__':
-    
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--test_rot_mat', default = False)
-
-    args = parser.parse_args()
-
-    if args.test_rot_mat:
-        N_sample = 1000
-
-        M = sample_rotation_matrix_householder(N_sample)
-        R = np.array([1,0,1])
-        R = np.tile(R[np.newaxis,:],(N_sample,1))
-        Rp = np.einsum('nij,ni->nj',M,R)
-
-        fig = plt.figure()
-        ax = plt.axes(projection = '3d')
-        ax.scatter(Rp[:,0], Rp[:,1], Rp[:,2])
-
-        fig.savefig('trivial_plot/householder.jpeg')
-
-    T = 100;
-    Lx = 100; Ly = 100; Lz = 100;
-
-    composition = {
-        'B':2, 
-        'I':0, 
-        'BI':3}
-    ROOT = '/Users/macbook/code/chemeq_optcav/src/gaussian_output'
-    gaussian_path_dict = {
-        'B': ROOT + '/benzenef.out',
-        'I': ROOT + '/iodine.out',
-        'BI': ROOT + '/bzcomplexf.out',
-    }
-
-    molecules = MoleculeEnsemble(
-        compositions=composition, 
-        Lx=Lx,Ly=Ly,Lz=Lz,
-        gaussian_output_path=gaussian_path_dict,
-        active_frequency = 3105,
-        frequency_span = 10, dipole_threshold = 20,
-        verbose = False,
-        randomize = False,
-    )
-
-    print(molecules.data['B'].keys())
-
-    freq_list = to_cm(molecules.get_all_sites_active_modes_property('frequency'))
-    redmass = molecules.get_all_sites_active_modes_property('reduced_mass')
-    mu_list = molecules.get_all_sites_active_modes_property('dipole_moment')
-
-    for i, freq in enumerate(freq_list):
-        print('{:.2f} \t {:.2f} \t {}'.format(freq, redmass[i], mu_list[i]))
 
