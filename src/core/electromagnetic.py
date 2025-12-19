@@ -1,5 +1,7 @@
 import copy
 import numpy as np
+import itertools
+
 import constant as CONST
 
 def repeat_x3(array):
@@ -206,6 +208,32 @@ def kvec_generator2(
     
 def calculate_cavity_length(cavity_freq):
     return np.pi / (CONST.convert_wavenumber(cavity_freq) / CONST.c)
+
+def get_cavity(Lx, Ly, Lz, max_cavity_freq, min_cavity_freq = 0):
+    cavity = MultimodeOpticalCavity(Lx = Lx, Ly = Ly, Lz = Lz)
+    
+    nxmax = int(max_cavity_freq * Lx / (np.pi * 137)) + 1
+    nzmax = int(max_cavity_freq * Lz / (np.pi * 137)) + 1
+    
+    #k_vec_int = np.array(list(itertools.product(
+    #    np.arange(nxmax), np.arange(nymax), np.arange(0, nzmax)
+    #)))
+    
+    q_comb = np.array(
+        list(itertools.combinations_with_replacement(np.arange(nxmax), 2))
+    )
+    k_vec_int = np.vstack(
+        [np.hstack([q_comb, np.ones((q_comb.shape[0], 1)) * z]) for z in np.arange(0,nzmax)]
+    )
+    
+    k_vec_int = np.delete(k_vec_int, 0, axis = 0)
+    
+    _, omega = cavity.calculate_kvector(k_vec_int)
+    
+    k_vec_int = k_vec_int[(omega < max_cavity_freq) * (omega > min_cavity_freq)]
+    _, omega = cavity.calculate_kvector(k_vec_int, update = True)
+
+    return cavity
 
 def cavity_single_mode_function(k, R):
     assert k.shape[0] == 3 and len(k.shape) == 1

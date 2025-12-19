@@ -8,4 +8,6 @@ import electromagnetic as EM
 import kpm as KPM
 import polariton as POL
 
+wM = 600
+
 

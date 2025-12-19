@@ -66,75 +66,59 @@ class PhononPolaritonHessian:
 
 class Phonon:
     def __init__(
-            self, xcoord, ycoord, zcoord, 
-            x_ngrid, y_ngrid, z_ngrid, 
-            mass, frequency, grid_deviation = 0, random_seed = 1
+            self, cavity_box, a, Nx, Ny, Nz, mass, frequency, 
+            coord = 'center', grid_deviation = 0, random_seed = 1
             ):
 
-        try:
-            assert isinstance(xcoord, tuple) and len(xcoord) == 2
-            x1,x2 = xcoord 
-
-            assert isinstance(ycoord, tuple) and len(ycoord) == 2
-            y1,y2 = ycoord 
-
-            assert isinstance(zcoord, tuple) and len(zcoord) == 2
-            z1,z2 = zcoord 
-
-        except AssertionError:
-            raise Exception('Expect xcoord, ycoord, zcoord are tuple of length 2!')
+        Lx, Ly, Lz = cavity_box
+        if coord == 'center':
+            center = np.array([Lx, Ly, Lz]) / 2 
+            coord = center - np.array([Nx/2, Ny/2, Nz/2]) * a
+        else:
+            assert isinstance(coord, float)
         
         self.sites_idx = [
                 list(i) for i in itertools.product(
-                    np.arange(x_ngrid), np.arange(y_ngrid), np.arange(z_ngrid)
+                    np.arange(Nx), np.arange(Ny), np.arange(Nz)
                     )
                 ]
+
         self.sites_idx = np.array(self.sites_idx)
 
-        self.x_ngrid = x_ngrid
-        self.y_ngrid = y_ngrid
-        self.z_ngrid = z_ngrid
+        self.Nx = Nx
+        self.Ny = Ny
+        self.Nz = Nz
 
         self.sites = np.array(
                 copy.deepcopy(self.sites_idx), dtype = np.float64
                 )
 
-        assert grid_deviation <= 1.0
-        dev = grid_deviation
-
-        if x_ngrid == 1:
-            self.sites[:, 0] = x1
-            dx = x2 - x1
-        elif x_ngrid > 1:
-            dx = (x2 - x1) / (x_ngrid)
-            self.sites[:, 0] = x1 + self.sites[:, 0] * dx 
-            #self.sites[:, 0] += np.random.normal(size = self.sites.shape[0]) * dx * dev
+        if Nx == 1:
+            self.sites[:, 0] = coord[0]
+        elif Nx > 1:
+            self.sites[:, 0] = coord[0] + self.sites[:, 0] * a
         else:
             raise Exception
 
-        if y_ngrid == 1:
-            self.sites[:, 1] = y1
-            dy = y2 - y1
-        elif y_ngrid > 1:
-            dy = (y2 - y1) / (y_ngrid)
-            self.sites[:, 1] = y1 + self.sites[:, 1] * dy 
-            #self.sites[:, 1] += np.random.normal(size = self.sites.shape[0]) * dy * dev
+        if Ny == 1:
+            self.sites[:, 1] = coord[1]
+        elif Ny > 1:
+            self.sites[:, 1] = coord[1] + self.sites[:, 1] * a
         else:
             raise Exception
 
-        if z_ngrid == 1:
-            self.sites[:, 2] = z1
-            dz = z2 - z1
-        elif z_ngrid > 1:
-            dz = (z2 - z1) / (z_ngrid)
-            self.sites[:, 2] = z1 + self.sites[:, 2] * dz 
-            #self.sites[:, 2] += np.random.normal(size = self.sites.shape[0]) * dz * dev
+        if Nz == 1:
+            self.sites[:, 2] = coord[2]
+        elif Nz > 1:
+            self.sites[:, 2] = coord[2] + self.sites[:, 2] * a
         else:
             raise Exception
 
-        self.dx = dx
-        self.dy = dy
-        self.dz = dz
+        assert np.all(self.sites[:,0] < Lx) and np.all(self.sites[:,0] > 0)
+        assert np.all(self.sites[:,1] < Ly) and np.all(self.sites[:,1] > 0)
+        assert np.all(self.sites[:,2] < Lz) and np.all(self.sites[:,2] > 0)
+
+        self.a = a
 
         self.N_phonon = len(self.sites)
 
@@ -147,9 +131,9 @@ class Phonon:
     def sample_point_in_grid(self):
 
         random_deviation = np.hstack([
-            np.random.uniform(0, self.dx, size = (self.N_phonon,1)),
-            np.random.uniform(0, self.dy, size = (self.N_phonon,1)),
-            np.random.uniform(0, self.dz, size = (self.N_phonon,1))
+            np.random.uniform(0, self.a, size = (self.N_phonon,1)),
+            np.random.uniform(0, self.a, size = (self.N_phonon,1)),
+            np.random.uniform(0, self.a, size = (self.N_phonon,1))
             ])
 
         return self.sites + random_deviation
@@ -180,6 +164,7 @@ class Phonon:
             R = self.sample_point_in_grid()
         else:
             raise Exception('Expect use_grid_points to be a boolean!')
+
         # fte, ftm has shape [K, N, 3]
         fte, ftm = field.eval_mode_function(R)
 
@@ -199,14 +184,6 @@ class Phonon:
 
         Omega_R = Omega_R * np.ones((N_photon, N_phonon))
 
-        #===== ADDING THE COUPLING STRENGTH VARIATIONAL DISORDER =====
-        if coupling_disorder > 0:
-            Omega_R1 = Omega_R + np.random.normal(size = (N_photon, N_phonon)) * Omega_R * coupling_disorder
-            Omega_R2 = Omega_R + np.random.normal(size = (N_photon, N_phonon)) * Omega_R * coupling_disorder
-        else:
-            Omega_R1 = Omega_R
-            Omega_R2 = Omega_R
-
         #===== CALCULATING THE TERM u . f_kl(R) =====
         # calculate the dot product u.f_{kl}, result in array with shape 
         # 2K x N or N_photon x N_phonon
@@ -215,52 +192,54 @@ class Phonon:
         wC_ = np.tile(wC[:,np.newaxis], (1, N_phonon))
 
         # ===== FORMING THE q . phi AND p. phi BLOCK =====
+        Omega_R1 = Omega_R * (1 +  np.random.normal(size = (N_photon, N_phonon)) * coupling_disorder)
+
         q_phi_block = Omega_R1 * wC_ * np.imag(fk_dot_u)
 
+        Omega_R2 = Omega_R * (1 +  np.random.normal(size = (N_photon, N_phonon)) * coupling_disorder)
+
         p_phi_block = Omega_R2 * np.real(fk_dot_u)
+
+        #q_phi_block += q_phi_block * np.random.normal(size = (N_photon, N_phonon)) * coupling_disorder
+        #p_phi_block += p_phi_block * np.random.normal(size = (N_photon, N_phonon)) * coupling_disorder
 
         # ===== CALCULATING DISPERSIVE/NEAREST NEIGHBOR BLOCK =====
         Lambda = alpha * self.M * self.wM**2
 
         nn_block = np.zeros((N_phonon, N_phonon))
 
-        idx_lattice = np.arange(N_phonon).reshape(self.x_ngrid, self.y_ngrid, self.z_ngrid) 
+        idx_lattice = np.arange(N_phonon).reshape(self.Nx, self.Ny, self.Nz) 
 
         nn_pairs_x = []
         nn_pairs_y = []
         nn_pairs_z = []
 
-        for z in range(self.z_ngrid):
+        for z in range(self.Nz):
             idx_slice = idx_lattice[:,:,z]
 
             nn_pairs_x += list(zip(idx_slice[:-1,:].flatten(), idx_slice[1:,:].flatten()))
             nn_pairs_y += list(zip(idx_slice[:,:-1].flatten(), idx_slice[:,1:].flatten()))
 
-        for y in range(self.y_ngrid):
+        for y in range(self.Ny):
             idx_slice = idx_lattice[:,y,:]
 
             nn_pairs_z += list(zip(idx_slice[:,:-1].flatten(), idx_slice[:,1:].flatten()))
 
         print('Number of nearest-neighbor pairs: ' + str(len(nn_pairs_x) + len(nn_pairs_y) + len(nn_pairs_z)))
 
-        nn_pairs_ = [nn_pairs_x, nn_pairs_y, nn_pairs_z]
-        dd = [self.dx, self.dy, self.dz]
+        nn_pairs = nn_pairs_x + nn_pairs_y + nn_pairs_z
 
-        for i,nn_pairs in enumerate(nn_pairs_):
+        for pair in nn_pairs:
 
-            d = dd[i]
+            phi1, phi2 = pair
 
-            for pair in nn_pairs:
+            nn_block[phi1, phi2] -= 2 * Lambda / self.a**2
 
-                phi1, phi2 = pair
+            nn_block[phi2, phi1] -= 2 * Lambda / self.a**2
 
-                nn_block[phi1, phi2] -= 2 * Lambda / d**2
+            nn_block[phi1, phi1] += Lambda / self.a**2
 
-                nn_block[phi2, phi1] -= 2 * Lambda / d**2
-
-                nn_block[phi1, phi1] += Lambda / d**2
-
-                nn_block[phi2, phi2] += Lambda / d**2
+            nn_block[phi2, phi2] += Lambda / self.a**2
 
         # ===========
 
