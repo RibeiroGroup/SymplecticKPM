@@ -69,8 +69,17 @@ class Phonon:
             self, cavity_box, a, Nx, Ny, Nz, mass, frequency, 
             coord = 'center', grid_deviation = 0, random_seed = 1
             ):
+        """
+        Class for phonon.
+        Args:
+        + cavity_box (tuple of three integers): dimenson of the cavity
+        + a (float): distance between grid points
+        + Nx, Ny, Nz (int): Number of grid points in the x, y, and z dimension
+        +
+        """
 
         Lx, Ly, Lz = cavity_box
+
         if coord == 'center':
             center = np.array([Lx, Ly, Lz]) / 2 
             coord = center - np.array([Nx/2, Ny/2, Nz/2]) * a

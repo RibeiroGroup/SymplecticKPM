@@ -9,7 +9,7 @@ def repeat_x3(array):
         array[:,np.newaxis], (1,3))
     return array
 
-class MultimodeOpticalCavity:
+class OpticalCavity:
     """
     Note that the mirrors are assumed to placed along the z axis, the
     wavevector are computed from integers [nx, ny, nz] as :
@@ -151,89 +151,13 @@ class MultimodeOpticalCavity:
 
         return f_te, f_tm
 
-def kvec_generator(
-        max_nx, max_ny, max_nz = 1, pace = 1, nz_pace = 1, 
-        tm0 = None, max_nx0 = 0, max_ny0 = 0, tm0_pace = 1
-        ):
-    '''
-    Generating k_vector_int (vector of integer (nx, ny, nz) for calculating k_vector)
-    Args:
-        + max_nx (int): maximum value for n_x (not appicable for tm0 mode)
-        + max_ny (int): maximum value for n_y (not appicable for tm0 mode)
-        + max_nz (int): maximum value for n_z (not appicable for tm0 mode)
-        + pace (int)
-    '''
-
-    kvec_list = []
-    if tm0:
-        assert max_nx0 > 0 or max_ny0 > 0
-        for i in range(0, max_nx0 + tm0_pace, tm0_pace):
-            for j in range(0, max_ny0 + tm0_pace, tm0_pace):
-                kvec_list.append([i,j,0])
-
-        kvec_list.remove([0,0,0])
-
-    # [kx, ky, 1]-type 
-    for k in range(nz_pace, max_nz + nz_pace, nz_pace):
-        for i in range(0, max_nx + pace, pace):
-            for j in range(0, max_ny + pace, pace):
-                kvec_list.append([i ,j ,k])
-
-    return np.array(kvec_list)
-
-def kvec_generator2(
-        base_freq, max_freq, Lx,
-        te1_pace = 1, tm0_pace = 1
-        ):
-    """
-    k_x = 2 * n_x * pi / Lx
-    k_z = n_z * pi / Lz
-    For TMO mode: k = [kx, 0, 0]
-        \omega = c kx
-    For TE1/TM1 mode: k = [kx, 0, 1]
-        \omega = c \sqrt{ (2 * n_x * pi / Lx)^2 + (n_z * pi / Lz)^2}
-    """
-    c = 137
-
-    base_k = base_freq / c
-    max_k = max_freq / c
-
-    max_tm0_nx = int(np.floor(base_k * Lx / (2 * np.pi)))
-    max_te1_nx = int(np.ceil(Lx * np.sqrt(max_k**2 - base_k**2) / (2*np.pi)))
-
-    return np.array(
-            [[i,0,0] for i in range(1,max_tm0_nx + tm0_pace, tm0_pace)] \
-                    + [[i,0,1] for i in range(0,max_te1_nx + te1_pace, te1_pace)]
-            )
-    
 def calculate_cavity_length(cavity_freq):
     return np.pi / (CONST.convert_wavenumber(cavity_freq) / CONST.c)
 
-def get_cavity(Lx, Ly, Lz, max_cavity_freq, min_cavity_freq = 0):
-    cavity = MultimodeOpticalCavity(Lx = Lx, Ly = Ly, Lz = Lz)
-    
-    nxmax = int(max_cavity_freq * Lx / (np.pi * 137)) + 1
-    nzmax = int(max_cavity_freq * Lz / (np.pi * 137)) + 1
-    
-    #k_vec_int = np.array(list(itertools.product(
-    #    np.arange(nxmax), np.arange(nymax), np.arange(0, nzmax)
-    #)))
-    
-    q_comb = np.array(
-        list(itertools.combinations_with_replacement(np.arange(nxmax), 2))
-    )
-    k_vec_int = np.vstack(
-        [np.hstack([q_comb, np.ones((q_comb.shape[0], 1)) * z]) for z in np.arange(0,nzmax)]
-    )
-    
-    k_vec_int = np.delete(k_vec_int, 0, axis = 0)
-    
-    _, omega = cavity.calculate_kvector(k_vec_int)
-    
-    k_vec_int = k_vec_int[(omega < max_cavity_freq) * (omega > min_cavity_freq)]
-    _, omega = cavity.calculate_kvector(k_vec_int, update = True)
 
-    return cavity
+################################
+### FOR TESTING PURPOSE ONLY ### 
+################################
 
 def cavity_single_mode_function(k, R):
     assert k.shape[0] == 3 and len(k.shape) == 1
@@ -276,42 +200,3 @@ def cavity_single_mode_function(k, R):
 
     return fte, ftm
             
-if __name__ == '__main__':
-    """
-    Benzene active modes: [0.01413824 0.01414164]
-    Complex active modes: [0.01417095 0.01418425]
-    """
-
-    Lz = np.pi * 1 / (0.01413824 / CONST.c)
-    Lx = 0.5e6
-    Ly = 0.5e6
-
-    k_vector_int = kvec_generator(2,0,1, True)
-    print(k_vector_int.shape)
-
-    field = MultimodeOpticalCavity(
-        Lx=Lx, Ly=Ly, Lz=Lz, k_vector_int=k_vector_int,
-        )
-    k_vec = field.k_vector
-    print(k_vec.shape)
-    print(CONST.to_cm(field.omega))
-
-    np.random.seed(100)
-    R = np.random.rand(1,3)
-    fte, ftm = field.eval_mode_function(R)
-
-    for n in range(len(k_vec)):
-        print(n,'--',k_vec[n])
-
-        print(fte[n])
-        print(ftm[n])
-
-        print('___________')
-        fte_, ftm_ = cavity_single_mode_function(k_vec[n], R[0])
-        print(fte_)
-        print(ftm_)
-
-        print('###########')
-
-
-

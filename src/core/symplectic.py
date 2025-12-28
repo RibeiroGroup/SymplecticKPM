@@ -185,10 +185,12 @@ def getWZ(hessian):
     zeta is the vector of operator [ai,...,aTi,...] for annihilation and creation 
     operator ai, aTi of particle i; 
     """
-    if isinstance(hessian, np.ndarray):
-        n = hessian.shape[0] // 2
-        mw = np.diag(hessian)[:n]
-    else: raise Exception
+    #if isinstance(hessian, np.ndarray):
+    #    n = hessian.shape[0] // 2
+    #    mw = np.diag(hessian)[:n]
+    #else: raise Exception
+    n = len(hessian.diagonal) // 2
+    mw = hessian.diagonal[:n]
     
     WZ = np.zeros((n * 2, n * 2), dtype = np.complex128)
 

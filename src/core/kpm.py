@@ -99,7 +99,7 @@ def kpm(
     start = time.time()
     
     E, rho_A, rho_ph = construct_approx_func(
-            eps = eps, M = M, mu = mu, grid_size = grid_size
+            M = M, mu = mu, grid_size = grid_size, scalar = Hw_scalar
             )
 
     runtime.update({'eval DOS': time.time() - start})
@@ -134,28 +134,48 @@ def kpm2(K, Pi, M, nvecs = 64, seed = 1, pad = 1.01, grid_size = 4000):
     Emax = abs(eigs(Hw, 1, return_eigenvectors = False)[0].real)
     Hw_scalar = 1 / (Emax * pad)
 
-    Nw = sqrtK @ Pi @ getJK(Pi) @ sqrtK
+    Hw *= Hw_scalar
+
+    Nw = 1j * sqrtK @ Pi @ getJK(Pi) @ sqrtK
 
     stoc_vecs = rademacher_probe(rows = nvecs, columns = Hw.shape[0], seed = seed)
         
     # ===== CALCULATING THE CHEBYSHEV MOMENT =====
-    mu = np.zeros(num_iter, dtype = np.complex128)
+    mu = np.zeros(M, dtype = np.complex128)
 
     # shape Hw.shape[0] x nvecs
     alpha_prev = stoc_vecs.T
-    beta = Nw @ stoc_vecs.T
+    # the minus sign is due to that we need to take beta.T. 
+    # Note the transpose of Nw have invserse sign since it contain J
+    beta = - Nw @ stoc_vecs.T
 
     mu[0] = np.mean(inner(beta, alpha_prev))
 
     if M >= 1:
-        alpha_curr = 1j * scalar * jk @ alpha_prev
-        mu[1] = np.mean(inner(Q , alpha_curr))
+        alpha_curr = Hw @ alpha_prev
+        mu[1] = np.mean(inner(beta , alpha_curr))
 
     mu[2:] = compute_cheb_moment(
-            M = M, alpha = beta, alpha0 = 
+            M = M, alpha = beta, alpha0 = alpha_prev, alpha1 = alpha_curr, mat = Hw
             )
 
     mu = np.real(mu)
+
+    start = time.time()
+    
+    E, rho_A, rho_ph = construct_approx_func(
+            M = M, mu = mu, grid_size = grid_size, scalar = Hw_scalar
+            )
+
+    result = KpmResult(
+            moment = mu,
+            E = E,
+            Emax = Emax,
+            rho_A = rho_A,
+            rho_ph = rho_ph,
+            runtime = None
+            )
+    return result
 
 
 ######################################
@@ -174,10 +194,7 @@ def compute_cheb_moment(M, alpha, alpha0, alpha1, mat = None):
     alpha_curr = alpha1
 
     for i in range(0, M - 2):
-        if mat is None:
-            alpha_next = 2 * alpha_curr - alpha_prev
-        elif isinstance(mat, np.ndarray):
-            alpha_next = 2 * mat @ alpha_curr - alpha_prev
+        alpha_next = 2 * mat @ alpha_curr - alpha_prev
 
         inner_prod = np.array(
                 [np.dot(alpha[:,i], alpha_next[:,i]) for i in range(alpha.shape[1])]
@@ -200,8 +217,8 @@ def getJK(K):
 
     return JK
 
-@jit
-def construct_approx_func(eps, M, mu, grid_size):
+def construct_approx_func(M, mu, grid_size, scalar):
+
     # Reconstruct spectral density on ε ∈ (-1,1)
     g = jackson_kernel(M)
     eps = np.linspace(0.000001, 0.999999, grid_size)
@@ -218,8 +235,8 @@ def construct_approx_func(eps, M, mu, grid_size):
     denom_w = np.pi * np.sqrt(1.0 - eps**2)
     f_eps = (g[0] * mu[0] + 2.0 * np.sum((g[1:, None] * mu[1:, None]) * T[1:, :], axis=0)) / denom_w
     
-    E = eps * Emax
-    rho_A = f_eps / Emax
+    E = eps / scalar #* Emax
+    rho_A = f_eps * scalar #/ Emax
 
     # Photon-weighted DOS: ρ_ph(E) = ρ_A(E)/E for E>0, else 0.
     eps_floor = 1e-14
@@ -241,7 +258,7 @@ def normal_probe(rows, columns, seed):
     rng = np.random.default_rng(seed)
 
     stoc_vecs = np.array(
-            [rng.standard_normalfurther update is that the dark state/bright state as I show y(columns) for _ in range(rows)],
+            [rng.standard_normal(columns) for _ in range(rows)],
             dtype = np.complex128
             ) # shape = nvecs x n (shape of hessian)
 
