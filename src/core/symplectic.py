@@ -219,4 +219,11 @@ def get_mode_content(hessian, S):
     
     return part
 
+@dataclass
+class WilliamsonOutput:
+    D : np.ndarray              # original output of the Williamson routine 
+    S : np.ndarray              # original output of the Williamson routine 
+
+    frequencies : np.ndarray      # just sorted polariton frequencies. No duplicates
+    photon_content : np.ndarray # photon content corresponding to frequencies array
 

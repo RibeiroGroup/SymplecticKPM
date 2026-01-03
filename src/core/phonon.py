@@ -31,7 +31,10 @@ def random_vector_on_unit_sphere(N, seed = 1):
 
 @dataclass
 class PhononPolaritonHessian:
-    N_phonon :          int
+    """
+    Class for Pseudo-Hessian of the phonon-photon polariton
+    """
+    N_phonon :          int         # Number of phonon 'grid point'
     N_photon :          int
     diagonal :          np.ndarray
     nn_block :          np.ndarray
