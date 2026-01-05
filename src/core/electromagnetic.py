@@ -154,7 +154,29 @@ class OpticalCavity:
 def calculate_cavity_length(cavity_freq):
     return np.pi / (CONST.convert_wavenumber(cavity_freq) / CONST.c)
 
+def generate_all_kvector(cavity, max_frequency, min_frequency = 0):
 
+    Lx, Ly, Lz = cavity.box_dim
+
+    nxmax = int(CONST.convert_wavenumber(max_frequency) * Lx / (np.pi * CONST.c)) + 1
+    nzmax = int(CONST.convert_wavenumber(max_frequency) * Lz / (np.pi * CONST.c)) + 1
+    
+    q_comb = np.array(
+        list(itertools.combinations_with_replacement(np.arange(nxmax), 2))
+    )
+    k_vec_int = np.vstack(
+        [np.hstack([q_comb, np.ones((q_comb.shape[0], 1)) * z]) for z in np.arange(0,nzmax)]
+    )
+    
+    k_vec_int = np.delete(k_vec_int, 0, axis = 0)
+
+    _, omega = cavity.calculate_kvector(k_vec_int)
+    omega = CONST.to_cm(omega)
+    
+    k_vec_int = k_vec_int[(omega < max_frequency) * (omega > min_frequency)]
+
+    return k_vec_int
+    
 ################################
 ### FOR TESTING PURPOSE ONLY ### 
 ################################

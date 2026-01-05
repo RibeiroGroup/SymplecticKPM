@@ -1,8 +1,6 @@
 ############################################
 # RUNNING SCRIPT FOR SYSTEM #1 #############
 ############################################
-# A = Avoided Crossing
-# This script consider the cavity 
 
 import time
 import pickle
@@ -32,25 +30,48 @@ parser = argparse.ArgumentParser()
 
 parser.add_argument('seed', type = int)
 parser.add_argument(
-    '--run_williamson', '-d', type = bool, default = False, help = 'run Williamson'
+    '--run_williamson', '-w', type = int, default = 0, help = 'run Williamson'
     )
 parser.add_argument(
-    '--run_kpm1', '-k1', type = bool, default = False, help = 'Run KPM1 (the original one with square of Hessian)'
+    '--run_kpm1', '-k1', type = int, default = 0, help = 'Run KPM1 (the original one with square of Hessian)'
     )
 parser.add_argument(
-    '--run_kpm2', '-k2', type = bool, default = False, help = 'Run KPM2 (the faster one)'
+    '--run_kpm2', '-k2', type = int, default = 0, help = 'Run KPM2 (the faster one)'
+    )
+
+parser.add_argument(
+    '--system_dim', '-dim', type = int, default = 1, help = 'Number of dimension of the system (1 or 3 only)'
+)
+parser.add_argument(
+    '--N_phonon', '-N', type = int, default = 100, 
+    help = 'Number of Phonon grid along the x (or y, depend on system_dim) direction'
+)
+parser.add_argument(
+    '--Ny_phonon', '-Ny', type = int, default = 10, 
+    help = 'Number of Phonon grid along the x (or y, depend on system_dim) direction'
+)
+parser.add_argument(
+    '--Nz_phonon', '-Nz', type = int, default = 1, help = 'Number of Phonon grid along the z direction'
+)
+
+parser.add_argument(
+    '--M', '-M', type = int, default = 512, help = 'Number of Chebyshev terms in KPM method'
     )
 parser.add_argument(
-    '--M', '-M', type = int, default = 256, help = 'Number of Chebyshev terms in KPM method'
+    '--nvecs', '-n', type = int, default = 256, help = 'Number of stochastic vectors'
     )
+
 parser.add_argument(
-    '--nvecs', '-n', type = int, default = 64, help = 'Number of stochastic vectors'
-    )
+    '--off_res', '-o', type = float, default = 0, help = 'How much the cavity is off-resonant compared to the phonon mode?'
+)
 parser.add_argument(
     '--g', '-g', type = float, default = 0.25, help = 'Rabi splitting as multiplier of phonon frequency (400/cm)'
 )
 parser.add_argument(
-    '--note', type = str, default = None, help = 'Note to append to file name'
+    '--subroot', '-r', type = str, default = None, help = 'Save into a subfolder of pickle_jar.'
+)
+parser.add_argument(
+    '--notes', type = str, default = None, help = 'Note to append to file name'
 )
 
 args = parser.parse_args()
@@ -60,13 +81,16 @@ if args.run_williamson or args.run_kpm1 or args.run_kpm2:
 else:
     preview_mode = True
 
+system_dim = args.system_dim
+assert system_dim == 1 or system_dim == 3
+
 ##############################################
 # PHONON FREQUENCY AND NUMBER OF GRID POINTS #
 ##############################################
 
 # Adjustable parameter
 #@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
-N_phonon = 1000 
+N_phonon = args.N_phonon
 #@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
 
 # Using MgO transverse optical mode from literature
@@ -75,7 +99,7 @@ wM_ = CONST.convert_wavenumber(wM)
 
 # distance between two grid points - Adjustable parameter
 #@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
-a = 7.96 * 5e3
+a = 7.96 * 5 * N_phonon
 #@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
 
 # reduced mass
@@ -85,11 +109,11 @@ red_mass = 1.6e-26 / 9.109e-31
 # CAVITY DIMENSION AND INITIALIZATION #
 #######################################
 
-Lz = EM.calculate_cavity_length(wM)
+Lz = EM.calculate_cavity_length(wM + args.off_res)
 
 # Length of the cavity along x and y direction
 #@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
-Lx = Ly = Lz * 400
+Lx = Ly = Lz * 0.2 * N_phonon
 #@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
 
 field = EM.OpticalCavity(Lx = Lx, Ly = Ly, Lz = Lz)
@@ -98,25 +122,37 @@ field = EM.OpticalCavity(Lx = Lx, Ly = Ly, Lz = Lz)
 # FIELD K-VECTOR #
 ##################
 
-# Fix the number of k vector equal to the number of phonon grid points
-kvector = np.array([[i,0,1] for i in range(N_phonon // 2)])
+if system_dim == 1:
+    kvector = np.array([[i,0,1] for i in range(N_phonon // 2)])
+
+elif system_dim == 3:
+    kvector = EM.generate_all_kvector(field, 2000) 
 
 field.calculate_kvector(kvector, update = True)
 
 ###############################
-# CAVITY FIELD INITIALIZATION #
+# PHONON GRID INITIALIZATION ##
 ###############################
 
+Ny = 1 if system_dim == 1 else args.Ny_phonon
+Nz = 1 if system_dim == 1 else args.Nz_phonon
+
 phonon = PHON.Phonon(
-    cavity_box = (Lx, Ly, Lz), a = a, Nx = N_phonon, Ny = 1, Nz = 1,
+    cavity_box = (Lx, Ly, Lz), a = a, Nx = N_phonon, Ny = Ny, Nz = Nz,
     mass = red_mass, frequency = wM_, random_seed = args.seed
 )
 
 if preview_mode is True:
     print('##### PREVIEW MODE #####')
+    print('----- FIELD        -----')
     w_field = CONST.to_cm(field.omega)
     print('Minimum cavity frequency: ', np.min(w_field))
     print('Maximum cavity frequency: ', np.max(w_field))
+    print('Number of photonic modes: ', len(w_field))
+
+    print('----- PHONON        -----')
+    print('Number of Phonon grid point', len(phonon.sites))
+
     raise Exception('Use -d and -k1 / -k2 to request Williamson or KPM run or both!')
 
 assert(args.g > 0)
@@ -168,7 +204,10 @@ if args.run_williamson:
 
 else:
     # run cholesky decomposition to prevent Hessian being not positive definite
-    np.linalg.cholesky(hessian)
+    print('##### Skip Williamson routine #####')
+    np.linalg.cholesky(hessian())
+    williamson_result = None
+    runtime1 = None
 
 if args.run_kpm1:
 
@@ -180,6 +219,11 @@ if args.run_kpm1:
     runtime2 = time.time() - start
     print('----- KPM - Alg#1 runtime:', runtime2)
 
+else:
+    print('##### Skip KPM1 routine #####')
+    kpm1_result = None
+    runtime2 = None
+
 if args.run_kpm2:
 
     print('##### Run KPM - Alg#2 routine #####')
@@ -190,16 +234,26 @@ if args.run_kpm2:
     runtime3 = time.time() - start
     print('----- KPM - Alg#2 runtime:', runtime3)
 
+else:
+    print('##### Skip KPM2 routine #####')
+    kpm2_result = None
+    runtime3 = None
+
 result = {
     'seed' : args.seed,
     'field' : field,
     "williamson" : williamson_result,
     'kpm1' : kpm1_result,
     'kpm2' : kpm2_result,
-    'runtime' : {'williamson':runtime1, 'kpm1':runtime2, 'kpm2':runtime3}
+    'runtime' : {'williamson':runtime1, 'kpm1':runtime2, 'kpm2':runtime3},
+    'notes' : args.notes
 }
 
-write_path = os.getcwd() + '/experiment/pickle_jar/systemA_' + str(args.seed) + '.pkl'
+if args.subroot is None:
+    write_path = os.getcwd() + '/pickle_jar/systemA_' + str(args.seed) + '_N' + str(N_phonon) + '.pkl'
+else:
+    write_path = os.getcwd() + '/pickle_jar/' + args.subroot + '/systemA_' + str(args.seed) + '_N' + str(N_phonon) + '.pkl'
+
 print('Write to path: ', write_path)
 with open(write_path,'wb') as handle:
     pickle.dump(result, handle)
