@@ -52,7 +52,7 @@ class PhononPolaritonHessian:
         if not omit_dse:
             Hess[: self.N_phonon, : self.N_phonon] += self.dse_block
 
-        if not omit_nn:
+        if self.nn_block is not None and not omit_nn:
             Hess[: self.N_phonon, : self.N_phonon] += self.nn_block
 
         Hess[: self.N_phonon, self.N_phonon : self.N_phonon + self.N_photon] = self.q_phi_block.T
@@ -153,7 +153,7 @@ class Phonon:
     def get_hessian(
             self, field, Omega_R, 
             coupling_disorder = 0, energy_disorder = 0,
-            random_position = False, alpha = 0.1
+            random_position = False, alpha = 0
             ):
 
         #===== INITIALIZATION =====
@@ -215,45 +215,48 @@ class Phonon:
         #q_phi_block += q_phi_block * np.random.normal(size = (N_photon, N_phonon)) * coupling_disorder
         #p_phi_block += p_phi_block * np.random.normal(size = (N_photon, N_phonon)) * coupling_disorder
 
-        # ===== CALCULATING DISPERSIVE/NEAREST NEIGHBOR BLOCK =====
-        Lambda = alpha * self.M * self.wM**2
+        if alpha > 0:
+            # ===== CALCULATING DISPERSIVE/NEAREST NEIGHBOR BLOCK =====
+            Lambda = alpha * self.M * self.wM**2
 
-        nn_block = np.zeros((N_phonon, N_phonon))
+            nn_block = np.zeros((N_phonon, N_phonon))
 
-        idx_lattice = np.arange(N_phonon).reshape(self.Nx, self.Ny, self.Nz) 
+            idx_lattice = np.arange(N_phonon).reshape(self.Nx, self.Ny, self.Nz) 
 
-        nn_pairs_x = []
-        nn_pairs_y = []
-        nn_pairs_z = []
+            nn_pairs_x = []
+            nn_pairs_y = []
+            nn_pairs_z = []
 
-        for z in range(self.Nz):
-            idx_slice = idx_lattice[:,:,z]
+            for z in range(self.Nz):
+                idx_slice = idx_lattice[:,:,z]
 
-            nn_pairs_x += list(zip(idx_slice[:-1,:].flatten(), idx_slice[1:,:].flatten()))
-            nn_pairs_y += list(zip(idx_slice[:,:-1].flatten(), idx_slice[:,1:].flatten()))
+                nn_pairs_x += list(zip(idx_slice[:-1,:].flatten(), idx_slice[1:,:].flatten()))
+                nn_pairs_y += list(zip(idx_slice[:,:-1].flatten(), idx_slice[:,1:].flatten()))
 
-        for y in range(self.Ny):
-            idx_slice = idx_lattice[:,y,:]
+            for y in range(self.Ny):
+                idx_slice = idx_lattice[:,y,:]
 
-            nn_pairs_z += list(zip(idx_slice[:,:-1].flatten(), idx_slice[:,1:].flatten()))
+                nn_pairs_z += list(zip(idx_slice[:,:-1].flatten(), idx_slice[:,1:].flatten()))
 
-        print('Number of nearest-neighbor pairs: ' + str(len(nn_pairs_x) + len(nn_pairs_y) + len(nn_pairs_z)))
+            print('Number of nearest-neighbor pairs: ' + str(len(nn_pairs_x) + len(nn_pairs_y) + len(nn_pairs_z)))
 
-        nn_pairs = nn_pairs_x + nn_pairs_y + nn_pairs_z
+            nn_pairs = nn_pairs_x + nn_pairs_y + nn_pairs_z
 
-        for pair in nn_pairs:
+            for pair in nn_pairs:
 
-            phi1, phi2 = pair
+                phi1, phi2 = pair
 
-            nn_block[phi1, phi2] -= 2 * Lambda / self.a**2
+                nn_block[phi1, phi2] -= 2 * Lambda / self.a**2
 
-            nn_block[phi2, phi1] -= 2 * Lambda / self.a**2
+                nn_block[phi2, phi1] -= 2 * Lambda / self.a**2
 
-            nn_block[phi1, phi1] += Lambda / self.a**2
+                nn_block[phi1, phi1] += Lambda / self.a**2
 
-            nn_block[phi2, phi2] += Lambda / self.a**2
-
-        # ===========
+                nn_block[phi2, phi2] += Lambda / self.a**2
+            
+        else:
+            nn_block = None
+            # ===========
 
         return PhononPolaritonHessian(
                 N_phonon = N_phonon, 

@@ -55,10 +55,10 @@ parser.add_argument(
 )
 
 parser.add_argument(
-    '--M', '-M', type = int, default = 512, help = 'Number of Chebyshev terms in KPM method'
+    '--M', '-M', type = int, default = 500, help = 'Number of Chebyshev terms in KPM method'
     )
 parser.add_argument(
-    '--nvecs', '-n', type = int, default = 256, help = 'Number of stochastic vectors'
+    '--nvecs', '-n', type = int, default = 64, help = 'Number of stochastic vectors'
     )
 
 parser.add_argument(
@@ -67,6 +67,10 @@ parser.add_argument(
 parser.add_argument(
     '--g', '-g', type = float, default = 0.25, help = 'Rabi splitting as multiplier of phonon frequency (400/cm)'
 )
+parser.add_argument('--LxScale', type = float, default = 0.2, help = 'scale parameter a for Lx = a * Lz')
+parser.add_argument('--LyScale', type = float, default = 0.2, help = 'scale parameter a for Ly = a * Lz')
+parser.add_argument('--max_freq', type = float, default = 2000, help = 'maximum cavity frequency')
+
 parser.add_argument(
     '--subroot', '-r', type = str, default = None, help = 'Save into a subfolder of pickle_jar.'
 )
@@ -87,20 +91,9 @@ assert system_dim == 1 or system_dim == 3
 ##############################################
 # PHONON FREQUENCY AND NUMBER OF GRID POINTS #
 ##############################################
-
-# Adjustable parameter
-#@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
-N_phonon = args.N_phonon
-#@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
-
 # Using MgO transverse optical mode from literature
 wM = 400 # 1/cm
 wM_ = CONST.convert_wavenumber(wM)
-
-# distance between two grid points - Adjustable parameter
-#@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
-a = 7.96 * 5 * N_phonon
-#@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
 
 # reduced mass
 red_mass = 1.6e-26 / 9.109e-31
@@ -113,7 +106,22 @@ Lz = EM.calculate_cavity_length(wM + args.off_res)
 
 # Length of the cavity along x and y direction
 #@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
-Lx = Ly = Lz * 0.2 * N_phonon
+LxScale = args.LxScale
+Lx = Lz * LxScale * args.N_phonon
+
+LyScale = args.LyScale
+Ly = Lz * LyScale * args.Ny_phonon if args.system_dim == 3 else Lx
+
+Lx = np.max([Lx, Lz])
+Ly = np.max([Ly, Lz])
+
+print(Lx)
+print(Ly)
+print(Lz)
+#@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+
+#@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+maximum_cavity_frequency = args.max_freq # cm^{-1}
 #@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
 
 field = EM.OpticalCavity(Lx = Lx, Ly = Ly, Lz = Lz)
@@ -123,10 +131,12 @@ field = EM.OpticalCavity(Lx = Lx, Ly = Ly, Lz = Lz)
 ##################
 
 if system_dim == 1:
-    kvector = np.array([[i,0,1] for i in range(N_phonon // 2)])
+    kvector = np.array([[i,0,1] for i in range(args.N_phonon // 2)])
 
 elif system_dim == 3:
-    kvector = EM.generate_all_kvector(field, 2000) 
+    kvector = EM.generate_all_kvector(field, maximum_cavity_frequency) 
+
+print(kvector)
 
 field.calculate_kvector(kvector, update = True)
 
@@ -134,8 +144,20 @@ field.calculate_kvector(kvector, update = True)
 # PHONON GRID INITIALIZATION ##
 ###############################
 
-Ny = 1 if system_dim == 1 else args.Ny_phonon
-Nz = 1 if system_dim == 1 else args.Nz_phonon
+N_phonon = args.N_phonon
+
+# distance between two grid points
+a_x = (Lx - 20) / N_phonon
+if system_dim == 1:
+    Ny = 1
+    Nz = 1
+    a = a_x
+else:
+    Ny = args.Ny_phonon
+    a_y = (Ly - 20) / Ny
+    Nz = args.Nz_phonon
+    a_z = (Lz - 20) / Nz
+    a = np.min([a_x, a_y, a_z])
 
 phonon = PHON.Phonon(
     cavity_box = (Lx, Ly, Lz), a = a, Nx = N_phonon, Ny = Ny, Nz = Nz,
@@ -152,6 +174,10 @@ if preview_mode is True:
 
     print('----- PHONON        -----')
     print('Number of Phonon grid point', len(phonon.sites))
+
+    #np.linalg.cholesky(hessian())
+    #print('##### Cholesky test #####')
+    #print('Completed! Matrix is positive definite!')
 
     raise Exception('Use -d and -k1 / -k2 to request Williamson or KPM run or both!')
 
@@ -249,10 +275,15 @@ result = {
     'notes' : args.notes
 }
 
+if args.system_dim == 1:
+    system_name = '/systemA_'
+elif args.system_dim == 3:
+    system_name = '/systemB_'
+
 if args.subroot is None:
-    write_path = os.getcwd() + '/pickle_jar/systemA_' + str(args.seed) + '_N' + str(N_phonon) + '.pkl'
+    write_path = os.getcwd() + '/pickle_jar' + system_name + str(args.seed) + '_N' + str(N_phonon) + '.pkl'
 else:
-    write_path = os.getcwd() + '/pickle_jar/' + args.subroot + '/systemA_' + str(args.seed) + '_N' + str(N_phonon) + '.pkl'
+    write_path = os.getcwd() + '/pickle_jar/' + args.subroot + system_name + str(args.seed) + '_N' + str(N_phonon) + '.pkl'
 
 print('Write to path: ', write_path)
 with open(write_path,'wb') as handle:

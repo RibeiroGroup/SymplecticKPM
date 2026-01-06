@@ -43,14 +43,67 @@ class OpticalCavity:
         omega = CONST.c * np.sqrt(
             np.einsum('ki,ki->k', k_vector, k_vector) )
 
+        ##################################################################################
+        # update the list of k-vectors as well as kappa and z-vec
         if update: 
+
             self.k_vector = k_vector
             self.omega = omega
             self.n_modes = self.k_vector.shape[0]
 
+            self.k_val = np.sqrt(np.einsum("ni,ni->n",self.k_vector,self.k_vector)) 
+
+            # calculating in-plane wavevector kappa vector 
+            self.kappa_vec = np.hstack([self.k_vector[:,:2], np.zeros((self.n_modes,1))])
+
+            # magnitude of the in-plane wavevector
+            kappa = np.sqrt(np.einsum("ki,ki->k", self.kappa_vec, self.kappa_vec))
+
+            # calculating kz 
+            self.kz = self.k_vector[:,-1]
+
+            # calculating unit vector
+            # unit vector along the z axis
+            z_vec = []
+
+            kappa_unit = [] # unit vector along kappa
+            eta = []        # unit vector kappa x z_vec (cross product)
+
+            for i, k in enumerate(self.kappa_vec):
+                if kappa[i] == 0.0:
+                    # if x and y entries of k vector are zeroes, 
+                    kappa_unit.append(np.array([1,0,0]))
+                    eta.append(np.array([0,1,0]))
+                    z_vec.append(np.array([0,0,1]))
+                else:
+                    kappa_unit.append(k / kappa[i])
+
+                    # eta = kappa_unit x z_unit (x = cross product)
+                    e = np.zeros(3)
+                    e[0] =  k[1] / kappa[i]
+                    e[1] = -k[0] / kappa[i]
+
+                    eta.append(e)
+
+                    if self.kz[i] == 0:
+                        z_vec.append(np.array([0,0,1/np.sqrt(2)]))
+                    else:
+                        z_vec.append(np.array([0,0,1]))
+
+            # stacking the list of kappa_unit vector just computed
+            self.kappa_unit = np.vstack(kappa_unit)
+            # stacking the list of eta vector just computed
+            self.eta = np.vstack(eta)
+            # and z_vec
+            self.z_vec = np.vstack(z_vec)
+
+            self.kappa = kappa
+
+        ##################################################################################
+
         return k_vector, omega
 
-    def eval_mode_function(self, R, reshape = True, return_norm_only = False):
+    def eval_mode_function(self, R, return_norm_only = False):
         """
         Evaluate the mode function of the electromagnetic field
         at the given spatial position
@@ -62,50 +115,14 @@ class OpticalCavity:
             Each is a 2d array with shape [K, N, 3] for K is the number of k-vectors, M is
             the number of position
         """
-        k_val = np.sqrt(np.einsum("ni,ni->n",self.k_vector,self.k_vector)) 
 
-        # calculating in-plane wavevector kappa vector 
-        kappa_vec = np.hstack([self.k_vector[:,:2], np.zeros((self.n_modes,1))])
-        # magnitude of the in-plane wavevector
-        kappa = np.sqrt(np.einsum("ki,ki->k",kappa_vec,kappa_vec))
-
-        # calculating kz 
-        kz = self.k_vector[:,-1]
-
-        # calculating unit vector
-        # unit vector along the z axis
-        z_vec = []
-
-        kappa_unit = [] # unit vector along kappa
-        eta = []        # unit vector kappa x z_vec (cross product)
-
-        for i, k in enumerate(kappa_vec):
-            if kappa[i] == 0.0:
-                # if x and y entries of k vector are zeroes, 
-                kappa_unit.append(np.array([1,0,0]))
-                eta.append(np.array([0,1,0]))
-                z_vec.append(np.array([0,0,1]))
-            else:
-                kappa_unit.append(k / kappa[i])
-
-                # eta = kappa_unit x z_unit (x = cross product)
-                e = np.zeros(3)
-                e[0] =  k[1] / kappa[i]
-                e[1] = -k[0] / kappa[i]
-
-                eta.append(e)
-
-                if kz[i] == 0:
-                    z_vec.append(np.array([0,0,1/np.sqrt(2)]))
-                else:
-                    z_vec.append(np.array([0,0,1]))
-
-        # stacking the list of kappa_unit vector just computed
-        kappa_unit = np.vstack(kappa_unit)
-        # stacking the list of eta vector just computed
-        eta = np.vstack(eta)
-        # and z_vec
-        z_vec = np.vstack(z_vec)
+        kappa_vec       = self.kappa_vec
+        kappa_unit      = self.kappa_unit
+        kappa           = self.kappa
+        eta             = self.eta
+        z_vec           = self.z_vec
+        kz              = self.kz
+        k_val           = self.k_val
 
         expkz = np.exp(1j * np.einsum("kj,mj->km",kappa_vec,R))
 
@@ -151,6 +168,80 @@ class OpticalCavity:
 
         return f_te, f_tm
 
+    def eval_te_mode(self, R, k_indices = None):
+        if k_indices is None:
+            kappa_vec       = self.kappa_vec
+            kappa_unit      = self.kappa_unit
+            kappa           = self.kappa
+            eta             = self.eta
+            z_vec           = self.z_vec
+            kz              = self.kz
+            k_val           = self.k_val
+        else:
+            assert isinstance(k_indices, list)
+            kappa_vec       = self.kappa_vec[k_indices]
+            kappa_unit      = self.kappa_unit[k_indices]
+            kappa           = self.kappa[k_indices]
+            eta             = self.eta[k_indices]
+            z_vec           = self.z_vec[k_indices]
+            kz              = self.kz[k_indices]
+            k_val           = self.k_val[k_indices]
+
+        expkz = np.exp(1j * np.einsum("kj,mj->km",kappa_vec,R))
+
+        # calculating the TE mode
+        # k = #k-vec, i = 1 (# polarize), m = #atoms, j = 3
+        f_te = expkz * np.sin(np.einsum("k,m->km",kz,R[:,-1].ravel()))
+
+        f_te = np.tile(f_te[:,:,np.newaxis], (1,1,3))
+        eta = np.tile(eta[:,np.newaxis,:], (1,len(R),1))
+
+        f_te = f_te * eta
+
+        return f_te.real, f_te.imag
+
+    def eval_tm_mode(self, R, k_indices = None):
+        if k_indices is None:
+            kappa_vec       = self.kappa_vec
+            kappa_unit      = self.kappa_unit
+            kappa           = self.kappa
+            eta             = self.eta
+            z_vec           = self.z_vec
+            kz              = self.kz
+            k_val           = self.k_val
+        else:
+            assert isinstance(k_indices, list)
+            kappa_vec       = self.kappa_vec[k_indices]
+            kappa_unit      = self.kappa_unit[k_indices]
+            kappa           = self.kappa[k_indices]
+            eta             = self.eta[k_indices]
+            z_vec           = self.z_vec[k_indices]
+            kz              = self.kz[k_indices]
+            k_val           = self.k_val[k_indices]
+
+        expkz = np.exp(1j * np.einsum("kj,mj->km",kappa_vec,R))
+
+        #TM mode, shape (k, i, m, j), 
+        # k = #k-vec, m = #atoms, i = 1 (# polarize), j = 3
+        coskz = np.cos(np.einsum("k,m->km",kz,R[:,-1].ravel())) * expkz
+
+        sinkz = np.sin(np.einsum("k,m->km",kz,R[:,-1].ravel())) * expkz
+
+        sinkz = np.tile(sinkz[:,:,np.newaxis],(1,1,3))
+        coskz = np.tile(coskz[:,:,np.newaxis],(1,1,3))
+
+        # calculating the (kappa / k) . z_vec       and tiling the result
+        z_vec = z_vec * repeat_x3(kappa / k_val)
+        z_vec = np.tile(z_vec[:,np.newaxis,:], (1,len(R),1))
+
+        # calculating the (   kz / k) . kappa_unit  and tiling the result
+        kappa = repeat_x3(kz / k_val) * kappa_unit
+        kappa = np.tile(kappa[:,np.newaxis,:], (1,len(R),1))
+
+        f_tm = coskz * z_vec - 1j * sinkz * kappa
+
+        return f_tm.real, f_tm.imag
+
 def calculate_cavity_length(cavity_freq):
     return np.pi / (CONST.convert_wavenumber(cavity_freq) / CONST.c)
 
@@ -159,14 +250,20 @@ def generate_all_kvector(cavity, max_frequency, min_frequency = 0):
     Lx, Ly, Lz = cavity.box_dim
 
     nxmax = int(CONST.convert_wavenumber(max_frequency) * Lx / (np.pi * CONST.c)) + 1
+    nymax = int(CONST.convert_wavenumber(max_frequency) * Ly / (np.pi * CONST.c)) + 1
     nzmax = int(CONST.convert_wavenumber(max_frequency) * Lz / (np.pi * CONST.c)) + 1
-    
-    q_comb = np.array(
-        list(itertools.combinations_with_replacement(np.arange(nxmax), 2))
-    )
-    k_vec_int = np.vstack(
-        [np.hstack([q_comb, np.ones((q_comb.shape[0], 1)) * z]) for z in np.arange(0,nzmax)]
-    )
+
+    k_vec_int = np.array(list(itertools.product(
+        np.arange(nxmax), np.arange(nymax), np.arange(0, nzmax)
+    )))
+
+    #q_comb = np.array(
+    #    list(itertools.combinations_with_replacement(np.arange(nxmax), 2))
+    #)
+
+    #k_vec_int = np.vstack(
+    #    [np.hstack([q_comb, np.ones((q_comb.shape[0], 1)) * z]) for z in np.arange(0,nzmax)]
+    #)
     
     k_vec_int = np.delete(k_vec_int, 0, axis = 0)
 
