@@ -168,7 +168,7 @@ class OpticalCavity:
 
         return f_te, f_tm
 
-    def eval_te_mode(self, R, k_indices = None):
+    def eval_mode(self, R, k_indices = None):
         if k_indices is None:
             kappa_vec       = self.kappa_vec
             kappa_unit      = self.kappa_unit
@@ -198,29 +198,6 @@ class OpticalCavity:
 
         f_te = f_te * eta
 
-        return f_te.real, f_te.imag
-
-    def eval_tm_mode(self, R, k_indices = None):
-        if k_indices is None:
-            kappa_vec       = self.kappa_vec
-            kappa_unit      = self.kappa_unit
-            kappa           = self.kappa
-            eta             = self.eta
-            z_vec           = self.z_vec
-            kz              = self.kz
-            k_val           = self.k_val
-        else:
-            assert isinstance(k_indices, list)
-            kappa_vec       = self.kappa_vec[k_indices]
-            kappa_unit      = self.kappa_unit[k_indices]
-            kappa           = self.kappa[k_indices]
-            eta             = self.eta[k_indices]
-            z_vec           = self.z_vec[k_indices]
-            kz              = self.kz[k_indices]
-            k_val           = self.k_val[k_indices]
-
-        expkz = np.exp(1j * np.einsum("kj,mj->km",kappa_vec,R))
-
         #TM mode, shape (k, i, m, j), 
         # k = #k-vec, m = #atoms, i = 1 (# polarize), j = 3
         coskz = np.cos(np.einsum("k,m->km",kz,R[:,-1].ravel())) * expkz
@@ -240,7 +217,7 @@ class OpticalCavity:
 
         f_tm = coskz * z_vec - 1j * sinkz * kappa
 
-        return f_tm.real, f_tm.imag
+        return f_te, f_tm
 
 def calculate_cavity_length(cavity_freq):
     return np.pi / (CONST.convert_wavenumber(cavity_freq) / CONST.c)
