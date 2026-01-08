@@ -1,0 +1,1 @@
+def construct_qq_interaction_block:

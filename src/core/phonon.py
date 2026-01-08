@@ -268,5 +268,69 @@ class Phonon:
                 nn_block = nn_block
                 )
 
+def construct_interaction_block(
+    phonon, field, g, N_phonon, N_photon,
+    batch_size_m = 256, batch_size_l = 256, dtype = np.float32
+):
 
+    N1 = N_phonon
+    N2 = N_photon
+    N22 = N2 // 2
+    N = N1 + N2
+    
+    num_batch_l = math.ceil(N22 / batch_size_l)
+    num_batch_m = math.ceil(N1 / batch_size_m)
+
+    assert batch_size_l <= N22
+    assert batch_size_m <= N1
+    
+    q_phi_block = np.zeros((N2, N1), dtype = dtype)
+    p_phi_block = np.zeros((N2, N1), dtype = dtype)
+    
+    for i in range(num_batch_m):
+        for j in range(num_batch_l):
+    
+            # calculate the start and end index of the matter
+            start_idx_m = batch_size_m * i
+            if i == num_batch_m - 1:
+                end_idx_m = N1
+                current_batch_size_m = N1 % batch_size_l
+            else:
+                end_idx_m = batch_size_m * (i + 1)
+                current_batch_size_m = batch_size_m
+    
+            # calculate the start and end index of the photon
+            start_idx_l = batch_size_l * j
+            if j == num_batch_l - 1:
+                end_idx_l = N22
+                current_batch_size_l = N22 % batch_size_l
+            else:
+                end_idx_l = batch_size_l * (j + 1)
+                current_batch_size_l = batch_size_l
+            
+            fte, ftm = field.eval_mode(
+                phonon.sites[start_idx_m : end_idx_m],
+                [i for i in range(batch_size_l * j, end_idx_l)]
+            )
+            
+            u = np.tile(
+                phonon.u[batch_size_m * i : end_idx_m][np.newaxis, :,:], 
+                (current_batch_size_l,1,1)
+            )
+            
+            g_fte_dot_u = np.einsum('kmi,kmi->km', fte, u)
+            g_fte_dot_u *= g
+            
+            g_ftm_dot_u = np.einsum('kmi,kmi->km', ftm, u)
+            g_ftm_dot_u *= g
+    
+            omega = np.tile(field.omega[start_idx_l : end_idx_l][:,np.newaxis], (1, current_batch_size_m))
+    
+            q_phi_block[start_idx_l : end_idx_l, start_idx_m : end_idx_m] = g_fte_dot_u.imag * omega
+            q_phi_block[start_idx_l + N22 : end_idx_l + N22, start_idx_m : end_idx_m] = g_ftm_dot_u.imag * omega
+    
+            p_phi_block[start_idx_l : end_idx_l, start_idx_m : end_idx_m] = g_fte_dot_u.real
+            p_phi_block[start_idx_l + N22 : end_idx_l + N22, start_idx_m : end_idx_m] = g_ftm_dot_u.real
+
+    return q_phi_block, p_phi_block
 

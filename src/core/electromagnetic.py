@@ -27,6 +27,7 @@ class OpticalCavity:
         self.V = Lx * Ly * Lz
 
         if k_vector_int is not None:
+            self.k_vector_int = k_vector_int
             _ = self.calculate_kvector(k_vector_int, update = True)
 
     def calculate_kvector(self, k_vector_int, dos = None, update = True):
@@ -48,6 +49,7 @@ class OpticalCavity:
         if update: 
 
             self.k_vector = k_vector
+            self.k_vector_int = k_vector_int
             self.omega = omega
             self.n_modes = self.k_vector.shape[0]
 
