@@ -30,7 +30,7 @@ def random_vector_on_unit_sphere(N, seed = 1):
     return np.vstack(random_vec)
 
 @dataclass
-class PhononPolaritonHessian:
+class PhononPolaritonHessianMatrix:
     """
     Class for Pseudo-Hessian of the phonon-photon polariton
     """
@@ -66,6 +66,8 @@ class PhononPolaritonHessian:
     def half_size(self):
         return self.N_phonon + self.N_photon
 
+#@dataclass 
+#class PhononPolaritonHessianOperator:
 
 class Phonon:
     def __init__(
