@@ -6,6 +6,7 @@ sys.path.append(os.getcwd() + '/core')
 import phonon as PHON
 import electromagnetic as EM
 import constant as CONST
+from core.nufft import NUFFT
 
 N_phonon = 200
 wM = 400 # 1/cm
@@ -67,19 +68,46 @@ phonon = PHON.Phonon(
 
 fte, ftm = field.eval_mode_function(phonon.sites)
 
-fte_dot_u = np.einsum('kmi,mi->km',fte,phonon.u)
+fte_dot_u = np.einsum('kmi,mi->km',fte,phonon.u) 
 ftm_dot_u = np.einsum('kmi,mi->km',ftm,phonon.u)
 
 ##### TARGET #####
 
 nvec = 10
 rng = np.random.default_rng(100)
-stocvec = rng.choice([0,1], size = (N_phonon, nvec))
+stocvec = rng.choice([0,1], size = (nvec,N_phonon))
 
-target = fte_dot_u @ stocvec
+target = np.imag(fte_dot_u) @ stocvec.T
 print(target.shape)
 
 ##### APPLYING FINUFFT #####
 
+fast_mode = NUFFT(
+        R = phonon.sites, 
+        K = field.k_vector_int ,
+        Lx = phonon.Lx, 
+        Ly = phonon.Ly, 
+        Lz = phonon.Lz, 
+        Omega_R = 1
+        )
 
+v_ux = np.array(
+        np.tile(phonon.u[:,0][np.newaxis,:], (nvec,1)) * stocvec, dtype = np.complex128
+        )
+
+v_uy = np.array(
+        np.tile(phonon.u[:,1][np.newaxis,:], (nvec,1)) * stocvec, dtype = np.complex128
+        )
+
+v_uz = np.array(
+        np.tile(phonon.u[:,2][np.newaxis,:], (nvec,1)) * stocvec, dtype = np.complex128
+        )
+
+sum_sin_x, sum_cos_x = fast_mode.sum_over_kvector(v_ux) # shape nvec x n_kvec
+sum_sin_y, sum_cos_y = fast_mode.sum_over_kvector(v_uy)
+sum_sin_z, sum_cos_z = fast_mode.sum_over_kvector(v_uz)
+
+sum_sin = np.concatenate([sum_sin_x, sum_sin_y, sum_sin_z])
+
+# TE mode
 

@@ -84,6 +84,7 @@ class Phonon:
         """
 
         Lx, Ly, Lz = cavity_box
+        self.Lx, self.Ly, self.Lz = Lx, Ly, Lz
 
         if coord == 'center':
             center = np.array([Lx, Ly, Lz]) / 2 
