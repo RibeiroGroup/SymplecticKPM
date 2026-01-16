@@ -1,14 +1,15 @@
 import sys, os
-
-path = '/'.join(os.getcwd().split('/')[:-1])
-sys.path.append(path + '/core')
-
 import copy
 
 import itertools
 from dataclasses import dataclass
 
 import numpy as np
+
+path = '/'.join(os.getcwd().split('/')[:-1])
+sys.path.append(path + '/core')
+
+import nufft
 
 def random_vector_on_unit_sphere(N, seed = 1):
 
@@ -65,6 +66,10 @@ class PhononPolaritonHessianMatrix:
 
     def half_size(self):
         return self.N_phonon + self.N_photon
+
+@dataclass
+class PhononPolaritonHessianOperator:
+    NUFFT : nufft.NUFFT
 
 #@dataclass 
 #class PhononPolaritonHessianOperator:
