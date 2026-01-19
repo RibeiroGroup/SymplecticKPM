@@ -266,7 +266,7 @@ class Phonon:
             nn_block = None
             # ===========
 
-        return PhononPolaritonHessian(
+        return PhononPolaritonHessianMatrix(
                 N_phonon = N_phonon, 
                 N_photon = N_photon,
                 diagonal = diagonal,
