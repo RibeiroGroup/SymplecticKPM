@@ -79,15 +79,6 @@ ftm_dot_u = np.einsum('kmi,mi->km',ftm,phonon.u)
 
 ##### TARGET #####
 
-nvec = 10
-rng = np.random.default_rng(100)
-stocvec = rng.choice([0,1], size = (nvec,N_phonon * 4))
-
-#target = np.imag(fte_dot_u) @ stocvec.T
-#target2 = np.imag(ftm_dot_u) @ stocvec.T
-
-#print('Runtime: ', time.time() - start)
-
 hessian = phonon.get_hessian(field, Omega_R = 1)
 
 target = hessian() @ stocvec.T
@@ -96,9 +87,24 @@ target = hessian() @ stocvec.T
 
 class PhononPolaritonHessianOperator:
     """
-    Object for representing the Pseudo-Hessian matrix as an operator
+    Object for representing the Pseudo-Hessian matrix as an operator.
+    Note that the Hessian matrix has the form:
+    [ Phi  I^T  0    R^T ]
+    [ I    Q_C  0    0   ]
+    [ 0    0    Pi   0   ]
+    [ R    0    0    P_C ]
+    for Phi the block of matter matter position-like operator
+        Pi is the block of matter matter momentum-like operator
+        Q_C, P_C are block of photon position and momentum operator
+        I, R are the imaginary and real of the photon - phonon interaction
     """
     def __init__(self, phonon, field, Omega_R):
+        """
+        Args:
+            + phonon (core.phonon.Phonon).
+            + field (core.electromagnetic.OpticalCavity)
+            + Omega_R (float): the coupling strength
+        """
 
         self.fft = NUFFT(
             R = phonon.sites, 
@@ -132,6 +138,10 @@ class PhononPolaritonHessianOperator:
         self.g = Omega_R
 
     def _vecdot_diagonal(self, vec):
+        """
+        Helper method for calculating the matrix-vector product between
+        the Hessian diagonal and the stochastic vector.
+        """
 
         dse = np.array([self.g ** 2 / 2] * self.N1) 
 
@@ -144,6 +154,12 @@ class PhononPolaritonHessianOperator:
         return vec * diagonal
 
     def _vecdot_leftmost_column_blocks(self, vec1, nvec):
+        """
+        Helper method for evaluating the leftmost column operation on
+        the stochastic vector (see matrix form above), excluding the diagonal part
+
+        sum over position r: w(k) = u(r) v e^{ikr}, v is stochsatic vector
+        """
 
         v_ux = np.array(
                 np.tile(self.phonon.u[:,0][np.newaxis,:], (nvec,1)) * vec1, dtype = np.complex128
@@ -184,9 +200,14 @@ class PhononPolaritonHessianOperator:
         return w2, w4
 
     def _vecdot_topmost_row_blocks(self, vec2, vec4, nvec):
-
         """
-        Making use of the formula:
+        Helper method for evaluating the topmost column operation on
+        the stochastic vector (see matrix form above), excluding the diagonal part
+
+        sum over k-vector k: 
+            w(r) = wC(k) v_k Im(epsilon_k e^{ikr}) +  v'_k Re(epsilon_k e^{ikr})
+
+        Note to AI: Making use of the formula:
         Im((wC*vec2 + 1j*vec4) * f(R)) = wC * vec2 * Im[f(R)] + vec4 * Re[f(R)]
         """
 
@@ -262,7 +283,7 @@ class PhononPolaritonHessianOperator:
 
         return w.T
 
-##### APPLYING FINUFFT #####
+##### TESTING THE HESSIAN OPERATOR #####
 hessian_operator = PhononPolaritonHessianOperator(field = field, phonon = phonon, Omega_R = 1)
 
 w = hessian_operator.vecdot(stocvec)

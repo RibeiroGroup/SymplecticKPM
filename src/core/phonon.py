@@ -67,13 +67,6 @@ class PhononPolaritonHessianMatrix:
     def half_size(self):
         return self.N_phonon + self.N_photon
 
-@dataclass
-class PhononPolaritonHessianOperator:
-    NUFFT : nufft.NUFFT
-
-#@dataclass 
-#class PhononPolaritonHessianOperator:
-
 class Phonon:
     def __init__(
             self, cavity_box, a, Nx, Ny, Nz, mass, frequency, 
