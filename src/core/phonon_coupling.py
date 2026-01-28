@@ -59,6 +59,9 @@ class PhononPolaritonHessianOperator:
 
         self.g = Omega_R
 
+        self.phonon_indices = np.arange(0, self.N1)
+        self.photon_indices = np.arange(self.N1, self.N)
+
     def _vecdot_diagonal(self, vec):
         """
         Helper method for calculating the matrix-vector product between
@@ -212,6 +215,8 @@ class PhononPolaritonHessianMatrix:
     """
     N_phonon :          int         # Number of phonon 'grid point'
     N_photon :          int
+    phonon_indices:     np.ndarray
+    photon_indices:     np.ndarray
     diagonal :          np.ndarray
     nn_block :          np.ndarray
     dse_block :         np.ndarray
@@ -274,6 +279,11 @@ def construct_hessian_matrix(
         [1 / phonon.M] * N_phonon,
         [1] * len(field.omega) * 2
         ])
+
+    phonon_indices = np.arange(0, N_phonon)
+    # Indices for photon-position block in the first half of the Hessian.
+    # PhotonProjector will mirror these to the second half (momenta).
+    photon_indices = np.arange(N_phonon, N_phonon + N_photon)
 
     #===== FORMING THE DIPOLE SELF-ENERGY =====
     dse_block = np.diag([Omega_R ** 2 / 2] * N_phonon) 
@@ -341,10 +351,11 @@ def construct_hessian_matrix(
     return PhononPolaritonHessianMatrix(
             N_phonon = N_phonon, 
             N_photon = N_photon,
+            photon_indices = photon_indices,
+            phonon_indices = phonon_indices,
             diagonal = diagonal,
             dse_block = dse_block,
             p_phi_block = p_phi_block,
             q_phi_block = q_phi_block,
             nn_block = nn_block
             )
-

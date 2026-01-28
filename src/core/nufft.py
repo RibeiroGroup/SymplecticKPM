@@ -1,3 +1,4 @@
+import os
 import numpy as np
 
 import finufft
@@ -12,12 +13,13 @@ class NUFFT:
       - uses the same TE/TM structure as electromagnetic.eval_mode_function :contentReference[oaicite:11]{index=11}
     """
 
-    def __init__(self, R, K, Lx, Ly, Lz, Omega_R, eps=1e-9):
+    def __init__(self, R, K, Lx, Ly, Lz, Omega_R, eps=1e-9, nthreads=None):
         if finufft is None:
             raise ImportError("finufft is required for NUFFT coupling: pip install finufft")
 
         self.Omega_R = float(Omega_R)
         self.eps = eps
+        self.nthreads = self._resolve_nthreads(nthreads)
 
         # mode integer triplets [nx, ny, nz]
         K = np.asarray(K, dtype=np.int64)
@@ -42,6 +44,27 @@ class NUFFT:
         self.y = (self.y + np.pi) % (2 * np.pi) - np.pi
         # z is already in [0, pi] usually; keep as-is.
 
+    @staticmethod
+    def _read_nthreads():
+        value = os.environ.get("OMP_NUM_THREADS")
+        if value is None:
+            return None
+        try:
+            nthreads = int(value)
+        except ValueError:
+            return None
+        return nthreads if nthreads > 0 else None
+
+    @classmethod
+    def _resolve_nthreads(cls, nthreads):
+        if nthreads is None:
+            return cls._read_nthreads()
+        try:
+            nthreads = int(nthreads)
+        except (TypeError, ValueError):
+            return None
+        return nthreads if nthreads > 0 else None
+
     # ---------- helpers: build sin/cos transforms via ±nz ----------
     def sum_over_kvector(self, strengths_point: np.ndarray):
         """
@@ -49,13 +72,18 @@ class NUFFT:
         Returns sin_modes, cos_modes (both complex arrays length K)
         """
         # F(+nz): Σ_n c_n exp(i(nx x_n + ny y_n + nz z_n))
-        Fp = finufft.nufft3d3(self.x, self.y, self.z, strengths_point,
-                              self.nx, self.ny, self.nz,
-                              isign=+1, eps=self.eps)
+        kwargs = {"nthreads": self.nthreads} if self.nthreads is not None else {}
+        Fp = finufft.nufft3d3(
+            self.x, self.y, self.z, strengths_point,
+            self.nx, self.ny, self.nz,
+            isign=+1, eps=self.eps, **kwargs
+        )
         # F(-nz)
-        Fn = finufft.nufft3d3(self.x, self.y, self.z, strengths_point,
-                              self.nx, self.ny, -self.nz,
-                              isign=+1, eps=self.eps)
+        Fn = finufft.nufft3d3(
+            self.x, self.y, self.z, strengths_point,
+            self.nx, self.ny, -self.nz,
+            isign=+1, eps=self.eps, **kwargs
+        )
 
         sin_modes = (Fp - Fn) / (2.0j)   # corresponds to sin(kz z) * exp(i kappa·r)
         cos_modes = (Fp + Fn) / 2.0      # corresponds to cos(kz z) * exp(i kappa·r)
@@ -67,12 +95,17 @@ class NUFFT:
         Returns sin_points, cos_points (complex arrays length N)
         """
         # Swap roles: treat modes as "sources" at (nx,ny,±nz) and evaluate at target "freq" = (x,y,z).
-        Fp = finufft.nufft3d3(self.nx, self.ny, self.nz, coeff_modes,
-                              self.x, self.y, self.z,
-                              isign=+1, eps=self.eps)
-        Fn = finufft.nufft3d3(self.nx, self.ny, -self.nz, coeff_modes,
-                              self.x, self.y, self.z,
-                              isign=+1, eps=self.eps)
+        kwargs = {"nthreads": self.nthreads} if self.nthreads is not None else {}
+        Fp = finufft.nufft3d3(
+            self.nx, self.ny, self.nz, coeff_modes,
+            self.x, self.y, self.z,
+            isign=+1, eps=self.eps, **kwargs
+        )
+        Fn = finufft.nufft3d3(
+            self.nx, self.ny, -self.nz, coeff_modes,
+            self.x, self.y, self.z,
+            isign=+1, eps=self.eps, **kwargs
+        )
 
         sin_points = (Fp - Fn) / (2.0j)
         cos_points = (Fp + Fn) / 2.0

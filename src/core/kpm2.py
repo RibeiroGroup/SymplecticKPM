@@ -1,22 +1,8 @@
+from tqdm import tqdm
 import os, sys
 from dataclasses import dataclass
 
 import numpy as np
-
-"""
-Delete after patch:
-
- src/core/kpm2.py:88-91 _J is still incorrect for 2D inputs. It returns shape (nvecs, 2, K_dim/2) instead of (nvecs, K_dim). You want horizontal concatenation, not np.stack. Use
-    np.hstack([vec[:, K_dim:], -vec[:, :K_dim]]).
-  - src/core/kpm2.py:86-90 _J assumes vec already has size 2*K_dim, but your alpha is shape (nvecs, K_dim). In kpm.py, J acts on vectors of length 2n (the full Hessian dimension). So
-    either K_dim here should already be the full 2n, or the slice logic needs to match that. Right now it silently produces wrong shapes.
-  - src/core/kpm2.py:120-122 moment[1] = ... runs even when max_moment == 1, but alpha1 is only defined when max_moment > 1. That’s a NameError.
-  - src/core/kpm2.py:138 uses Hw_scalar instead of self.Hw_scalar (NameError).
-  - src/core/kpm2.py:114-116 order of operations: alpha0 = i Pi J Pi K @ alpha — with your current _J shape bug, this will be wrong. Also ensure it matches kpm.py’s alpha0 =
-    initial_matrix @ Q where initial_matrix = 1j * Pi J Pi K. Your pipeline is equivalent only if K and Pi are linear operators over full vectors and _J is correct.
-  - src/core/kpm2.py:42-51 PhotonProjector.vecdot still mutates the input array in place. That can corrupt alpha/alpha0 across iterations if they’re reused.
-  - src/core/kpm2.py:188-191 the __main__ block still calls PhotonProjector with missing Emax and passes a 1D vector; vecdot expects 2D.
-"""
 
 @dataclass
 class KpmResult:
@@ -37,7 +23,14 @@ class UnityProjector:
         return vec
 
 class PhotonProjector:
-    def __init__(self, photon_indices, K_dim, Emax):
+    def __init__(self, photon_indices, K_dim):
+        """
+        Class for the Photon projector matrix
+        Args:
+            + photon_indices (list): list of indices of photon operator 
+                e.g. [4,5,6,7,8]. If the maximum of the photon_indices 
+                less than half K_dim
+        """
 
         self.photon_indices = np.zeros(K_dim, dtype = bool)
 
@@ -56,15 +49,16 @@ class PhotonProjector:
 
     def vecdot(self, vec):
 
-        nvec = vec.shape[0]
+        vec_copy = vec.copy()
+        nvec = vec_copy.shape[0]
 
         photon_indices = np.tile(
                 self.photon_indices[np.newaxis, :], (nvec, 1)
                 )
 
-        vec[~photon_indices] = 0
+        vec_copy[~photon_indices] = 0
 
-        return vec
+        return vec_copy
 
 class KPM:
     def __init__(self, K_operator, K_dim, Pi_operator, Emax, pad = 1.01):
@@ -100,13 +94,27 @@ class KPM:
         [ -I   0 ]
         to vector. The input is assume to be an array of N vector with shape [N, self.K_dim]
         """
-        return np.stack([
-            vec[:, self.K_dim:],
-            - vec[:, :self.K_dim]
-            ], axis = 1)
+        half_dim = self.K_dim // 2
+        return np.hstack([vec[:, half_dim:], -vec[:, :half_dim]])
 
     def _K(self,vec):
-        return self.K.vecdot(vec)
+        # Support both operator-style (nvecs x K_dim) and matrix-style (K_dim x nvecs) vecdot.
+        try:
+            out = self.K.vecdot(vec)
+        except ValueError:
+            # Fallback: some implementations expect vectors as columns.
+            out = self.K.vecdot(vec.T).T
+
+        if out.shape != vec.shape:
+            if out.shape == (vec.shape[1], vec.shape[0]):
+                out = out.T
+            else:
+                raise ValueError(
+                    "K_operator.vecdot returned unexpected shape: "
+                    f"{out.shape} for input {vec.shape}"
+                )
+
+        return out
 
     def _Pi(self,vec):
         return self.Pi.vecdot(vec)
@@ -114,13 +122,11 @@ class KPM:
     def _trace(self, alpha, alpha_n):
         return np.mean(np.einsum('ij,ij->i', alpha, alpha_n))
 
-    def __call__(
-            self, seed, max_moment, nvecs, grid_size = 2000
-            ):
+    def get_moment(self, seed, max_moment, nvecs):
 
         rng = np.random.default_rng(seed)
 
-        moment = np.zeros(max_moment)
+        moment = np.zeros(max_moment, dtype=np.complex128)
 
         # stochastic probe vectors
         alpha = rng.choice([-1,1], size = (nvecs, self.K_dim))
@@ -134,24 +140,50 @@ class KPM:
         if max_moment > 1:
             alpha1 = (1j * self.Hw_scalar) * self._J(self._K(alpha0))
 
-        moment[1] = self._trace(alpha, alpha1)
+            moment[1] = self._trace(alpha, alpha1)
 
-        alpha_prev = alpha0
-        alpha_curr = alpha1
+            alpha_prev = alpha0
+            alpha_curr = alpha1
 
-        for i in range(2, max_moment):
+            for i in tqdm(range(2, max_moment)):
 
-            alpha_next = (2j * self.Hw_scalar) * self._J(self._K(alpha_curr)) - alpha_prev
+                alpha_next = (2j * self.Hw_scalar) * self._J(self._K(alpha_curr)) - alpha_prev
 
-            moment[i] = self._trace(alpha, alpha_next)
+                moment[i] = self._trace(alpha, alpha_next)
 
-            alpha_curr, alpha_prev = alpha_next, alpha_curr
+                alpha_curr, alpha_prev = alpha_next, alpha_curr
 
-        moment = moment.real
+        return moment.real
 
-        E, rho_A, rho_ph = construct_approx_func(
-                M = max_moment, mu = moment, grid_size = grid_size, scalar = Hw_scalar
-                )
+    def construct_approximator(self, moment, grid_size):
+
+        # Reconstruct spectral density on ε ∈ (-1,1)
+        g = jackson_kernel(M)
+        eps = np.linspace(0.000001, 0.999999, grid_size)
+
+        # Chebyshev polynomials T_m(ε) via recurrence
+        M = len(moment)
+        T = np.zeros((M, grid_size))
+        T[0, :] = 1.0
+        if M > 1:
+            T[1, :] = eps
+        for m in range(2, M):
+            T[m, :] = 2 * eps * T[m - 1, :] - T[m - 2, :]
+
+        # KPM reconstruction (note the 1/(π√(1-ε^2)) weight)
+        denom_w = np.pi * np.sqrt(1.0 - eps**2)
+        f_eps = (g[0] * mu[0] + 2.0 * np.sum((g[1:, None] * mu[1:, None]) * T[1:, :], axis=0)) / denom_w
+        
+        E = eps / self.Hw_scalar #* Emax
+        rho_A = f_eps * self.Hw_scalar #/ Emax
+
+        # Photon-weighted DOS: ρ_ph(E) = ρ_A(E)/E for E>0, else 0.
+        eps_floor = 1e-14
+        rho_ph = np.where(E > 0.0, rho_A / np.maximum(E, eps_floor), 0.0)
+
+        #E, rho_A, rho_ph = construct_approx_func(
+        #        M = max_moment, mu = moment, grid_size = grid_size, scalar = self.Hw_scalar
+        #        )
 
         result = KpmResult(
                 moment = moment,
@@ -164,32 +196,18 @@ class KPM:
 
         return result
 
-def construct_approx_func(M, mu, grid_size, scalar):
+    def __call__(
+            self, seed, max_moment, nvecs, grid_size = 2000
+            ):
 
-    # Reconstruct spectral density on ε ∈ (-1,1)
-    g = jackson_kernel(M)
-    eps = np.linspace(0.000001, 0.999999, grid_size)
+        moment = self.get_moment(seed, max_moment, nvecs)
+        
+        result = construct_approximator(moment, grid_size)
 
-    # Chebyshev polynomials T_m(ε) via recurrence
-    T = np.zeros((M, grid_size))
-    T[0, :] = 1.0
-    if M > 1:
-        T[1, :] = eps
-    for m in range(2, M):
-        T[m, :] = 2 * eps * T[m - 1, :] - T[m - 2, :]
+        return result
 
-    # KPM reconstruction (note the 1/(π√(1-ε^2)) weight)
-    denom_w = np.pi * np.sqrt(1.0 - eps**2)
-    f_eps = (g[0] * mu[0] + 2.0 * np.sum((g[1:, None] * mu[1:, None]) * T[1:, :], axis=0)) / denom_w
-    
-    E = eps / scalar #* Emax
-    rho_A = f_eps * scalar #/ Emax
-
-    # Photon-weighted DOS: ρ_ph(E) = ρ_A(E)/E for E>0, else 0.
-    eps_floor = 1e-14
-    rho_ph = np.where(E > 0.0, rho_A / np.maximum(E, eps_floor), 0.0)
-
-    return E, rho_A, rho_ph
+#def construct_approx_func(M, mu, grid_size, scalar):
+#    return E, rho_A, rho_ph
 
 def jackson_kernel(M: int) -> np.ndarray:
     """Jackson kernel coefficients to suppress Gibbs oscillations."""
@@ -199,9 +217,4 @@ def jackson_kernel(M: int) -> np.ndarray:
          np.sin(np.pi * (m + 1) / (N + 1)) / np.tan(np.pi / (N + 1))) / (N + 1)
     return g
     
-
-if __name__ == '__main__':
-    Pi = PhotonProjector(np.array([0,1,2,5,6,7]), K_dim = 10)
-    vec = np.arange(1,10+1)
-    print(Pi.vecdot(vec))
 
