@@ -2,21 +2,21 @@
 # @ initialdir = /fire/ribeiro/tngu464
 # @ requirements = (Arch == "R6000") && (OpSys == "AIX61")
 # @ class = fire56p
-# @ notify_user = tngu464@emory.edu
 # @ group = ribeiro
-# @ error = test_log2
+# @ error = test_log
 # @ environment = OMP_NUM_THREADS=56;OMP_PROC_BIND=true;OMP_PLACES=cores
 # @ queue
 #
 
-source ../../../../firechk/ribeiro/tngu464/miniconda3/bin/activate
+. /firechk/ribeiro/tngu464/miniconda3/etc/profile.d/conda.sh
 conda activate polariton_mm
 
-export OMP_NUM_THREADS=56
+export LD_LIBRARY_PATH="$CONDA_PREFIX/lib:$LD_LIBRARY_PATH"
+
+export OMP_NUM_THREADS=28
 export OMP_PROC_BIND=true
 export OMP_PLACES=cores
 
-cd src
+cd ~/symplectic_mqed/src
 
-python test_hessian.py -n 1000
-
+mpirun -x LD_LIBRARY_PATH -np 1 python experiment/kpm_solution.py 1 --nthreads 24

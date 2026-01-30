@@ -20,6 +20,7 @@ class NUFFT:
         self.Omega_R = float(Omega_R)
         self.eps = eps
         self.nthreads = self._resolve_nthreads(nthreads)
+        print('FiNUFFT using ', self.nthreads, ' threads.')
 
         # mode integer triplets [nx, ny, nz]
         K = np.asarray(K, dtype=np.int64)
@@ -71,13 +72,25 @@ class NUFFT:
         strengths_point: complex array (N,)
         Returns sin_modes, cos_modes (both complex arrays length K)
         """
+        if strengths_point.ndim == 2:
+            sin_list = []
+            cos_list = []
+            for row in strengths_point:
+                sin_row, cos_row = self.sum_over_kvector(row)
+                sin_list.append(sin_row)
+                cos_list.append(cos_row)
+            return np.vstack(sin_list), np.vstack(cos_list)
+
         # F(+nz): Σ_n c_n exp(i(nx x_n + ny y_n + nz z_n))
-        kwargs = {"nthreads": self.nthreads} if self.nthreads is not None else {}
+        kwargs = {
+            "nthreads": self.nthreads
+            } if self.nthreads is not None else {}
         Fp = finufft.nufft3d3(
             self.x, self.y, self.z, strengths_point,
             self.nx, self.ny, self.nz,
             isign=+1, eps=self.eps, **kwargs
         )
+
         # F(-nz)
         Fn = finufft.nufft3d3(
             self.x, self.y, self.z, strengths_point,
@@ -94,6 +107,15 @@ class NUFFT:
         coeff_modes: complex array (K,) living on (nx,ny,nz).
         Returns sin_points, cos_points (complex arrays length N)
         """
+        if coeff_modes.ndim == 2:
+            sin_list = []
+            cos_list = []
+            for row in coeff_modes:
+                sin_row, cos_row = self.sum_over_position(row)
+                sin_list.append(sin_row)
+                cos_list.append(cos_row)
+            return np.vstack(sin_list), np.vstack(cos_list)
+
         # Swap roles: treat modes as "sources" at (nx,ny,±nz) and evaluate at target "freq" = (x,y,z).
         kwargs = {"nthreads": self.nthreads} if self.nthreads is not None else {}
         Fp = finufft.nufft3d3(

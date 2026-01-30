@@ -99,11 +99,7 @@ class KPM:
 
     def _K(self,vec):
         # Support both operator-style (nvecs x K_dim) and matrix-style (K_dim x nvecs) vecdot.
-        try:
-            out = self.K.vecdot(vec)
-        except ValueError:
-            # Fallback: some implementations expect vectors as columns.
-            out = self.K.vecdot(vec.T).T
+        out = self.K.vecdot(vec)
 
         if out.shape != vec.shape:
             if out.shape == (vec.shape[1], vec.shape[0]):
@@ -157,12 +153,13 @@ class KPM:
 
     def construct_approximator(self, moment, grid_size):
 
+        M = len(moment)
+
         # Reconstruct spectral density on ε ∈ (-1,1)
         g = jackson_kernel(M)
         eps = np.linspace(0.000001, 0.999999, grid_size)
 
         # Chebyshev polynomials T_m(ε) via recurrence
-        M = len(moment)
         T = np.zeros((M, grid_size))
         T[0, :] = 1.0
         if M > 1:
@@ -172,7 +169,7 @@ class KPM:
 
         # KPM reconstruction (note the 1/(π√(1-ε^2)) weight)
         denom_w = np.pi * np.sqrt(1.0 - eps**2)
-        f_eps = (g[0] * mu[0] + 2.0 * np.sum((g[1:, None] * mu[1:, None]) * T[1:, :], axis=0)) / denom_w
+        f_eps = (g[0] * moment[0] + 2.0 * np.sum((g[1:, None] * moment[1:, None]) * T[1:, :], axis=0)) / denom_w
         
         E = eps / self.Hw_scalar #* Emax
         rho_A = f_eps * self.Hw_scalar #/ Emax
