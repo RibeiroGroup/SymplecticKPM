@@ -257,6 +257,7 @@ class PhononPolaritonHessianMatrix:
     """
     N_phonon :          int         # Number of phonon 'grid point'
     N_photon :          int
+    N :                 int
     phonon_indices:     np.ndarray
     photon_indices:     np.ndarray
     diagonal :          np.ndarray
@@ -291,7 +292,7 @@ class PhononPolaritonHessianMatrix:
 
     def vecdot(self, vec):
         K = self.__call__()
-        return K @ vec
+        return K @ vec.T
 
 def construct_hessian_matrix(
         phonon, field, Omega_R, alpha = 0
@@ -393,6 +394,7 @@ def construct_hessian_matrix(
     return PhononPolaritonHessianMatrix(
             N_phonon = N_phonon, 
             N_photon = N_photon,
+            N = N_phonon + N_photon,
             photon_indices = photon_indices,
             phonon_indices = phonon_indices,
             diagonal = diagonal,
