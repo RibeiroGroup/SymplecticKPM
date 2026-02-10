@@ -30,25 +30,25 @@ def random_vector_on_unit_sphere(N, seed = 1):
 
 class Phonon:
     def __init__(
-            self, cavity_box, a, Nx, Ny, Nz, mass, frequency, 
-            energy_disorder = 0, isotope = None,
-            coord = 'center', grid_deviation = 0, random_seed = 1
+            self, 
+            cavity_box,             # (float, float, float): dimension of the simulation box
+            a,                      # float: distance between grid points
+            Nx, Ny, Nz,             # int: number of grid point for each direction x, y, z 
+            mass,                   # float: reduced mass of the oscillator
+            frequency,              # float: frequency of the oscillator 
+            disp = None,            # float: dispersive parameter. None will ignore the phonon dispersive
+            energy_disorder = 0,    # float: energy disorder
+            center = True,          # boolean: whether to center the phonon grid in the simulation box
+            random_seed = 1         # int: random seed
             ):
         """
-        Class for phonon.
-        Args:
-        + cavity_box (tuple of three integers): dimenson of the cavity
-        + a (float): distance between grid points
-        + Nx, Ny, Nz (int): Number of grid points in the x, y, and z dimension
-        + mass (float):
-        + frequency (float):
-        + energy_disorder (float):
+        A class for phonon.
         """
 
         Lx, Ly, Lz = cavity_box
         self.Lx, self.Ly, self.Lz = Lx, Ly, Lz
 
-        if coord == 'center':
+        if center:
             center = np.array([Lx, Ly, Lz]) / 2 
             coord = center - np.array([Nx/2, Ny/2, Nz/2]) * a
         else:
@@ -115,6 +115,8 @@ class Phonon:
 
         self.u = random_vector_on_unit_sphere(len(self.sites), seed = random_seed)
 
+        self.Gamma = disp
+
     def sample_point_in_grid(self):
 
         random_deviation = np.hstack([
@@ -124,6 +126,16 @@ class Phonon:
             ])
 
         return self.sites + random_deviation
+
+    def get_hessian_matrix(self):
+
+        hessian = np.zeros((self.N_phonon, self.N_phonon))
+
+        
+        
+    def apply_hessian_operator(self, vector):
+
+        pass
 
 
 #######################################################################

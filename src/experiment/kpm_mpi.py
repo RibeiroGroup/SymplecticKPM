@@ -42,6 +42,12 @@ pickle_jar = [
 for pickle_path in pickle_jar:
 
     name = (pickle_path.split('/')[-1]).split('.')[0]
+    print("Initiating system ", name)
+
+    result_pickled = f'experiment/linear_systems/result_kpm_mpi/{name}_{args.seed}.pkl'
+
+    if os.path.isfile(result_pickled):
+        print('Found pickle file, skip!')
 
     with open(pickle_path, 'rb') as handle:
         system = pickle.load(handle)
@@ -96,6 +102,7 @@ for pickle_path in pickle_jar:
             'runtime' : time.time() - start
         }
 
-        result_pickled = f'experiment/linear_systems/result_kpm_mpi/{name}_{args.seed}.pkl'
+        print('Done, writing pickle file.')
+
         with open(result_pickled,'wb') as handle:
             pickle.dump(result, handle)
