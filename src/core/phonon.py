@@ -31,29 +31,29 @@ def random_vector_on_unit_sphere(N, seed = 1):
 class Phonon:
     def __init__(
             self, 
-            cavity_box,             # (float, float, float): dimension of the simulation box
+            dimension,              # (float, float, float): dimension of the simulation box
             a,                      # float: distance between grid points
             Nx, Ny, Nz,             # int: number of grid point for each direction x, y, z 
-            mass,                   # float: reduced mass of the oscillator
+            mass,                   # float or dict: if float, it is the reduced mass of the oscillator
+                                    # if dict, it give the 
             frequency,              # float: frequency of the oscillator 
             disp = None,            # float: dispersive parameter. None will ignore the phonon dispersive
             energy_disorder = 0,    # float: energy disorder
-            center = True,          # boolean: whether to center the phonon grid in the simulation box
             random_seed = 1         # int: random seed
             ):
         """
         A class for phonon.
         """
 
-        Lx, Ly, Lz = cavity_box
+        Lx, Ly, Lz = dimension
         self.Lx, self.Ly, self.Lz = Lx, Ly, Lz
 
-        if center:
-            center = np.array([Lx, Ly, Lz]) / 2 
-            coord = center - np.array([Nx/2, Ny/2, Nz/2]) * a
-        else:
-            assert isinstance(coord, float)
+        # center the phonon cube at the center of the space
+        center = np.array([Lx, Ly, Lz]) / 2 
+        # determine the initial grid point with indices (0, 0, 0)
+        coord = center - np.array([Nx/2, Ny/2, Nz/2]) * a
         
+        # enumerate all possible indices
         self.sites_idx = [
                 list(i) for i in itertools.product(
                     np.arange(Nx), np.arange(Ny), np.arange(Nz)
@@ -70,36 +70,25 @@ class Phonon:
                 copy.deepcopy(self.sites_idx), dtype = np.float64
                 )
 
-        if Nx == 1:
-            self.sites[:, 0] = coord[0]
-        elif Nx > 1:
-            self.sites[:, 0] = coord[0] + self.sites[:, 0] * a
-        else:
-            raise Exception
+        for i, _N in enumerate(Nx, Ny, Nz):
+            if _N == 1:
+                self.sites[:, i] = coord[i]
+            elif _N > 1:
+                self.sites[:, i] = coord[i] + self.sites[:, i] * a
+            else:
+                raise Exception
 
-        if Ny == 1:
-            self.sites[:, 1] = coord[1]
-        elif Ny > 1:
-            self.sites[:, 1] = coord[1] + self.sites[:, 1] * a
-        else:
-            raise Exception
-
-        if Nz == 1:
-            self.sites[:, 2] = coord[2]
-        elif Nz > 1:
-            self.sites[:, 2] = coord[2] + self.sites[:, 2] * a
-        else:
-            raise Exception
-
-        assert np.all(self.sites[:,0] < Lx) and np.all(self.sites[:,0] > 0)
-        assert np.all(self.sites[:,1] < Ly) and np.all(self.sites[:,1] > 0)
-        assert np.all(self.sites[:,2] < Lz) and np.all(self.sites[:,2] > 0)
+            try:
+                assert np.all(self.sites[:,i] < Lx) and np.all(self.sites[:,i] > 0)
+            except AssertionError:
+                _ax = ['x','y','z'][i]
+                raise Exception(f'Not all grid points are contained in the dimension. Please reduce a or increase {_ax}')
 
         self.a = a
 
         self.N_phonon = len(self.sites)
 
-        self.M = mass
+        self.M = np.array([mass] * len(self.sites))
 
         self.wM = np.array([frequency] * len(self.sites))
 
@@ -115,7 +104,50 @@ class Phonon:
 
         self.u = random_vector_on_unit_sphere(len(self.sites), seed = random_seed)
 
-        self.Gamma = disp
+        if disp is None:
+            self.dispersive = False
+
+        else:
+            assert isinstance(disp, float)
+            self.dispersive = True
+
+            self.Gamma = disp
+
+            ##### DETERMINE ALL OF THE NEAREST-NEIGHBOR PAIRS #####
+
+            # generate the 3D array by mapping the 1D array np.arange(N_phonon)
+            # i -> (jx, jy, jz) where jz = i % Nz, jy = (i // Nz) % Ny, 
+            # jx = ((i // Ny) // Nz) % Nx
+            # idx_lattice = np.arange(N_phonon).reshape(self.Nx, self.Ny, self.Nz) 
+
+            idx_lattice = self.sites_idx
+
+            nn_pairs_x = []
+            nn_pairs_y = []
+            nn_pairs_z = []
+
+            for z in range(self.Nz):
+                # get a xy slice of the 3d array
+                idx_slice = idx_lattice[:,:,z]
+
+                # pairs of elements with the same y-indices but are different by 1 in x-indices are neighbors
+                nn_pairs_x += list(zip(idx_slice[:-1,:].flatten(), idx_slice[1:,:].flatten()))
+
+                # pairs of elements with the same x-indices but are different by 1 in y-indices are neighbors
+                nn_pairs_y += list(zip(idx_slice[:,:-1].flatten(), idx_slice[:,1:].flatten()))
+
+            for y in range(self.Ny):
+                # get xz slice of the 3D array
+                idx_slice = idx_lattice[:,y,:]
+
+                # pairs of elements with the same x-indices but are different by 1 in z-indices are neighbors
+                nn_pairs_z += list(zip(idx_slice[:,:-1].flatten(), idx_slice[:,1:].flatten()))
+
+                # skip the neighbors along the x-axis since they are determined above.
+
+            print('Number of nearest-neighbor pairs: ' + str(len(nn_pairs_x) + len(nn_pairs_y) + len(nn_pairs_z)))
+
+            self.nn_pairs = nn_pairs_x + nn_pairs_y + nn_pairs_z
 
     def sample_point_in_grid(self):
 
@@ -129,81 +161,19 @@ class Phonon:
 
     def get_hessian_matrix(self):
 
-        hessian = np.zeros((self.N_phonon, self.N_phonon))
+        p_block = np.diag(
+                np.ones((self.N_phonon, self.N_phonon)) / self.M
+                )
 
-        
-        
+        q_block = np.ones((self.N_phonon, self.N_phonon)) * self.M * self.wM**2
+
+        if self.dispersive:
+
+            # adding the nearest neighbor interaction block
+
+
     def apply_hessian_operator(self, vector):
 
         pass
 
-
-#######################################################################
-#######################################################################
-
-def construct_interaction_block(
-    phonon, field, g, N_phonon, N_photon,
-    batch_size_m = 256, batch_size_l = 256, dtype = np.float32
-):
-
-    N1 = N_phonon
-    N2 = N_photon
-    N22 = N2 // 2
-    N = N1 + N2
-    
-    num_batch_l = math.ceil(N22 / batch_size_l)
-    num_batch_m = math.ceil(N1 / batch_size_m)
-
-    assert batch_size_l <= N22
-    assert batch_size_m <= N1
-    
-    q_phi_block = np.zeros((N2, N1), dtype = dtype)
-    p_phi_block = np.zeros((N2, N1), dtype = dtype)
-    
-    for i in range(num_batch_m):
-        for j in range(num_batch_l):
-    
-            # calculate the start and end index of the matter
-            start_idx_m = batch_size_m * i
-            if i == num_batch_m - 1:
-                end_idx_m = N1
-                current_batch_size_m = N1 % batch_size_l
-            else:
-                end_idx_m = batch_size_m * (i + 1)
-                current_batch_size_m = batch_size_m
-    
-            # calculate the start and end index of the photon
-            start_idx_l = batch_size_l * j
-            if j == num_batch_l - 1:
-                end_idx_l = N22
-                current_batch_size_l = N22 % batch_size_l
-            else:
-                end_idx_l = batch_size_l * (j + 1)
-                current_batch_size_l = batch_size_l
-            
-            fte, ftm = field.eval_mode(
-                phonon.sites[start_idx_m : end_idx_m],
-                [i for i in range(batch_size_l * j, end_idx_l)]
-            )
-            
-            u = np.tile(
-                phonon.u[batch_size_m * i : end_idx_m][np.newaxis, :,:], 
-                (current_batch_size_l,1,1)
-            )
-            
-            g_fte_dot_u = np.einsum('kmi,kmi->km', fte, u)
-            g_fte_dot_u *= g
-            
-            g_ftm_dot_u = np.einsum('kmi,kmi->km', ftm, u)
-            g_ftm_dot_u *= g
-    
-            omega = np.tile(field.omega[start_idx_l : end_idx_l][:,np.newaxis], (1, current_batch_size_m))
-    
-            q_phi_block[start_idx_l : end_idx_l, start_idx_m : end_idx_m] = g_fte_dot_u.imag * omega
-            q_phi_block[start_idx_l + N22 : end_idx_l + N22, start_idx_m : end_idx_m] = g_ftm_dot_u.imag * omega
-    
-            p_phi_block[start_idx_l : end_idx_l, start_idx_m : end_idx_m] = g_fte_dot_u.real
-            p_phi_block[start_idx_l + N22 : end_idx_l + N22, start_idx_m : end_idx_m] = g_ftm_dot_u.real
-
-    return q_phi_block, p_phi_block
 
