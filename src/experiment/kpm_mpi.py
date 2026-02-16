@@ -20,6 +20,7 @@ parser.add_argument('seed', type = int)
 parser.add_argument('--nthreads', type = int)
 parser.add_argument('--nvecs', type = int, required = True)
 parser.add_argument('--operator', '-op', action = 'store_true')
+parser.add_argument('--system-seed', type = str, default = None)
 
 args = parser.parse_args()
 
@@ -28,26 +29,44 @@ comm = MPI.COMM_WORLD
 rank = comm.Get_rank()
 size = comm.Get_size()
 
-random_seed = args.seed + rank
+# deterministic, different per rank, reproducible per args.seed
+seed_seq = np.random.SeedSequence(args.seed)
+rank_seed = seed_seq.spawn(size)[rank].generate_state(1)[0]
+random_seed = int(rank_seed)
+
+#
 
 ROOT = f'experiment/linear_systems/pickle_jar'
+OUT_ROOT = 'experiment/linear_systems/result_kpm_mpi'
 
 # pickle_jar is the list of pkl file in ROOT
-pickle_jar = [
+def selection(f): 
+    end = f.endswith('.pkl')
+    start = True
+
+    if args.system_seed is not None:
+        start = f.startswith(f'S{args.system_seed}_')
+
+    return (start and end and os.path.isfile(os.path.join(ROOT, f)))
+
+pickle_jar = sorted([
     os.path.join(ROOT, f)
     for f in os.listdir(ROOT)
-    if f.endswith('.pkl')
-]
+    if selection(f)
+])
+
+os.makedirs(OUT_ROOT, exist_ok = True)
 
 for pickle_path in pickle_jar:
 
     name = (pickle_path.split('/')[-1]).split('.')[0]
     print("Initiating system ", name)
 
-    result_pickled = f'experiment/linear_systems/result_kpm_mpi/{name}_{args.seed}.pkl'
+    result_pickled = f'{OUT_ROOT}/{name}_{args.seed}.pkl'
 
     if os.path.isfile(result_pickled):
         print('Found pickle file, skip!')
+        continue
 
     with open(pickle_path, 'rb') as handle:
         system = pickle.load(handle)
@@ -85,7 +104,7 @@ for pickle_path in pickle_jar:
     start = time.time()
 
     # get_moment will return an 1D array with len of max_moment
-    moment_local = kpm.get_moment(random_seed, max_moment = 400, nvecs = args.nvecs)
+    moment_local = kpm.get_moment(random_seed, max_moment = 500, nvecs = args.nvecs)
     moment_sum = comm.allreduce(moment_local, op = MPI.SUM)
     moment_avg = moment_sum / size
 

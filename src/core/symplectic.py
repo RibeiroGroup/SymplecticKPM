@@ -219,6 +219,17 @@ def get_mode_content(hessian, S):
     
     return part
 
+def get_photon_content(hessian, S):
+
+    mode_content = get_mode_content(hessian, S)
+
+    photon_content = np.sum(
+        mode_content[:, hessian.N_phonon: hessian.N_phonon + hessian.N_photon],
+        axis = 1
+    )
+
+    return photon_content
+
 @dataclass
 class WilliamsonOutput:
     D : np.ndarray              # original output of the Williamson routine 

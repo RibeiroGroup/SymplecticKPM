@@ -171,6 +171,8 @@ class Phonon:
 
             # adding the nearest neighbor interaction block
 
+            pass
+
 
     def apply_hessian_operator(self, vector):
 

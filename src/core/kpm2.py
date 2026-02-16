@@ -94,8 +94,12 @@ class KPM:
         [ -I   0 ]
         to vector. The input is assume to be an array of N vector with shape [N, self.K_dim]
         """
-        half_dim = self.K_dim // 2
-        return np.hstack([vec[:, half_dim:], -vec[:, :half_dim]])
+
+        # replace the previous implementation
+        # half_dim = self.K_dim // 2
+        # return np.hstack([vec[:, half_dim:], -vec[:, :half_dim]])
+
+        return _J(vec = vec, half_dim = self.K_dim // 2)
 
     def _K(self,vec):
         # Support both operator-style (nvecs x K_dim) and matrix-style (K_dim x nvecs) vecdot.
@@ -151,60 +155,71 @@ class KPM:
 
         return moment.real
 
-    def construct_approximator(self, moment, grid_size):
-
-        M = len(moment)
-
-        # Reconstruct spectral density on ε ∈ (-1,1)
-        g = jackson_kernel(M)
-        eps = np.linspace(0.000001, 0.999999, grid_size)
-
-        # Chebyshev polynomials T_m(ε) via recurrence
-        T = np.zeros((M, grid_size))
-        T[0, :] = 1.0
-        if M > 1:
-            T[1, :] = eps
-        for m in range(2, M):
-            T[m, :] = 2 * eps * T[m - 1, :] - T[m - 2, :]
-
-        # KPM reconstruction (note the 1/(π√(1-ε^2)) weight)
-        denom_w = np.pi * np.sqrt(1.0 - eps**2)
-        f_eps = (g[0] * moment[0] + 2.0 * np.sum((g[1:, None] * moment[1:, None]) * T[1:, :], axis=0)) / denom_w
-        
-        E = eps / self.Hw_scalar #* Emax
-        rho_A = f_eps * self.Hw_scalar #/ Emax
-
-        # Photon-weighted DOS: ρ_ph(E) = ρ_A(E)/E for E>0, else 0.
-        eps_floor = 1e-14
-        rho_ph = np.where(E > 0.0, rho_A / np.maximum(E, eps_floor), 0.0)
-
-        #E, rho_A, rho_ph = construct_approx_func(
-        #        M = max_moment, mu = moment, grid_size = grid_size, scalar = self.Hw_scalar
-        #        )
-
-        result = KpmResult(
-                moment = moment,
-                E = E,
-                Emax = self.Emax,
-                rho_A = rho_A,
-                rho_ph = rho_ph,
-                runtime = None
-                )
-
-        return result
-
     def __call__(
             self, seed, max_moment, nvecs, grid_size = 2000
             ):
 
         moment = self.get_moment(seed, max_moment, nvecs)
         
-        result = construct_approximator(moment, grid_size)
+        result = construct_approximator(
+                moment = moment,
+                grid_size = grid_size,
+                Hw_scalar = self.Hw_scalar,
+                Emax = self.Emax
+                )
 
         return result
 
-#def construct_approx_func(M, mu, grid_size, scalar):
-#    return E, rho_A, rho_ph
+def _J(
+        vec : np.ndarray,       # input vector
+        half_dim : int          # half of dimension of the 
+        ):
+    """
+    Apply the matrix J with form
+    [  0   I ]
+    [ -I   0 ]
+    to vector. 
+    The input is assume to be an array of N vector with shape [N, self.K_dim]
+    """
+    return np.hstack([vec[:, half_dim:], -vec[:, :half_dim]])
+
+def construct_approximator(moment, grid_size, Hw_scalar, Emax):
+
+    M = len(moment)
+
+    # Reconstruct spectral density on ε ∈ (-1,1)
+    g = jackson_kernel(M)
+    eps = np.linspace(0.000001, 0.999999, grid_size)
+
+    # Chebyshev polynomials T_m(ε) via recurrence
+    T = np.zeros((M, grid_size))
+    T[0, :] = 1.0
+    if M > 1:
+        T[1, :] = eps
+    for m in range(2, M):
+        T[m, :] = 2 * eps * T[m - 1, :] - T[m - 2, :]
+
+    # KPM reconstruction (note the 1/(π√(1-ε^2)) weight)
+    denom_w = np.pi * np.sqrt(1.0 - eps**2)
+    f_eps = (g[0] * moment[0] + 2.0 * np.sum((g[1:, None] * moment[1:, None]) * T[1:, :], axis=0)) / denom_w
+    
+    E = eps / Hw_scalar #* Emax
+    rho_A = f_eps * Hw_scalar #/ Emax
+
+    # Photon-weighted DOS: ρ_ph(E) = ρ_A(E)/E for E>0, else 0.
+    eps_floor = 1e-14
+    rho_ph = np.where(E > 0.0, rho_A / np.maximum(E, eps_floor), 0.0)
+
+    result = KpmResult(
+            moment = moment,
+            E = E,
+            Emax = Emax,
+            rho_A = rho_A,
+            rho_ph = rho_ph,
+            runtime = None
+            )
+
+    return result
 
 def jackson_kernel(M: int) -> np.ndarray:
     """Jackson kernel coefficients to suppress Gibbs oscillations."""
@@ -214,4 +229,3 @@ def jackson_kernel(M: int) -> np.ndarray:
          np.sin(np.pi * (m + 1) / (N + 1)) / np.tan(np.pi / (N + 1))) / (N + 1)
     return g
     
-
