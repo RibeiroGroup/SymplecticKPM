@@ -64,7 +64,6 @@ red_mass = 1.6e-26 / 9.109e-31
 
 Lz = EM.calculate_cavity_length(wM + args.off_res)
 
-
 for N_phonon in np.arange(args.min_phonon, args.max_phonon + args.pace, args.pace):
     # Length of the cavity along x and y direction
     # The length of the cavity along these directions are 

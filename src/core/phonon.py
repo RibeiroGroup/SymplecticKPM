@@ -28,6 +28,10 @@ def random_vector_on_unit_sphere(N, seed = 1):
 
     return np.vstack(random_vec)
 
+@dataclass
+class PhononHessianMatrix:
+
+
 class Phonon:
     def __init__(
             self, 
@@ -70,7 +74,7 @@ class Phonon:
                 copy.deepcopy(self.sites_idx), dtype = np.float64
                 )
 
-        for i, _N in enumerate(Nx, Ny, Nz):
+        for i, _N in enumerate([Nx, Ny, Nz]):
             if _N == 1:
                 self.sites[:, i] = coord[i]
             elif _N > 1:
@@ -79,7 +83,8 @@ class Phonon:
                 raise Exception
 
             try:
-                assert np.all(self.sites[:,i] < Lx) and np.all(self.sites[:,i] > 0)
+                Li = [Lx, Ly, Lz][i]
+                assert np.all(self.sites[:,i] < Li) and np.all(self.sites[:,i] > 0)
             except AssertionError:
                 _ax = ['x','y','z'][i]
                 raise Exception(f'Not all grid points are contained in the dimension. Please reduce a or increase {_ax}')
@@ -88,13 +93,41 @@ class Phonon:
 
         self.N_phonon = len(self.sites)
 
-        self.M = np.array([mass] * len(self.sites))
+        # generate the array of reduced mass of the oscillators
+        if isinstance(mass, dict):
+            # Isotopic disorder: sample per-site masses from the provided
+            # discrete distribution {mass_value: probability}.
+            if len(mass) == 0:
+                raise ValueError("mass dictionary must not be empty")
 
-        self.wM = np.array([frequency] * len(self.sites))
+            mass_values = np.array(list(mass.keys()), dtype = np.float64)
+            mass_prob = np.array(list(mass.values()), dtype = np.float64)
+
+            if np.any(mass_values <= 0):
+                raise ValueError("all mass values must be positive")
+            if np.any(mass_prob < 0):
+                raise ValueError("mass probabilities must be non-negative")
+
+            prob_sum = mass_prob.sum()
+            if prob_sum <= 0:
+                raise ValueError("mass probabilities must sum to a positive value")
+            mass_prob = mass_prob / prob_sum
+
+            rng_mass = np.random.default_rng(random_seed)
+            self.M = rng_mass.choice(mass_values, size = len(self.sites), p = mass_prob)
+        else:
+            if not np.isscalar(mass):
+                raise TypeError("mass must be a scalar or a dict {mass: probability}")
+            if mass <= 0:
+                raise ValueError("mass must be positive")
+            self.M = np.array([mass] * len(self.sites), dtype = np.float64)
+
+        self.frequency = frequency
+        self.wM = np.array([frequency] * len(self.sites), dtype = np.float64)
 
         if energy_disorder:
 
-            assert energy_diorder > 0 and energy_disorder < 1
+            assert energy_disorder > 0 and energy_disorder < 1
 
             rng = np.random.default_rng(random_seed)
 
@@ -106,21 +139,21 @@ class Phonon:
 
         if disp is None:
             self.dispersive = False
+            self.nn_pairs = []
 
         else:
-            assert isinstance(disp, float)
+            assert isinstance(disp, (float, np.floating))
             self.dispersive = True
 
-            self.Gamma = disp
+            self.Gamma = float(disp)
 
             ##### DETERMINE ALL OF THE NEAREST-NEIGHBOR PAIRS #####
 
             # generate the 3D array by mapping the 1D array np.arange(N_phonon)
             # i -> (jx, jy, jz) where jz = i % Nz, jy = (i // Nz) % Ny, 
             # jx = ((i // Ny) // Nz) % Nx
-            # idx_lattice = np.arange(N_phonon).reshape(self.Nx, self.Ny, self.Nz) 
-
-            idx_lattice = self.sites_idx
+            idx_lattice = np.arange(self.N_phonon).reshape(self.Nx, self.Ny, self.Nz) 
+            #idx_lattice = self.sites_idx
 
             nn_pairs_x = []
             nn_pairs_y = []
@@ -160,22 +193,45 @@ class Phonon:
         return self.sites + random_deviation
 
     def get_hessian_matrix(self):
+        """
+        Construct the Hessian matrix for the Phonon, e.g. matrix K such that:
+            K_ij = \partial^2 H / (\partial X_i \partial X_j)
+        for X is the array of canonical variable p, q:  
+            (q_1, q_2, ..., q_N, p_1, p_2, ..., p_N)
+        """
 
-        p_block = np.diag(
-                np.ones((self.N_phonon, self.N_phonon)) / self.M
-                )
+        p_block = np.diag(1.0 / self.M)
 
-        q_block = np.ones((self.N_phonon, self.N_phonon)) * self.M * self.wM**2
+        q_block = np.diag(self.M * self.wM**2)
 
         if self.dispersive:
 
             # adding the nearest neighbor interaction block
 
-            pass
+            nn_block = np.zeros((self.N_phonon, self.N_phonon), dtype = np.float64)
+
+            # use a scalar nearest-neighbor prefactor (uniform lattice coupling).
+            lambda_nn = self.Gamma
+
+            for phi1, phi2 in self.nn_pairs:
+
+                nn_block[phi1, phi2] -= 0.5 * 2 * lambda_nn / self.a**2
+                nn_block[phi2, phi1] -= 0.5 * 2 * lambda_nn / self.a**2
+
+                # double because this is the diagonal term
+                nn_block[phi1, phi1] += lambda_nn / self.a**2
+                nn_block[phi2, phi2] += lambda_nn / self.a**2
+
+            q_block += nn_block
+
+        z_block = np.zeros((self.N_phonon, self.N_phonon), dtype = np.float64)
+
+        return np.block([
+            [q_block, z_block],
+            [z_block, p_block]
+            ])
 
 
     def apply_hessian_operator(self, vector):
 
         pass
-
-
