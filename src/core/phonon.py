@@ -5,6 +5,7 @@ import itertools
 from dataclasses import dataclass
 
 import numpy as np
+import numba as nb
 
 path = '/'.join(os.getcwd().split('/')[:-1])
 sys.path.append(path + '/core')
@@ -27,10 +28,6 @@ def random_vector_on_unit_sphere(N, seed = 1):
         random_vec.append(test / norm)
 
     return np.vstack(random_vec)
-
-@dataclass
-class PhononHessianMatrix:
-
 
 class Phonon:
     def __init__(
@@ -182,6 +179,11 @@ class Phonon:
 
             self.nn_pairs = nn_pairs_x + nn_pairs_y + nn_pairs_z
 
+        self.hessian_matrix = None
+
+    def __len__(self):
+        return len(self.sites)
+
     def sample_point_in_grid(self):
 
         random_deviation = np.hstack([
@@ -192,12 +194,19 @@ class Phonon:
 
         return self.sites + random_deviation
 
-    def get_hessian_matrix(self):
+    def construct_hessian_matrix(self):
         """
         Construct the Hessian matrix for the Phonon, e.g. matrix K such that:
             K_ij = \partial^2 H / (\partial X_i \partial X_j)
         for X is the array of canonical variable p, q:  
             (q_1, q_2, ..., q_N, p_1, p_2, ..., p_N)
+        For dispersive / nearest neighbor terms
+            L * (\phi_{i+1} - \phi_{i})^2 / (2a) 
+            = L * (\phi_{i+1}^2 / 2a + \phi_{i}^2 / 2a - \phi_{i+1} \phi_i / a)
+        the diagonal term:
+            NN_{i,i} = L / a 
+        and the off-diagonal term
+            NN_{i, i+1} = -L / a
         """
 
         p_block = np.diag(1.0 / self.M)
@@ -215,8 +224,8 @@ class Phonon:
 
             for phi1, phi2 in self.nn_pairs:
 
-                nn_block[phi1, phi2] -= 0.5 * 2 * lambda_nn / self.a**2
-                nn_block[phi2, phi1] -= 0.5 * 2 * lambda_nn / self.a**2
+                nn_block[phi1, phi2] -= lambda_nn / self.a**2
+                nn_block[phi2, phi1] -= lambda_nn / self.a**2
 
                 # double because this is the diagonal term
                 nn_block[phi1, phi1] += lambda_nn / self.a**2
@@ -226,12 +235,122 @@ class Phonon:
 
         z_block = np.zeros((self.N_phonon, self.N_phonon), dtype = np.float64)
 
-        return np.block([
+        self.hessian_matrix = np.block([
             [q_block, z_block],
             [z_block, p_block]
             ])
 
+    def hessian_vecdot(self, vector):
 
-    def apply_hessian_operator(self, vector):
+        hessian_dim = 2 * self.N_phonon
+        vector = np.asarray(vector)
 
-        pass
+        if vector.ndim not in (1, 2):
+            raise ValueError("vector must be 1D or 2D with shape (n_vectors, hessian_dim)")
+        if vector.shape[-1] != hessian_dim:
+            raise ValueError(f"last dimension of vector must be {hessian_dim}")
+
+        p_block = 1.0 / self.M
+        q_block = self.M * self.wM**2
+        hess_diag = np.hstack([q_block, p_block])
+
+        result = hess_diag * vector
+
+        if self.dispersive:
+            if vector.ndim == 1:
+                result += _nn_vecdot(vector, self.nn_pairs, values = self.Gamma / self.a**2)
+            else:
+                result += _nn_vecdot_batch(vector, self.nn_pairs, values = self.Gamma / self.a**2)
+
+        return result
+
+    def vecdot(self, vector):
+
+        vector = np.asarray(vector)
+        hessian_dim = 2 * self.N_phonon
+        if vector.ndim not in (1, 2):
+            raise ValueError("vector must be 1D or 2D with shape (n_vectors, hessian_dim)")
+        if vector.shape[-1] != hessian_dim:
+            raise ValueError(f"last dimension of vector must be {hessian_dim}")
+
+        if self.hessian_matrix is not None:
+            if vector.ndim == 1:
+                return self.hessian_matrix @ vector
+            return vector @ self.hessian_matrix.T
+
+        else:
+            return self.hessian_vecdot(vector)
+
+    def _J(self, vec):
+        """
+        Apply the matrix J with form
+        [  0   I ]
+        [ -I   0 ]
+        to vector. The input is assume to be an array of N vector with shape [N, self.K_dim]
+        """
+        half_dim = len(self)
+        return np.hstack([vec[:, half_dim:], -vec[:, :half_dim]])
+
+    def power_iteration(
+        self, vec, max_iter = 100, tol = 1e-5
+        ):
+        """
+        Using of the power iteration to search the largest eigenvalue
+        of the operator.
+        """
+        assert len(vec.shape) == 1 and len(vec) == self.N * 2
+
+        b_curr = vec[np.newaxis,:]
+
+        eigenvalues = []
+        lamb_prev = 100
+
+        for i in range(max_iter):
+            Ab = -self._J(self.vecdot(self._J(self.vecdot(b_curr))))
+
+            b_next = Ab / np.linalg.norm(Ab[0])
+
+            lamb = b_next[0].T @ Ab[0] / np.linalg.norm(b_next[0])
+            lamb = np.sqrt(lamb)
+
+            eigenvalues.append(lamb)
+
+            if abs(lamb - lamb_prev) <= tol:
+                break
+
+            b_curr = b_next
+            lamb_prev = lamb
+
+        return eigenvalues[-1]
+            
+@nb.njit(cache = True)
+def _nn_vecdot(vector, nn_pairs, values):
+
+    return_vec = np.zeros(vector.shape)
+
+    for idx1, idx2 in nn_pairs:
+
+        return_vec[idx1] -= values * vector[idx2]
+        return_vec[idx2] -= values * vector[idx1]
+
+        return_vec[idx1] += values * vector[idx1]
+        return_vec[idx2] += values * vector[idx2]
+    
+    return return_vec
+
+@nb.njit(cache = True)
+def _nn_vecdot_batch(vectors, nn_pairs, values):
+
+    return_vec = np.zeros(vectors.shape)
+
+    for idx1, idx2 in nn_pairs:
+
+        return_vec[:, idx1] -= values * vectors[:, idx2]
+        return_vec[:, idx2] -= values * vectors[:, idx1]
+
+        return_vec[:, idx1] += values * vectors[:, idx1]
+        return_vec[:, idx2] += values * vectors[:, idx2]
+
+    return return_vec
+
+
