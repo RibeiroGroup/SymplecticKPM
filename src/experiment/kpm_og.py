@@ -13,6 +13,8 @@ import phonon_coupling as POL
 import symplectic as SYM
 import constant as CONST
 
+from mpi4py import MPI
+
 parser = argparse.ArgumentParser()
 parser.add_argument('seed', type = int)
 parser.add_argument('--nvecs', type = int, required = True)
@@ -61,7 +63,7 @@ for pickle_path in pickle_jar:
     start = time.time()
 
     kpm_result = KPM.kpm2(
-        K = hessian(), Pi = Pi, M = 400, nvecs = args.nvecs, seed = args.seed
+        K = hessian(), Pi = Pi, M = 500, nvecs = args.nvecs, seed = args.seed
     )
 
     runtime = time.time() - start

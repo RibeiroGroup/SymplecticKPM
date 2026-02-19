@@ -63,21 +63,31 @@ class PhononPolaritonHessianOperator:
         self.phonon_indices = np.arange(0, self.N1)
         self.photon_indices = np.arange(self.N1, self.N)
 
-    def _vecdot_diagonal(self, vec):
+    def _vecdot_diagonal(self, vec1, vec2, vec3, vec4):
         """
         Helper method for calculating the matrix-vector product between
         the Hessian diagonal and the stochastic vector.
         """
 
-        dse = np.array([self.g ** 2 / 2] * self.N1) 
+        # Reuse the phonon operator implementation for the phonon
+        # (q, p) blocks, which also preserves any phonon-side options
+        # such as dispersive nearest-neighbor contributions.
+        phonon_vec = np.hstack([vec1, vec3])
+        phonon_w = self.phonon.vecdot(phonon_vec)
 
-        diagonal = self.diagonal.copy()
+        w = np.zeros((vec1.shape[0], 2 * self.N), dtype=vec1.dtype)
 
-        diagonal[:self.N1] += dse
+        # Dipole self-energy is part of the polaritonic Hessian.
+        w[:, :self.N1] = phonon_w[:, :self.N1] + (self.g ** 2 / 2) * vec1
+        w[:, self.N : self.N + self.N1] = phonon_w[:, self.N1:]
 
-        diagonal = diagonal[np.newaxis, :] 
+        # Reuse cavity Hessian operator for photon (q, p) blocks.
+        field_vec = np.hstack([vec2, vec4])
+        field_w = self.field.vecdot(field_vec)
+        w[:, self.N1 : self.N] = field_w[:, :self.N2]
+        w[:, self.N + self.N1 : 2 * self.N] = field_w[:, self.N2:]
 
-        return vec * diagonal
+        return w
 
     def _vecdot_leftmost_column_blocks(self, vec1, nvec):
         """
@@ -195,7 +205,7 @@ class PhononPolaritonHessianOperator:
         vec3 = vec[:, self.N  : self.N + self.N1]
         vec4 = vec[:, self.N + self.N1 : 2 * self.N]
         
-        w = self._vecdot_diagonal(vec)
+        w = self._vecdot_diagonal(vec1, vec2, vec3, vec4)
 
         w2, w4 = self._vecdot_leftmost_column_blocks(vec1, nvec)
 

@@ -105,12 +105,13 @@ class OpticalCavity:
 
         return k_vector, omega
 
-    def eval_mode_function(self, R, return_norm_only = False):
+    def eval_mode_function(self, R, return_norm_only = False, k_indices = None):
         """
         Evaluate the mode function of the electromagnetic field
         at the given spatial position
         Args:
         + R (np.ndarray): position
+        + k_indices (list[int] or None): optional subset of modes to evaluate
 
         Returns:
         + (np.dnarray, np.ndarray): mode function for TE and TM mode, bundled into a tuple.
@@ -118,13 +119,23 @@ class OpticalCavity:
             the number of position
         """
 
-        kappa_vec       = self.kappa_vec
-        kappa_unit      = self.kappa_unit
-        kappa           = self.kappa
-        eta             = self.eta
-        z_vec           = self.z_vec
-        kz              = self.kz
-        k_val           = self.k_val
+        if k_indices is None:
+            kappa_vec       = self.kappa_vec
+            kappa_unit      = self.kappa_unit
+            kappa           = self.kappa
+            eta             = self.eta
+            z_vec           = self.z_vec
+            kz              = self.kz
+            k_val           = self.k_val
+        else:
+            k_indices = np.asarray(k_indices)
+            kappa_vec       = self.kappa_vec[k_indices]
+            kappa_unit      = self.kappa_unit[k_indices]
+            kappa           = self.kappa[k_indices]
+            eta             = self.eta[k_indices]
+            z_vec           = self.z_vec[k_indices]
+            kz              = self.kz[k_indices]
+            k_val           = self.k_val[k_indices]
 
         expkz = np.exp(1j * np.einsum("kj,mj->km",kappa_vec,R))
 
@@ -171,55 +182,32 @@ class OpticalCavity:
         return f_te, f_tm
 
     def eval_mode(self, R, k_indices = None):
-        if k_indices is None:
-            kappa_vec       = self.kappa_vec
-            kappa_unit      = self.kappa_unit
-            kappa           = self.kappa
-            eta             = self.eta
-            z_vec           = self.z_vec
-            kz              = self.kz
-            k_val           = self.k_val
-        else:
-            assert isinstance(k_indices, list)
-            kappa_vec       = self.kappa_vec[k_indices]
-            kappa_unit      = self.kappa_unit[k_indices]
-            kappa           = self.kappa[k_indices]
-            eta             = self.eta[k_indices]
-            z_vec           = self.z_vec[k_indices]
-            kz              = self.kz[k_indices]
-            k_val           = self.k_val[k_indices]
+        return self.eval_mode_function(R, k_indices = k_indices)
 
-        expkz = np.exp(1j * np.einsum("kj,mj->km",kappa_vec,R))
+    def hessian_vecdot(self, vec):
+        """
+        Fast diagonal Hessian-vector product for the cavity block.
+        The cavity Hessian is block-diagonal in canonical coordinates:
+            diag([omega^2 (TE/TM), 1 (TE/TM)]).
+        """
 
-        # calculating the TE mode
-        # k = #k-vec, i = 1 (# polarize), m = #atoms, j = 3
-        f_te = expkz * np.sin(np.einsum("k,m->km",kz,R[:,-1].ravel()))
+        vec = np.asarray(vec)
 
-        f_te = np.tile(f_te[:,:,np.newaxis], (1,1,3))
-        eta = np.tile(eta[:,np.newaxis,:], (1,len(R),1))
+        n_photon = 2 * self.n_modes
+        hessian_dim = 2 * n_photon
 
-        f_te = f_te * eta
+        if vec.ndim not in (1, 2):
+            raise ValueError("vec must be 1D or 2D with shape (n_vectors, hessian_dim)")
+        if vec.shape[-1] != hessian_dim:
+            raise ValueError(f"last dimension of vec must be {hessian_dim}")
 
-        #TM mode, shape (k, i, m, j), 
-        # k = #k-vec, m = #atoms, i = 1 (# polarize), j = 3
-        coskz = np.cos(np.einsum("k,m->km",kz,R[:,-1].ravel())) * expkz
+        wC2 = np.tile(self.omega, 2)
+        hess_diag = np.hstack([wC2 ** 2, np.ones(n_photon)])
 
-        sinkz = np.sin(np.einsum("k,m->km",kz,R[:,-1].ravel())) * expkz
+        return vec * hess_diag
 
-        sinkz = np.tile(sinkz[:,:,np.newaxis],(1,1,3))
-        coskz = np.tile(coskz[:,:,np.newaxis],(1,1,3))
-
-        # calculating the (kappa / k) . z_vec       and tiling the result
-        z_vec = z_vec * repeat_x3(kappa / k_val)
-        z_vec = np.tile(z_vec[:,np.newaxis,:], (1,len(R),1))
-
-        # calculating the (   kz / k) . kappa_unit  and tiling the result
-        kappa = repeat_x3(kz / k_val) * kappa_unit
-        kappa = np.tile(kappa[:,np.newaxis,:], (1,len(R),1))
-
-        f_tm = coskz * z_vec - 1j * sinkz * kappa
-
-        return f_te, f_tm
+    def vecdot(self, vec):
+        return self.hessian_vecdot(vec)
 
 def calculate_cavity_length(cavity_freq):
     return np.pi / (CONST.convert_wavenumber(cavity_freq) / CONST.c)
