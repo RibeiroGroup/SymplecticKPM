@@ -207,14 +207,19 @@ def getWZ(hessian):
     return WZ / np.sqrt(2)
 
 def get_mode_content(hessian, S):
+    """
+    """
 
     WZ = getWZ(hessian)
 
     N = S.shape[0] // 2
     
     part = S.T @ WZ
+
     part = part[:N,:] + 1j * part[N:,:]
+
     part = part * np.conjugate(part)
+
     part = part[:,:N] - part[:,N:]
     
     return part

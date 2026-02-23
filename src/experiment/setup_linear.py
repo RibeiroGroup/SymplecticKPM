@@ -1,7 +1,3 @@
-############################################
-# RUNNING SCRIPT FOR SYSTEM #1 #############
-############################################
-
 import time
 import pickle
 import argparse
@@ -15,16 +11,8 @@ sys.path.append(os.getcwd() + '/core')
 
 import phonon as PHON
 import electromagnetic as EM
-import kpm2 as KPM
-from kpm import getJK
 import phonon_coupling as POL
-import symplectic as SYM
 import constant as CONST
-
-sys.path.append(os.getcwd() + '/experiment')
-
-import warnings
-warnings.filterwarnings("ignore", category = numba.NumbaPerformanceWarning)
 
 parser = argparse.ArgumentParser(description = '''
     Set up and store a series of 1D (linear) phonon system.
