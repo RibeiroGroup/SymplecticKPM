@@ -54,7 +54,7 @@ class PhononPolaritonHessianOperator:
         self.diagonal = np.hstack([
             phonon.M * phonon.wM ** 2,
             self.wC2 ** 2,
-            [1 / (phonon.M)]  * len(self.phonon.sites),
+            1.0 / phonon.M,
             [1] * len(field.omega) * 2
             ])
 
@@ -329,7 +329,7 @@ def construct_hessian_matrix(
     diagonal = np.hstack([
         phonon.M * wM**2,
         wC**2,
-        [1 / phonon.M] * N_phonon,
+        1.0 / phonon.M,
         [1] * len(field.omega) * 2
         ])
 

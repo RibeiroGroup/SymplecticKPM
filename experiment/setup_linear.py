@@ -7,11 +7,13 @@ import numpy as np
 import numba
 from scipy.sparse.linalg import eigs
 
-sys.path.append(os.getcwd() + '/core')
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+sys.path.append(os.path.join(REPO_ROOT, 'src', 'core'))
 
 import phonon as PHON
 import electromagnetic as EM
 import phonon_coupling as POL
+import kpm as KPM
 import constant as CONST
 
 parser = argparse.ArgumentParser(description = '''
@@ -21,23 +23,36 @@ parser = argparse.ArgumentParser(description = '''
 parser.add_argument('seed', type = int)
 parser.add_argument(
     '--min-phonon', type = int, default = 100, 
-    help = 'Minimum number of Phonon grid along the x (or y, depend on system_dim) direction'
+    help = 'Minimum number of Phonon grid along the x direction'
 )
 parser.add_argument(
     '--max-phonon', type = int, default = 2000, 
-    help = 'Maximum number of Phonon grid along the x (or y, depend on system_dim) direction'
+    help = 'Maximum number of Phonon grid along the x direction'
 )
 parser.add_argument(
     '--pace', type = int, default = 100, 
     help = 'Pacing Number of Phonon'
 )
+
 parser.add_argument(
-    '--off_res', '-o', type = float, default = 0, help = 'How much the cavity is off-resonant compared to the phonon mode?'
+        '--energy-disorder', type = float, default = 0,
+        help = 'Energy disorder in phonon. Percentage of the Rabi splitting.'
+        )
+parser.add_argument(
+        '--phonon-disp', type = float, default = None,
+        help = 'Dispersive phonon, Recommend value: 500e5-1500e5'
+        )
+parser.add_argument('--isotope', action = 'store_true')
+
+parser.add_argument(
+    '--off_res', type = float, default = 0, help = 'How much the cavity is off-resonant compared to the phonon mode?'
 )
 parser.add_argument(
     '--g', '-g', type = float, default = 0.25, help = 'Rabi splitting as multiplier of phonon frequency (400/cm)'
 )
 parser.add_argument('--LxScale', type = float, default = 0.5, help = 'scale parameter a for Lx = a * Lz * N_phonon')
+
+parser.add_argument('--output', '-o', type = str, help = 'Output folder')
 
 args = parser.parse_args()
 ##############################################
@@ -48,7 +63,16 @@ wM = 400 # 1/cm
 wM_ = CONST.convert_wavenumber(wM)
 
 # MgO reduced mass
-red_mass = 1.6e-26 / 9.109e-31
+mgo_redmass = lambda mmg: (mmg * 16 * 1.66054e-27 / (mmg + 16))  / 9.109e-31
+mean_red_mass = mgo_redmass(24 * 0.79 + 25 * 0.1 + 26 * 0.11)
+if args.isotope:
+    red_mass = {
+        mgo_redmass(24) : 0.79,
+        mgo_redmass(25) : 0.10,
+        mgo_redmass(26) : 0.11,
+    }
+else:
+    red_mass = mean_red_mass
 
 Lz = EM.calculate_cavity_length(wM + args.off_res)
 
@@ -80,11 +104,13 @@ for N_phonon in np.arange(args.min_phonon, args.max_phonon + args.pace, args.pac
     Ny = Nz = 1
 
     phonon = PHON.Phonon(
-        cavity_box = (Lx, Ly, Lz), a = a_x, Nx = N_phonon, Ny = Ny, Nz = Nz,
-        mass = red_mass, frequency = wM_, random_seed = args.seed
+        dimension = (Lx, Ly, Lz), a = a_x, Nx = N_phonon, Ny = Ny, Nz = Nz,
+        mass = red_mass, frequency = wM_, random_seed = args.seed,
+        energy_disorder = args.energy_disorder, 
+        disp = args.phonon_disp
     )
 
-    g = CONST.convert_wavenumber(wM * args.g) * np.sqrt(red_mass) / np.sqrt(N_phonon)
+    g = CONST.convert_wavenumber(wM * args.g) * np.sqrt(mean_red_mass) / np.sqrt(N_phonon)
 
     hessian_matrix = POL.construct_hessian_matrix(
         phonon = phonon, field = field, Omega_R = g
@@ -92,7 +118,7 @@ for N_phonon in np.arange(args.min_phonon, args.max_phonon + args.pace, args.pac
 
     np.linalg.cholesky(hessian_matrix())
 
-    mJKJK = -getJK(hessian_matrix()) @ getJK(hessian_matrix())
+    mJKJK = -KPM.getJK(hessian_matrix()) @ KPM.getJK(hessian_matrix())
     Emax2 = np.sqrt(eigs(mJKJK,1,return_eigenvectors = False)[0].real)
     print(Emax2)
 
@@ -110,10 +136,11 @@ for N_phonon in np.arange(args.min_phonon, args.max_phonon + args.pace, args.pac
         'phonon' : phonon,
         'field' : field,
         'Omega_R' : g,
-        'Emax' : Emax2
+        'Emax' : Emax2,
+
     }
 
-    pickle_out_path = f'experiment/linear_systems/pickle_jar/S{args.seed}_N{N_phonon}.pkl'
+    pickle_out_path = f'experiment/{args.output}/pickle_jar/S{args.seed}_N{N_phonon}.pkl'
     with open(pickle_out_path, 'wb') as handle:
         pickle.dump(system, handle)
 

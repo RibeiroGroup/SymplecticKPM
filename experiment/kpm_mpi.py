@@ -4,7 +4,8 @@ import argparse
 import sys, os
 
 import numpy as np
-sys.path.append(os.getcwd() + '/core')
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+sys.path.append(os.path.join(REPO_ROOT, 'src', 'core'))
 
 import phonon as PHON
 import electromagnetic as EM
@@ -16,7 +17,8 @@ import constant as CONST
 from mpi4py import MPI
 
 parser = argparse.ArgumentParser()
-parser.add_argument('seed', type = int)
+parser.add_argument('pkl_jar', type = str, help = 'Path to the pickle jar containing system pickle files')
+parser.add_argument('--seed','-s', type = int, help = 'Base random seed')
 parser.add_argument('--nthreads', type = int)
 parser.add_argument('--nvecs', type = int, required = True)
 parser.add_argument('--operator', '-op', action = 'store_true')
@@ -38,6 +40,10 @@ random_seed = int(rank_seed)
 
 ROOT = f'experiment/linear_systems/pickle_jar'
 OUT_ROOT = 'experiment/linear_systems/result_kpm_mpi'
+ROOT = args.pkl_jar
+
+if not os.path.isdir(ROOT):
+    raise FileNotFoundError(f'pickle jar directory not found: {ROOT}')
 
 # pickle_jar is the list of pkl file in ROOT
 def selection(f): 

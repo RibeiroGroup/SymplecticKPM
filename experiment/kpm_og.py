@@ -4,7 +4,8 @@ import argparse
 import sys, os
 
 import numpy as np
-sys.path.append(os.getcwd() + '/core')
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+sys.path.append(os.path.join(REPO_ROOT, 'src', 'core'))
 
 import phonon as PHON
 import electromagnetic as EM
