@@ -137,7 +137,9 @@ for N_phonon in np.arange(args.min_phonon, args.max_phonon + args.pace, args.pac
         'field' : field,
         'Omega_R' : g,
         'Emax' : Emax2,
-
+        'disp' : args.phonon_disp,
+        'energy_diorder' : args.energy_disorder,
+        'isotope' : args.isotope
     }
 
     pickle_out_path = f'experiment/{args.output}/pickle_jar/S{args.seed}_N{N_phonon}.pkl'
