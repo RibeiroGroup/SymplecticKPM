@@ -1,16 +1,3 @@
-"""
-This is a script for generating a 1D linear phonon chain and a multimode optical cavity.
-Usage example:
-
-+ Generating a order linear phonon chain
-python setup_linear.py 1 --min-phonon 1000 --max-phonon 5001 --pace 200 --output linear_systems
-
-+ Generating a disordered linear phonon chain
-python setup_linear.py 1 --min-phonon 1000 --max-phonon 1001 --pace 100 --output disordered_linear0 --energy-disorder 0.1 --isotope
-python setup_linear.py 1 --min-phonon 1000 --max-phonon 1001 --pace 100 --output disordered_linear1 --energy-disorder 0.1 --phonon-disp 5e7 --isotope
-python setup_linear.py 1 --min-phonon 1000 --max-phonon 1001 --pace 100 --output disordered_linear3 --energy-disorder 0.1 --phonon-disp 15e7 --isotope
-"""
-
 import time
 import pickle
 import argparse
@@ -89,10 +76,6 @@ else:
 
 Lz = EM.calculate_cavity_length(wM + args.off_res)
 
-PICKLE_FOLDER = f'experiment/{args.output}/pickle_jar/'
-if not os.path.isdir(PICKLE_FOLDER):
-    os.makedirs(PICKLE_FOLDER, exist_ok = True)
-
 for N_phonon in np.arange(args.min_phonon, args.max_phonon + args.pace, args.pace):
     # Length of the cavity along x and y direction
     # The length of the cavity along these directions are 
@@ -159,7 +142,7 @@ for N_phonon in np.arange(args.min_phonon, args.max_phonon + args.pace, args.pac
         'isotope' : args.isotope
     }
 
-    pickle_out_path = PICKLE_FOLDER + f'S{args.seed}_N{N_phonon}.pkl'
+    pickle_out_path = f'experiment/{args.output}/pickle_jar/S{args.seed}_N{N_phonon}.pkl'
     with open(pickle_out_path, 'wb') as handle:
         pickle.dump(system, handle)
 
