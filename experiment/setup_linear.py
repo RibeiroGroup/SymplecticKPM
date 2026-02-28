@@ -21,17 +21,11 @@ parser = argparse.ArgumentParser(description = '''
     ''')
 
 parser.add_argument('seed', type = int)
+
 parser.add_argument(
-    '--min-phonon', type = int, default = 100, 
-    help = 'Minimum number of Phonon grid along the x direction'
-)
-parser.add_argument(
-    '--max-phonon', type = int, default = 2000, 
-    help = 'Maximum number of Phonon grid along the x direction'
-)
-parser.add_argument(
-    '--pace', type = int, default = 100, 
-    help = 'Pacing Number of Phonon'
+    '--phonon-range', type = int, nargs = 3, metavar = ('MIN', 'MAX', 'PACE'),
+    default = [100, 2000, 100],
+    help = 'Three values: minimum, maximum, and pacing number of phonon grid along x direction'
 )
 
 parser.add_argument(
@@ -45,14 +39,19 @@ parser.add_argument(
 parser.add_argument('--isotope', action = 'store_true')
 
 parser.add_argument(
-    '--off_res', type = float, default = 0, help = 'How much the cavity is off-resonant compared to the phonon mode?'
+    '--off-res', type = float, default = 0, help = 'How much the cavity is off-resonant compared to the phonon mode?'
 )
+
 parser.add_argument(
     '--g', '-g', type = float, default = 0.25, help = 'Rabi splitting as multiplier of phonon frequency (400/cm)'
 )
 parser.add_argument('--LxScale', type = float, default = 0.5, help = 'scale parameter a for Lx = a * Lz * N_phonon')
 
 parser.add_argument('--output', '-o', type = str, help = 'Output folder')
+
+parser.add_argument('--photon-dim', type = str)
+
+parser.add_argumnet('--max-wf', type= float)
 
 args = parser.parse_args()
 ##############################################
@@ -76,7 +75,8 @@ else:
 
 Lz = EM.calculate_cavity_length(wM + args.off_res)
 
-for N_phonon in np.arange(args.min_phonon, args.max_phonon + args.pace, args.pace):
+min_phonon, max_phonon, pace = args.phonon_range
+for N_phonon in np.arange(min_phonon, max_phonon + pace, pace):
     # Length of the cavity along x and y direction
     # The length of the cavity along these directions are 
     # taken as ratio with the Lz cavity length
@@ -89,7 +89,10 @@ for N_phonon in np.arange(args.min_phonon, args.max_phonon + args.pace, args.pac
 
     field = EM.OpticalCavity(Lx = Lx, Ly = Ly, Lz = Lz)
 
-    kvector = np.array([[i,0,1] for i in range(N_phonon // 2)])
+    if args.photon_dim == 1:
+        kvector = np.array([[i,0,1] for i in range(N_phonon // 2)])
+    elif args.photon_dim == 3:
+        kvector = EM.generate_all_kvector(field, max_frequency = args.max_wf)
 
     print('There are a total of ',len(kvector), ' k-vectors.')
 
