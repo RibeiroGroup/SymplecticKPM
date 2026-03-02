@@ -1,75 +1,92 @@
 import time
 import pickle
 import argparse
-import sys, os
+import os
+import sys
 
 import numpy as np
+from mpi4py import MPI
+
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 sys.path.append(os.path.join(REPO_ROOT, 'src', 'core'))
 
-import phonon as PHON
-import electromagnetic as EM
 import kpm2 as KPM
 import phonon_coupling as POL
-import symplectic as SYM
-import constant as CONST
-
-from mpi4py import MPI
 
 parser = argparse.ArgumentParser()
-parser.add_argument('pkl_jar', type = str, help = 'Path to the pickle jar containing system pickle files')
-parser.add_argument('--seed','-s', type = int, help = 'Base random seed')
-parser.add_argument('--nthreads', type = int)
-parser.add_argument('--nvecs', type = int, required = True)
-parser.add_argument('--operator', '-op', action = 'store_true')
-parser.add_argument('--system-seed', type = str, default = None)
+parser.add_argument('pkl_jar',
+    type = str,
+    help = 'Path relative to experiment/, e.g. linear_1Dfield/pickle_jar'
+)
+parser.add_argument('--file-name', type = str, default = None, help = 'Specific .pkl file in pickle_jar to process')
+parser.add_argument('--seed', '-s', type = int, required = True, help = 'Random seed')
+parser.add_argument('--nvecs', type = int, default = 1)
+parser.add_argument('--moment', type = str, default = 500)
+parser.add_argument('--grid-size', type = str, default = 2000)
+parser.add_argument('--operator', action = 'store_true')
 
 args = parser.parse_args()
 
-# initializing MPI
+## MPI setup
 comm = MPI.COMM_WORLD
 rank = comm.Get_rank()
 size = comm.Get_size()
 
-# deterministic, different per rank, reproducible per args.seed
-seed_seq = np.random.SeedSequence(args.seed)
+# Fixed defaults (single-argument script)
+seed = args.seed
+nvecs = args.nvecs
+max_moment = args.moment
+grid_size = args.grid_size
+
+# Deterministic per-rank seed
+seed_seq = np.random.SeedSequence(seed)
 rank_seed = seed_seq.spawn(size)[rank].generate_state(1)[0]
 random_seed = int(rank_seed)
 
-#
-
-ROOT = f'experiment/linear_systems/pickle_jar'
-OUT_ROOT = 'experiment/linear_systems/result_kpm_mpi'
+# Get the path to the pickle_jar
 ROOT = args.pkl_jar
+if not os.path.isabs(ROOT):
+    ROOT = os.path.join(REPO_ROOT, 'experiment', ROOT)
+ROOT = os.path.normpath(ROOT)
 
 if not os.path.isdir(ROOT):
     raise FileNotFoundError(f'pickle jar directory not found: {ROOT}')
 
-# pickle_jar is the list of pkl file in ROOT
-def selection(f): 
-    end = f.endswith('.pkl')
-    start = True
+def get_pickle_paths(root):
+    if args.file_name is not None:
+        pickle_path = os.path.join(root, args.file_name)
+        if os.path.isfile(pickle_path):
+            return [pickle_path]
+        return []
 
-    if args.system_seed is not None:
-        start = f.startswith(f'S{args.system_seed}_')
+    return sorted([
+        os.path.join(root, f)
+        for f in os.listdir(root)
+        if f.endswith('.pkl') and os.path.isfile(os.path.join(root, f))
+    ])
 
-    return (start and end and os.path.isfile(os.path.join(ROOT, f)))
+pickle_jar = get_pickle_paths(ROOT)
 
-pickle_jar = sorted([
-    os.path.join(ROOT, f)
-    for f in os.listdir(ROOT)
-    if selection(f)
-])
+# Accept either "<name>/pickle_jar" or just "<name>".
+if not pickle_jar:
+    nested_pickle_jar = os.path.join(ROOT, 'pickle_jar')
+    if os.path.isdir(nested_pickle_jar):
+        ROOT = nested_pickle_jar
+        pickle_jar = get_pickle_paths(ROOT)
 
+if not pickle_jar:
+    raise FileNotFoundError(f'No .pkl files found in: {ROOT}')
+
+OUT_ROOT = os.path.join(os.path.dirname(ROOT), 'result_kpm_mpi')
 os.makedirs(OUT_ROOT, exist_ok = True)
 
-for pickle_path in pickle_jar:
+print(pickle_jar)
 
-    name = (pickle_path.split('/')[-1]).split('.')[0]
+for pickle_path in pickle_jar:
+    name = os.path.splitext(os.path.basename(pickle_path))[0]
     print("Initiating system ", name)
 
-    result_pickled = f'{OUT_ROOT}/{name}_{args.seed}.pkl'
-
+    result_pickled = os.path.join(OUT_ROOT, f'{name}_{seed}.pkl')
     if os.path.isfile(result_pickled):
         print('Found pickle file, skip!')
         continue
@@ -79,55 +96,49 @@ for pickle_path in pickle_jar:
 
     if args.operator:
         hessian = POL.PhononPolaritonHessianOperator(
-            phonon = system['phonon'], 
+            phonon = system['phonon'],
             field = system['field'],
-            Omega_R = system['Omega_R'],
-            nthreads = args.nthreads
-            )
+            Omega_R = system['Omega_R']
+        )
     else:
         hessian = POL.construct_hessian_matrix(
-            phonon = system['phonon'], 
+            phonon = system['phonon'],
             field = system['field'],
             Omega_R = system['Omega_R'],
-            )
+        )
 
     Pi = KPM.PhotonProjector(
         photon_indices = hessian.photon_indices,
         K_dim = hessian.N * 2
-        )
+    )
 
     kpm = KPM.KPM(
-        K_operator = hessian, 
-        K_dim = hessian.N * 2 ,
+        K_operator = hessian,
+        K_dim = hessian.N * 2,
         Pi_operator = Pi,
         Emax = system['Emax']
     )
 
-    # The random seed will depend on the rank of the job 
-    N_phonon = len(system['phonon'].sites)
-    N_photon = len(system['field'].k_vector) * 2
-
     start = time.time()
-
-    # get_moment will return an 1D array with len of max_moment
-    moment_local = kpm.get_moment(random_seed, max_moment = 500, nvecs = args.nvecs)
+    moment_local = kpm.get_moment(random_seed, max_moment = max_moment, nvecs = nvecs)
     moment_sum = comm.allreduce(moment_local, op = MPI.SUM)
     moment_avg = moment_sum / size
-
-    print('runtime ', time.time() - start)
+    runtime = time.time() - start
+    print('runtime ', runtime)
 
     if rank == 0:
-
-        kpm_result = kpm.construct_approximator(
-            moment_avg, 2000
-            )
+        kpm_result = KPM.construct_approximator(
+            moment = moment_avg,
+            grid_size = grid_size,
+            Hw_scalar = kpm.Hw_scalar,
+            Emax = kpm.Emax
+        )
 
         result = {
             'kpm_result' : kpm_result,
-            'runtime' : time.time() - start
+            'runtime' : runtime
         }
 
         print('Done, writing pickle file.')
-
-        with open(result_pickled,'wb') as handle:
+        with open(result_pickled, 'wb') as handle:
             pickle.dump(result, handle)

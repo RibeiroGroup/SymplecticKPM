@@ -270,24 +270,52 @@ class PhononPolaritonHessianMatrix:
     N :                 int
     phonon_indices:     np.ndarray
     photon_indices:     np.ndarray
-    diagonal :          np.ndarray
+    phonon_hessian_block: np.ndarray
+    photon_hessian_block: np.ndarray
     nn_block :          np.ndarray
     dse_block :         np.ndarray
     p_phi_block :       np.ndarray
     q_phi_block :       np.ndarray
 
+    @property
+    def diagonal(self):
+        return np.hstack([
+            np.diag(self.phonon_hessian_block),
+            np.diag(self.photon_hessian_block)
+        ])
+
     def __call__(self, omit_dse = False, omit_nn = False):
 
         n = self.N_phonon + self.N_photon
-        Hess = np.zeros((2 * n, 2 * n))
+        Hess = np.zeros((2 * n, 2 * n), dtype = np.float64)
 
-        np.fill_diagonal(Hess, self.diagonal)
+        # Fill the matter blocks directly from the phonon Hessian.
+        # Phonon Hessian ordering: [q_1..q_N, p_1..p_N].
+        q_slice = slice(0, self.N_phonon)
+        photon_q_slice = slice(self.N_phonon, n)
+
+        p_slice = slice(n, n + self.N_phonon)
+        photon_p_slice = slice(n + self.N_phonon, 2 * n)
+
+        q_block = self.phonon_hessian_block[: self.N_phonon, : self.N_phonon].copy()
+        qp_block = self.phonon_hessian_block[: self.N_phonon, self.N_phonon : ]
+        pq_block = self.phonon_hessian_block[self.N_phonon : , : self.N_phonon]
+        p_block = self.phonon_hessian_block[self.N_phonon : , self.N_phonon : ]
+
+        if omit_nn and self.nn_block is not None:
+            q_block -= self.nn_block
+
+        Hess[q_slice, q_slice] = q_block
+        Hess[q_slice, p_slice] = qp_block
+        Hess[p_slice, q_slice] = pq_block
+        Hess[p_slice, p_slice] = p_block
+        Hess[photon_q_slice, photon_q_slice] = self.photon_hessian_block[: self.N_photon, : self.N_photon]
+        Hess[photon_q_slice, photon_p_slice] = self.photon_hessian_block[: self.N_photon, self.N_photon : ]
+        Hess[photon_p_slice, photon_q_slice] = self.photon_hessian_block[self.N_photon : , : self.N_photon]
+        Hess[photon_p_slice, photon_p_slice] = self.photon_hessian_block[self.N_photon : , self.N_photon : ]
 
         if not omit_dse:
             Hess[: self.N_phonon, : self.N_phonon] += self.dse_block
-
-        if self.nn_block is not None and not omit_nn:
-            Hess[: self.N_phonon, : self.N_phonon] += self.nn_block
 
         Hess[: self.N_phonon, self.N_phonon : self.N_phonon + self.N_photon] = self.q_phi_block.T
         Hess[self.N_phonon : self.N_phonon + self.N_photon, : self.N_phonon] = self.q_phi_block
@@ -302,10 +330,10 @@ class PhononPolaritonHessianMatrix:
 
     def vecdot(self, vec):
         K = self.__call__()
-        return K @ vec.T
+        return vec @ K.T
 
 def construct_hessian_matrix(
-        phonon, field, Omega_R, alpha = 0
+        phonon, field, Omega_R
         ):
 
     #===== INITIALIZATION =====
@@ -314,7 +342,12 @@ def construct_hessian_matrix(
 
     wC = np.tile(field.omega, 2)
 
-    wM = phonon.wM
+    # Ensure phonon Hessian is available and use its matter block directly.
+    if phonon.hessian_matrix is None:
+        phonon.construct_hessian_matrix()
+    phonon_hessian_block = phonon.hessian_matrix
+    if phonon_hessian_block.shape != (2 * N_phonon, 2 * N_phonon):
+        raise ValueError("phonon.hessian_matrix has unexpected shape")
 
     #===== CALCULATING f_kl(R) - SPATIAL PROFILE OF THE FIELD =====
     R = phonon.sites
@@ -325,13 +358,11 @@ def construct_hessian_matrix(
     # now, the array of all mode function has shape [2K, N ,3]
     mode_func = np.vstack([fte, ftm])
 
-    #===== FORMING THE DIAGONAL OF THE HESSIAN MATRIX =====
-    diagonal = np.hstack([
-        phonon.M * wM**2,
-        wC**2,
-        1.0 / phonon.M,
-        [1] * len(field.omega) * 2
-        ])
+    # Photon Hessian is block-diagonal in canonical coordinates.
+    photon_hessian_block = np.block([
+        [np.diag(wC**2), np.zeros((N_photon, N_photon))],
+        [np.zeros((N_photon, N_photon)), np.eye(N_photon)]
+    ])
 
     phonon_indices = np.arange(0, N_phonon)
     # Indices for photon-position block in the first half of the Hessian.
@@ -355,51 +386,15 @@ def construct_hessian_matrix(
 
     p_phi_block = Omega_R * np.real(fk_dot_u)
 
-    #q_phi_block += q_phi_block * np.random.normal(size = (N_photon, N_phonon)) * coupling_disorder
-    #p_phi_block += p_phi_block * np.random.normal(size = (N_photon, N_phonon)) * coupling_disorder
+    # Nearest-neighbor contribution inferred from the phonon Hessian q-block.
+    # This allows omit_nn=True to remove dispersive terms while using the
+    # phonon-provided Hessian block by default.
+    q_from_phonon = phonon_hessian_block[:N_phonon, :N_phonon]
+    q_onsite = np.diag(phonon.M * phonon.wM**2)
+    nn_block = q_from_phonon - q_onsite
 
-    if alpha > 0:
-        # ===== CALCULATING DISPERSIVE/NEAREST NEIGHBOR BLOCK =====
-        Lambda = alpha * phonon.M * phonon.wM**2
-
-        nn_block = np.zeros((N_phonon, N_phonon))
-
-        idx_lattice = np.arange(N_phonon).reshape(phonon.Nx, phonon.Ny, phonon.Nz) 
-
-        nn_pairs_x = []
-        nn_pairs_y = []
-        nn_pairs_z = []
-
-        for z in range(phonon.Nz):
-            idx_slice = idx_lattice[:,:,z]
-
-            nn_pairs_x += list(zip(idx_slice[:-1,:].flatten(), idx_slice[1:,:].flatten()))
-            nn_pairs_y += list(zip(idx_slice[:,:-1].flatten(), idx_slice[:,1:].flatten()))
-
-        for y in range(phonon.Ny):
-            idx_slice = idx_lattice[:,y,:]
-
-            nn_pairs_z += list(zip(idx_slice[:,:-1].flatten(), idx_slice[:,1:].flatten()))
-
-        print('Number of nearest-neighbor pairs: ' + str(len(nn_pairs_x) + len(nn_pairs_y) + len(nn_pairs_z)))
-
-        nn_pairs = nn_pairs_x + nn_pairs_y + nn_pairs_z
-
-        for pair in nn_pairs:
-
-            phi1, phi2 = pair
-
-            nn_block[phi1, phi2] -= 2 * Lambda / phonon.a**2
-
-            nn_block[phi2, phi1] -= 2 * Lambda / phonon.a**2
-
-            nn_block[phi1, phi1] += Lambda / phonon.a**2
-
-            nn_block[phi2, phi2] += Lambda / phonon.a**2
-        
-    else:
+    if np.allclose(nn_block, 0):
         nn_block = None
-        # ===========
 
     return PhononPolaritonHessianMatrix(
             N_phonon = N_phonon, 
@@ -407,7 +402,8 @@ def construct_hessian_matrix(
             N = N_phonon + N_photon,
             photon_indices = photon_indices,
             phonon_indices = phonon_indices,
-            diagonal = diagonal,
+            phonon_hessian_block = phonon_hessian_block,
+            photon_hessian_block = photon_hessian_block,
             dse_block = dse_block,
             p_phi_block = p_phi_block,
             q_phi_block = q_phi_block,

@@ -1,3 +1,8 @@
+"""
+Script for setting up a system of phonon in a cavity
+Usage:
+python experiment/setup_linear.py 1 
+"""
 import time
 import pickle
 import argparse
@@ -24,7 +29,7 @@ parser.add_argument('seed', type = int)
 
 parser.add_argument(
     '--phonon-range', type = int, nargs = 3, metavar = ('MIN', 'MAX', 'PACE'),
-    default = [100, 2000, 100],
+    default = [1000, 2000, 500],
     help = 'Three values: minimum, maximum, and pacing number of phonon grid along x direction'
 )
 
@@ -49,9 +54,10 @@ parser.add_argument('--LxScale', type = float, default = 0.5, help = 'scale para
 
 parser.add_argument('--output', '-o', type = str, help = 'Output folder')
 
-parser.add_argument('--photon-dim', type = str)
+parser.add_argument('--photon-dim', type = int, default = 1)
 
-parser.add_argumnet('--max-wf', type= float)
+parser.add_argument('--max-wf', type= float, default = 1000)
+parser.add_argument('--min-wf', type= float, default = 0)
 
 args = parser.parse_args()
 ##############################################
@@ -92,11 +98,15 @@ for N_phonon in np.arange(min_phonon, max_phonon + pace, pace):
     if args.photon_dim == 1:
         kvector = np.array([[i,0,1] for i in range(N_phonon // 2)])
     elif args.photon_dim == 3:
-        kvector = EM.generate_all_kvector(field, max_frequency = args.max_wf)
+        kvector = EM.generate_all_kvector(field, max_frequency = args.max_wf, min_frequency = args.min_wf)
+    else:
+        raise Exception
 
     print('There are a total of ',len(kvector), ' k-vectors.')
 
     field.calculate_kvector(kvector, update = True)
+    if len(kvector) >= 5000:
+        raise Exception
 
     ###############################
     # PHONON GRID INITIALIZATION ##
@@ -131,6 +141,7 @@ for N_phonon in np.arange(min_phonon, max_phonon + pace, pace):
     print('Minimum cavity frequency: ', np.min(w_field))
     print('Maximum cavity frequency: ', np.max(w_field))
     print('Number of photonic modes: ', len(w_field))
+    print(field.box_dim)
 
     print('----- PHONON        -----')
     print('Number of Phonon grid point', len(phonon.sites))
@@ -146,6 +157,8 @@ for N_phonon in np.arange(min_phonon, max_phonon + pace, pace):
     }
 
     pickle_out_path = f'experiment/{args.output}/pickle_jar/S{args.seed}_N{N_phonon}.pkl'
+    os.makedirs(os.path.dirname(pickle_out_path), exist_ok = True)
+
     with open(pickle_out_path, 'wb') as handle:
         pickle.dump(system, handle)
 

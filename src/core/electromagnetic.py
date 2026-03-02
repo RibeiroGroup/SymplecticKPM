@@ -1,6 +1,7 @@
 import copy
 import numpy as np
 import itertools
+from dataclasses import dataclass
 
 import constant as CONST
 
@@ -241,48 +242,41 @@ def generate_all_kvector(cavity, max_frequency, min_frequency = 0):
 
     return k_vec_int
     
-################################
-### FOR TESTING PURPOSE ONLY ### 
-################################
+@dataclass
+class EMHessianOperator:
 
-def cavity_single_mode_function(k, R):
-    assert k.shape[0] == 3 and len(k.shape) == 1
-    assert R.shape[0] == 3 and len(R.shape) == 1
+    frequencies :   np.ndarray 
+    N_photon :      int
 
-    # let q be the vector [k[0], k[1], 0]
-    q = np.concatenate([k[0:2], [0]])
+    def vecdot(self, vec):
+        """
+        Accept vec with shape:
+        - (2 * N_photon,)
+        - (n_vectors, 2 * N_photon)
+        """
+        vec = np.asarray(vec)
+        expected_dim = 2 * self.N_photon
 
-    # calculating norm of k vector & q; and the z component of k
-    k_norm = np.sqrt(np.dot(k,k))
-    q_norm = np.sqrt(np.dot(q,q))
-    kz = k[2]
+        if vec.ndim not in (1, 2):
+            raise ValueError("vec must be 1D or 2D")
+        if vec.shape[-1] != expected_dim:
+            raise ValueError(f"last dimension of vec must be {expected_dim}")
 
-    qk = (q_norm / k_norm)
-    zk = (kz / k_norm)    
+        hess = np.hstack([
+            self.frequencies ** 2, 
+            np.ones(self.N_photon)
+            ])
+        return hess * vec
 
-    nz = np.array([0,0,1])
-
-    # nq is unit vector of the in-plane wavevector
-    # eta is the polarization of the TE mode, e.g. n_q x n_z
-    if q_norm == 0:
-        nq = np.array([1,0,0])
-        eta = np.array([0,1,0])
-
+def generate_hessian(optical_cavity : OpticalCavity, return_operator = False):
+    wC = np.tile(optical_cavity.omega, 2)
+    N_photon = len(optical_cavity.k_vector_int) * 2
+    if return_operator:
+        return EMHessianOperator(frequencies = wC, N_photon = N_photon)
     else:
-        nq = q / q_norm
-        eta = np.array([q[1], -q[0], 0]) / q_norm
+        photon_hessian = np.block([
+            [np.diag(wC**2), np.zeros((N_photon, N_photon))],
+            [np.zeros((N_photon, N_photon)), np.eye(N_photon)]
+        ])
+        return photon_hessian
 
-        if k[2] == 0:
-            qk /= np.sqrt(2)
-            zk /= np.sqrt(2)
-
-    kz_dotz = R[-1] * k[-1]
-
-    q_dotR = np.sum(q * R)
-
-    fte = np.exp(1j * q_dotR) * np.sin(kz_dotz) * eta
-
-    ftm = np.exp(1j * q_dotR) * (qk * np.cos(kz_dotz) * nz - 1j * zk * np.sin(kz_dotz) * nq)
-
-    return fte, ftm
-            
