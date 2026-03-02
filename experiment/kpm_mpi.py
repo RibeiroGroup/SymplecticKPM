@@ -21,8 +21,9 @@ parser.add_argument('pkl_jar',
 parser.add_argument('--file-name', type = str, default = None, help = 'Specific .pkl file in pickle_jar to process')
 parser.add_argument('--seed', '-s', type = int, required = True, help = 'Random seed')
 parser.add_argument('--nvecs', type = int, default = 1)
-parser.add_argument('--moment', type = str, default = 500)
-parser.add_argument('--grid-size', type = str, default = 2000)
+parser.add_argument('--moment', type = int, default = 500)
+parser.add_argument('--grid-size', type = int, default = 2000)
+parser.add_argument('--nthreads', type = int, default = 1)
 parser.add_argument('--operator', action = 'store_true')
 
 args = parser.parse_args()
@@ -87,7 +88,9 @@ for pickle_path in pickle_jar:
     print("Initiating system ", name)
 
     result_pickled = os.path.join(OUT_ROOT, f'{name}_{seed}.pkl')
-    if os.path.isfile(result_pickled):
+    # Keep all ranks in the same branch before collective MPI calls.
+    result_exists = comm.bcast(os.path.isfile(result_pickled) if rank == 0 else None, root = 0)
+    if result_exists:
         print('Found pickle file, skip!')
         continue
 
@@ -98,7 +101,8 @@ for pickle_path in pickle_jar:
         hessian = POL.PhononPolaritonHessianOperator(
             phonon = system['phonon'],
             field = system['field'],
-            Omega_R = system['Omega_R']
+            Omega_R = system['Omega_R'],
+            nthreads = args.nthreads
         )
     else:
         hessian = POL.construct_hessian_matrix(
