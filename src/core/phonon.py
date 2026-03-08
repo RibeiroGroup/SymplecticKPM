@@ -184,103 +184,6 @@ class Phonon:
     def __len__(self):
         return len(self.sites)
 
-    def sample_point_in_grid(self):
-
-        random_deviation = np.hstack([
-            np.random.uniform(0, self.a, size = (self.N_phonon,1)),
-            np.random.uniform(0, self.a, size = (self.N_phonon,1)),
-            np.random.uniform(0, self.a, size = (self.N_phonon,1))
-            ])
-
-        return self.sites + random_deviation
-
-    def construct_hessian_matrix(self):
-        """
-        Construct the Hessian matrix for the Phonon, e.g. matrix K such that:
-            K_ij = \partial^2 H / (\partial X_i \partial X_j)
-        for X is the array of canonical variable p, q:  
-            (q_1, q_2, ..., q_N, p_1, p_2, ..., p_N)
-        For dispersive / nearest neighbor terms
-            L * (\phi_{i+1} - \phi_{i})^2 / (2a) 
-            = L * (\phi_{i+1}^2 / 2a + \phi_{i}^2 / 2a - \phi_{i+1} \phi_i / a)
-        the diagonal term:
-            NN_{i,i} = L / a 
-        and the off-diagonal term
-            NN_{i, i+1} = -L / a
-        """
-
-        p_block = np.diag(1.0 / self.M)
-
-        q_block = np.diag(self.M * self.wM**2)
-
-        if self.dispersive:
-
-            # adding the nearest neighbor interaction block
-
-            nn_block = np.zeros((self.N_phonon, self.N_phonon), dtype = np.float64)
-
-            # use a scalar nearest-neighbor prefactor (uniform lattice coupling).
-            lambda_nn = self.Gamma
-
-            for phi1, phi2 in self.nn_pairs:
-
-                nn_block[phi1, phi2] -= lambda_nn / self.a**2
-                nn_block[phi2, phi1] -= lambda_nn / self.a**2
-
-                # double because this is the diagonal term
-                nn_block[phi1, phi1] += lambda_nn / self.a**2
-                nn_block[phi2, phi2] += lambda_nn / self.a**2
-
-            q_block += nn_block
-
-        z_block = np.zeros((self.N_phonon, self.N_phonon), dtype = np.float64)
-
-        self.hessian_matrix = np.block([
-            [q_block, z_block],
-            [z_block, p_block]
-            ])
-
-    def hessian_vecdot(self, vector):
-
-        hessian_dim = 2 * self.N_phonon
-        vector = np.asarray(vector)
-
-        if vector.ndim not in (1, 2):
-            raise ValueError("vector must be 1D or 2D with shape (n_vectors, hessian_dim)")
-        if vector.shape[-1] != hessian_dim:
-            raise ValueError(f"last dimension of vector must be {hessian_dim}")
-
-        p_block = 1.0 / self.M
-        q_block = self.M * self.wM**2
-        hess_diag = np.hstack([q_block, p_block])
-
-        result = hess_diag * vector
-
-        if self.dispersive:
-            if vector.ndim == 1:
-                result += _nn_vecdot(vector, self.nn_pairs, values = self.Gamma / self.a**2)
-            else:
-                result += _nn_vecdot_batch(vector, self.nn_pairs, values = self.Gamma / self.a**2)
-
-        return result
-
-    def vecdot(self, vector):
-
-        vector = np.asarray(vector)
-        hessian_dim = 2 * self.N_phonon
-        if vector.ndim not in (1, 2):
-            raise ValueError("vector must be 1D or 2D with shape (n_vectors, hessian_dim)")
-        if vector.shape[-1] != hessian_dim:
-            raise ValueError(f"last dimension of vector must be {hessian_dim}")
-
-        if self.hessian_matrix is not None:
-            if vector.ndim == 1:
-                return self.hessian_matrix @ vector
-            return vector @ self.hessian_matrix.T
-
-        else:
-            return self.hessian_vecdot(vector)
-
     def _J(self, vec):
         """
         Apply the matrix J with form
@@ -291,38 +194,84 @@ class Phonon:
         half_dim = len(self)
         return np.hstack([vec[:, half_dim:], -vec[:, :half_dim]])
 
-    def power_iteration(
-        self, vec, max_iter = 100, tol = 1e-5
-        ):
-        """
-        Using of the power iteration to search the largest eigenvalue
-        of the operator.
-        """
-        assert len(vec.shape) == 1 and len(vec) == self.N * 2
+    def generate_hessian(self, return_operator = False):
 
-        b_curr = vec[np.newaxis,:]
+        return generate_hessian(self, return_operator = return_operator)
 
-        eigenvalues = []
-        lamb_prev = 100
-
-        for i in range(max_iter):
-            Ab = -self._J(self.vecdot(self._J(self.vecdot(b_curr))))
-
-            b_next = Ab / np.linalg.norm(Ab[0])
-
-            lamb = b_next[0].T @ Ab[0] / np.linalg.norm(b_next[0])
-            lamb = np.sqrt(lamb)
-
-            eigenvalues.append(lamb)
-
-            if abs(lamb - lamb_prev) <= tol:
-                break
-
-            b_curr = b_next
-            lamb_prev = lamb
-
-        return eigenvalues[-1]
             
+@dataclass
+class HessianOperator:
+
+    masses : np.ndarray
+    frequencies : np.ndarray
+    N_phonon : int
+    nn_pairs : tuple = ()
+    nn_value : float = 0.0
+
+    def vecdot(self, vec):
+        """
+        Accept vec with shape:
+        - (2 * N_phonon,)
+        - (n_vectors, 2 * N_phonon)
+        """
+        vec = np.asarray(vec)
+        expected_dim = 2 * self.N_phonon
+
+        if vec.ndim not in (1, 2):
+            raise ValueError("vec must be 1D or 2D")
+        if vec.shape[-1] != expected_dim:
+            raise ValueError(f"last dimension of vec must be {expected_dim}")
+
+        hess = np.hstack([
+            self.masses * self.frequencies ** 2,
+            1.0 / self.masses
+        ])
+        result = hess * vec
+
+        if self.nn_value == 0.0 or len(self.nn_pairs) == 0:
+            return result
+
+        if vec.ndim == 1:
+            result += _nn_vecdot(vec, self.nn_pairs, values = self.nn_value)
+        else:
+            result += _nn_vecdot_batch(vec, self.nn_pairs, values = self.nn_value)
+
+        return result
+
+def generate_hessian(phonon : Phonon, return_operator = False):
+    N_phonon = phonon.N_phonon
+
+    nn_pairs = tuple(phonon.nn_pairs) if phonon.dispersive else ()
+    nn_value = phonon.Gamma / phonon.a**2 if phonon.dispersive else 0.0
+
+    if return_operator:
+        return HessianOperator(
+            masses = phonon.M,
+            frequencies = phonon.wM,
+            N_phonon = N_phonon,
+            nn_pairs = nn_pairs,
+            nn_value = nn_value
+        )
+
+    p_block = np.diag(1.0 / phonon.M)
+    q_block = np.diag(phonon.M * phonon.wM**2)
+
+    if phonon.dispersive:
+        nn_block = np.zeros((N_phonon, N_phonon), dtype = np.float64)
+        for idx1, idx2 in phonon.nn_pairs:
+            nn_block[idx1, idx2] -= nn_value
+            nn_block[idx2, idx1] -= nn_value
+            nn_block[idx1, idx1] += nn_value
+            nn_block[idx2, idx2] += nn_value
+        q_block += nn_block
+
+    z_block = np.zeros((N_phonon, N_phonon), dtype = np.float64)
+    return np.block([
+        [q_block, z_block],
+        [z_block, p_block]
+    ])
+
+
 @nb.njit(cache = True)
 def _nn_vecdot(vector, nn_pairs, values):
 
@@ -352,5 +301,3 @@ def _nn_vecdot_batch(vectors, nn_pairs, values):
         return_vec[:, idx2] += values * vectors[:, idx2]
 
     return return_vec
-
-

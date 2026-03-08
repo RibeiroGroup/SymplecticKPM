@@ -225,6 +225,11 @@ def get_mode_content(hessian, S):
     return part
 
 def get_photon_content(hessian, S):
+    """
+    Return the matrix of mode content where element ij is 
+    the participation of the j-th original mode in the 
+    i-th new normal mode 
+    """
 
     mode_content = get_mode_content(hessian, S)
 

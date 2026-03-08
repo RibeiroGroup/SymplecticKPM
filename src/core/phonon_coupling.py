@@ -41,6 +41,22 @@ class PhononPolaritonHessianOperator:
         self.phonon = phonon
         self.field = field
 
+        # Support both legacy objects exposing `.vecdot` directly and the
+        # newer `generate_hessian(return_operator=True)` API.
+        if hasattr(self.phonon, "vecdot"):
+            self._phonon_hessian = self.phonon
+        elif hasattr(self.phonon, "generate_hessian"):
+            self._phonon_hessian = self.phonon.generate_hessian(return_operator = True)
+        else:
+            raise AttributeError("phonon object must provide vecdot() or generate_hessian(return_operator=True)")
+
+        if hasattr(self.field, "vecdot"):
+            self._field_hessian = self.field
+        elif hasattr(self.field, "generate_hessian"):
+            self._field_hessian = self.field.generate_hessian(return_operator = True)
+        else:
+            raise AttributeError("field object must provide vecdot() or generate_hessian(return_operator=True)")
+
         # Number of phonon modes
         self.N1 = self.phonon.N_phonon
         # Number of EM modes (half of which is the number of k-vectors)
@@ -73,7 +89,7 @@ class PhononPolaritonHessianOperator:
         # (q, p) blocks, which also preserves any phonon-side options
         # such as dispersive nearest-neighbor contributions.
         phonon_vec = np.hstack([vec1, vec3])
-        phonon_w = self.phonon.vecdot(phonon_vec)
+        phonon_w = self._phonon_hessian.vecdot(phonon_vec)
 
         w = np.zeros((vec1.shape[0], 2 * self.N), dtype=vec1.dtype)
 
@@ -83,7 +99,7 @@ class PhononPolaritonHessianOperator:
 
         # Reuse cavity Hessian operator for photon (q, p) blocks.
         field_vec = np.hstack([vec2, vec4])
-        field_w = self.field.vecdot(field_vec)
+        field_w = self._field_hessian.vecdot(field_vec)
         w[:, self.N1 : self.N] = field_w[:, :self.N2]
         w[:, self.N + self.N1 : 2 * self.N] = field_w[:, self.N2:]
 
@@ -342,12 +358,21 @@ def construct_hessian_matrix(
 
     wC = np.tile(field.omega, 2)
 
-    # Ensure phonon Hessian is available and use its matter block directly.
-    if phonon.hessian_matrix is None:
-        phonon.construct_hessian_matrix()
-    phonon_hessian_block = phonon.hessian_matrix
+    # Build phonon Hessian matrix using either the newer API
+    # (`generate_hessian(return_operator=False)`) or legacy cached field.
+    phonon_hessian_block = None
+    if hasattr(phonon, "generate_hessian"):
+        phonon_hessian_block = phonon.generate_hessian(return_operator = False)
+    elif hasattr(phonon, "hessian_matrix") and phonon.hessian_matrix is not None:
+        phonon_hessian_block = phonon.hessian_matrix
+
+    if phonon_hessian_block is None:
+        raise AttributeError(
+            "phonon object must provide generate_hessian(return_operator=False) "
+            "or a precomputed hessian_matrix"
+        )
     if phonon_hessian_block.shape != (2 * N_phonon, 2 * N_phonon):
-        raise ValueError("phonon.hessian_matrix has unexpected shape")
+        raise ValueError("phonon Hessian matrix has unexpected shape")
 
     #===== CALCULATING f_kl(R) - SPATIAL PROFILE OF THE FIELD =====
     R = phonon.sites

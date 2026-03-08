@@ -3,7 +3,7 @@ import numpy as np
 import itertools
 from dataclasses import dataclass
 
-import constant as CONST
+CONST_c = 137
 
 def repeat_x3(array):
     array = np.tile(
@@ -28,13 +28,22 @@ class OpticalCavity:
         self.V = Lx * Ly * Lz
 
         if k_vector_int is not None:
-            self.k_vector_int = k_vector_int
             _ = self.calculate_kvector(k_vector_int, update = True)
 
-    def calculate_kvector(self, k_vector_int, dos = None, update = True):
+    def update_N_photon(self, k_vector_int):
+
+        self.N_photon = len(k_vector_int) * 2
+
+    def calculate_kvector(self, k_vector_int, update = True):
         """
         Calculating the k-vectors from the list of integers k_vector_int
         """
+        k_vector_int = np.asarray(k_vector_int)
+
+        if k_vector_int.ndim != 2 or k_vector_int.shape[1] != 3:
+            raise ValueError("k_vector_int must have shape (n_modes, 3)")
+        if np.any(np.all(k_vector_int == 0, axis=1)):
+            raise ValueError("k_vector_int cannot contain the zero wavevector [0, 0, 0]")
 
         k_vector = np.zeros(k_vector_int.shape)
 
@@ -42,7 +51,7 @@ class OpticalCavity:
         k_vector[:,1] = k_vector_int[:,1] * 2 * np.pi / self.box_dim[1]
         k_vector[:,2] = k_vector_int[:,2] * 1 * np.pi / self.box_dim[2]
 
-        omega = CONST.c * np.sqrt(
+        omega = CONST_c * np.sqrt(
             np.einsum('ki,ki->k', k_vector, k_vector) )
 
         ##################################################################################
@@ -102,14 +111,19 @@ class OpticalCavity:
 
             self.kappa = kappa
 
+            self.update_N_photon(k_vector_int)
+
         ##################################################################################
 
         return k_vector, omega
 
-    def eval_mode_function(self, R, return_norm_only = False, k_indices = None):
+    def eval_mode_function(self, R, k_indices = None):
         """
-        Evaluate the mode function of the electromagnetic field
-        at the given spatial position
+        Evaluate the mode function of the electromagnetic field at the given spatial position
+            f_te(R) = exp(kappa . Rxy) * sin(kz * Rz) * eta
+            f_tm(R) = exp(kappa . Rxy) * [
+                (|q| / |k|) * cos(kz * Rz) - i * (kz / |k|) * sin(kz * Rz)
+                ]
         Args:
         + R (np.ndarray): position
         + k_indices (list[int] or None): optional subset of modes to evaluate
@@ -144,106 +158,37 @@ class OpticalCavity:
         # k = #k-vec, i = 1 (# polarize), m = #atoms, j = 3
         f_te = expkz * np.sin(np.einsum("k,m->km",kz,R[:,-1].ravel()))
 
-        if not return_norm_only:
-            f_te = np.tile(f_te[:,:,np.newaxis], (1,1,3))
-            eta = np.tile(eta[:,np.newaxis,:], (1,len(R),1))
+        f_te = np.tile(f_te[:,:,np.newaxis], (1,1,3))
+        eta = np.tile(eta[:,np.newaxis,:], (1,len(R),1))
 
-            f_te = f_te * eta
+        f_te = f_te * eta
 
         #TM mode, shape (k, i, m, j), 
         # k = #k-vec, m = #atoms, i = 1 (# polarize), j = 3
         coskz = np.cos(np.einsum("k,m->km",kz,R[:,-1].ravel())) * expkz
-
         sinkz = np.sin(np.einsum("k,m->km",kz,R[:,-1].ravel())) * expkz
 
-        if return_norm_only:
-            f_tm = coskz - 1j * sinkz
-        else:
-            sinkz = np.tile(sinkz[:,:,np.newaxis],(1,1,3))
-            coskz = np.tile(coskz[:,:,np.newaxis],(1,1,3))
+        sinkz = np.tile(sinkz[:,:,np.newaxis],(1,1,3))
+        coskz = np.tile(coskz[:,:,np.newaxis],(1,1,3))
 
-            # calculating the (kappa / k) . z_vec       and tiling the result
-            z_vec = z_vec * repeat_x3(kappa / k_val)
-            z_vec = np.tile(z_vec[:,np.newaxis,:], (1,len(R),1))
+        # calculating the (kappa / k) . z_vec       and tiling the result
+        z_vec = z_vec * repeat_x3(kappa / k_val)
+        z_vec = np.tile(z_vec[:,np.newaxis,:], (1,len(R),1))
 
-            # calculating the (   kz / k) . kappa_unit  and tiling the result
-            kappa = repeat_x3(kz / k_val) * kappa_unit
-            kappa = np.tile(kappa[:,np.newaxis,:], (1,len(R),1))
+        # calculating the (   kz / k) . kappa_unit  and tiling the result
+        kappa = repeat_x3(kz / k_val) * kappa_unit
+        kappa = np.tile(kappa[:,np.newaxis,:], (1,len(R),1))
 
-            f_tm = coskz * z_vec - 1j * sinkz * kappa
-
-        """
-        # concatenate along the i axis => 2 polarize
-        f_r = np.concatenate((f_te, f_tm), axis = 1)
-
-        if reshape:
-            f_r = f_r.reshape(len(k_val) * 2, R.shape[0], 3)
-        """
+        f_tm = coskz * z_vec - 1j * sinkz * kappa
 
         return f_te, f_tm
 
-    def eval_mode(self, R, k_indices = None):
-        return self.eval_mode_function(R, k_indices = k_indices)
+    def generate_hessian(self, return_operator):
 
-    def hessian_vecdot(self, vec):
-        """
-        Fast diagonal Hessian-vector product for the cavity block.
-        The cavity Hessian is block-diagonal in canonical coordinates:
-            diag([omega^2 (TE/TM), 1 (TE/TM)]).
-        """
+        return generate_hessian(self, return_operator)
 
-        vec = np.asarray(vec)
-
-        n_photon = 2 * self.n_modes
-        hessian_dim = 2 * n_photon
-
-        if vec.ndim not in (1, 2):
-            raise ValueError("vec must be 1D or 2D with shape (n_vectors, hessian_dim)")
-        if vec.shape[-1] != hessian_dim:
-            raise ValueError(f"last dimension of vec must be {hessian_dim}")
-
-        wC2 = np.tile(self.omega, 2)
-        hess_diag = np.hstack([wC2 ** 2, np.ones(n_photon)])
-
-        return vec * hess_diag
-
-    def vecdot(self, vec):
-        return self.hessian_vecdot(vec)
-
-def calculate_cavity_length(cavity_freq):
-    return np.pi / (CONST.convert_wavenumber(cavity_freq) / CONST.c)
-
-def generate_all_kvector(cavity, max_frequency, min_frequency = 0):
-
-    Lx, Ly, Lz = cavity.box_dim
-
-    nxmax = int(CONST.convert_wavenumber(max_frequency) * Lx / (np.pi * CONST.c)) + 1
-    nymax = int(CONST.convert_wavenumber(max_frequency) * Ly / (np.pi * CONST.c)) + 1
-    nzmax = int(CONST.convert_wavenumber(max_frequency) * Lz / (np.pi * CONST.c)) + 1
-
-    k_vec_int = np.array(list(itertools.product(
-        np.arange(nxmax), np.arange(nymax), np.arange(0, nzmax)
-    )))
-
-    #q_comb = np.array(
-    #    list(itertools.combinations_with_replacement(np.arange(nxmax), 2))
-    #)
-
-    #k_vec_int = np.vstack(
-    #    [np.hstack([q_comb, np.ones((q_comb.shape[0], 1)) * z]) for z in np.arange(0,nzmax)]
-    #)
-    
-    k_vec_int = np.delete(k_vec_int, 0, axis = 0)
-
-    _, omega = cavity.calculate_kvector(k_vec_int)
-    omega = CONST.to_cm(omega)
-    
-    k_vec_int = k_vec_int[(omega < max_frequency) * (omega > min_frequency)]
-
-    return k_vec_int
-    
 @dataclass
-class EMHessianOperator:
+class HessianOperator:
 
     frequencies :   np.ndarray 
     N_photon :      int
@@ -272,11 +217,10 @@ def generate_hessian(optical_cavity : OpticalCavity, return_operator = False):
     wC = np.tile(optical_cavity.omega, 2)
     N_photon = len(optical_cavity.k_vector_int) * 2
     if return_operator:
-        return EMHessianOperator(frequencies = wC, N_photon = N_photon)
+        return HessianOperator(frequencies = wC, N_photon = N_photon)
     else:
         photon_hessian = np.block([
             [np.diag(wC**2), np.zeros((N_photon, N_photon))],
             [np.zeros((N_photon, N_photon)), np.eye(N_photon)]
         ])
         return photon_hessian
-

@@ -5,6 +5,70 @@ from tqdm import tqdm
 
 import numpy as np
 
+def calculate_cavity_length(cavity_freq):
+    return np.pi / (CONST.convert_wavenumber(cavity_freq) / CONST.c)
+
+def generate_all_kvector(cavity, max_frequency, min_frequency = 0):
+
+    Lx, Ly, Lz = cavity.box_dim
+
+    nxmax = int(CONST.convert_wavenumber(max_frequency) * Lx / (np.pi * CONST.c)) + 1
+    nymax = int(CONST.convert_wavenumber(max_frequency) * Ly / (np.pi * CONST.c)) + 1
+    nzmax = int(CONST.convert_wavenumber(max_frequency) * Lz / (np.pi * CONST.c)) + 1
+
+    k_vec_int = np.array(list(itertools.product(
+        np.arange(nxmax), np.arange(nymax), np.arange(0, nzmax)
+    )))
+
+    #q_comb = np.array(
+    #    list(itertools.combinations_with_replacement(np.arange(nxmax), 2))
+    #)
+
+    #k_vec_int = np.vstack(
+    #    [np.hstack([q_comb, np.ones((q_comb.shape[0], 1)) * z]) for z in np.arange(0,nzmax)]
+    #)
+    
+    k_vec_int = np.delete(k_vec_int, 0, axis = 0)
+
+    _, omega = cavity.calculate_kvector(k_vec_int)
+    omega = CONST.to_cm(omega)
+    
+    k_vec_int = k_vec_int[(omega < max_frequency) * (omega > min_frequency)]
+
+    return k_vec_int
+    
+def power_iteration(
+    operator, vec, max_iter = 100, tol = 1e-5
+    ):
+    """
+    Using of the power iteration to search the largest eigenvalue
+    of the operator.
+    """
+    assert len(vec.shape) == 1 and len(vec) == self.N * 2
+
+    b_curr = vec[np.newaxis,:]
+
+    eigenvalues = []
+    lamb_prev = 100
+
+    for i in range(max_iter):
+        Ab = -operator._J(operator.vecdot(operator._J(operator.vecdot(b_curr))))
+
+        b_next = Ab / np.linalg.norm(Ab[0])
+
+        lamb = b_next[0].T @ Ab[0] / np.linalg.norm(b_next[0])
+        lamb = np.sqrt(lamb)
+
+        eigenvalues.append(lamb)
+
+        if abs(lamb - lamb_prev) <= tol:
+            break
+
+        b_curr = b_next
+        lamb_prev = lamb
+
+    return eigenvalues[-1]
+
 def sample_rotation_matrix_householder(N):
     """
     Generate N random 3x3 rotation matrices based on Householder method:
@@ -171,6 +235,7 @@ class GaussianKernelDOS(BaseKernelDOS):
         gauss = np.exp(-0.5 * (x - xref) ** 2 / gamma ** 2)
 
         return gauss / denom
+
 
 
 
