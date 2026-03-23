@@ -224,7 +224,7 @@ def get_mode_content(hessian, S):
     
     return part
 
-def get_photon_content(hessian, S):
+def get_photon_content(hessian, S, qf_slice = None):
     """
     Return the matrix of mode content where element ij is 
     the participation of the j-th original mode in the 
@@ -233,18 +233,16 @@ def get_photon_content(hessian, S):
 
     mode_content = get_mode_content(hessian, S)
 
+    if qf_slice is None:
+        if not hasattr(hessian, "N_phonon") or not hasattr(hessian, "N_photon"):
+            raise AttributeError(
+                "hessian must define N_phonon and N_photon when qf_slice is not provided"
+            )
+        qf_slice = slice(hessian.N_phonon, hessian.N_phonon + hessian.N_photon)
+
     photon_content = np.sum(
-        mode_content[:, hessian.N_phonon: hessian.N_phonon + hessian.N_photon],
+        mode_content[:, qf_slice],
         axis = 1
     )
 
     return photon_content
-
-@dataclass
-class WilliamsonOutput:
-    D : np.ndarray              # original output of the Williamson routine 
-    S : np.ndarray              # original output of the Williamson routine 
-
-    frequencies : np.ndarray      # just sorted polariton frequencies. No duplicates
-    photon_content : np.ndarray # photon content corresponding to frequencies array
-
