@@ -119,8 +119,7 @@ class Phonon:
                 raise ValueError("mass must be positive")
             self.M = np.array([mass] * len(self.sites), dtype = np.float64)
 
-        self.frequency = frequency
-        self.wM = np.array([frequency] * len(self.sites), dtype = np.float64)
+        self.frequency = np.array([frequency] * len(self.sites), dtype = np.float64)
 
         if energy_disorder:
 
@@ -128,9 +127,9 @@ class Phonon:
 
             rng = np.random.default_rng(random_seed)
 
-            dwm = rng.normal(size = len(self.sites)) * self.frequency * energy_disorder
+            dwm = rng.normal(size = len(self.sites)) * frequency * energy_disorder
 
-            self.wM += dwm
+            self.frequency += dwm
 
         self.u = random_vector_on_unit_sphere(len(self.sites), seed = random_seed)
 
@@ -178,8 +177,6 @@ class Phonon:
             print('Number of nearest-neighbor pairs: ' + str(len(nn_pairs_x) + len(nn_pairs_y) + len(nn_pairs_z)))
 
             self.nn_pairs = nn_pairs_x + nn_pairs_y + nn_pairs_z
-
-        self.hessian_matrix = None
 
     def __len__(self):
         return len(self.sites)

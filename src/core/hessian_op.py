@@ -25,10 +25,7 @@ of the field.
 H
 """
 
-class PolaritonHessianBase:
-    """
-    Base class, please don't use this class
-    """
+class PolaritonHessianOperator:
     def __init__(self, matter, field, coupling_strength):
 
         self.matter_hessian = matter.generate_hessian(return_operator = True)
@@ -94,23 +91,3 @@ class PolaritonHessianBase:
 
         return w
 
-class PolaritonHessianHybrid(PolaritonHessianBase):
-    """
-    Use operator form for H_M and H_F, while the interation block
-    C_1 and C_2 are constructed and 
-    """
-    def __init__(self, matter, field, coupling_strength):
-
-        super().__init__(matter = matter, field = field, coupling_strength = coupling_strength)
-
-    def _vecdot_leftmost_column_blocks(self, vec1, nvec):
-
-    def _vecdot_topmost_row_blocks(self, vec2, vec4, nvec):
-        
-class PolaritonHessianOperator:
-
-    def __init__(self, matter, field, coupling_strength):
-
-    def _vecdot_leftmost_column_blocks(self, vec):
-        
-    def _vecdot_topmost_row_blocks(self, vec2, vec4, nvec):
