@@ -37,7 +37,7 @@ class Phonon:
             Nx, Ny, Nz,             # int: number of grid point for each direction x, y, z 
             mass,                   # float or dict: if float, it is the reduced mass of the oscillator
                                     # if dict, it give the 
-            frequency,              # float: frequency of the oscillator 
+            frequencies,              # float: frequencies of the oscillator 
             disp = None,            # float: dispersive parameter. None will ignore the phonon dispersive
             energy_disorder = 0,    # float: energy disorder
             random_seed = 1         # int: random seed
@@ -111,15 +111,15 @@ class Phonon:
             mass_prob = mass_prob / prob_sum
 
             rng_mass = np.random.default_rng(random_seed)
-            self.M = rng_mass.choice(mass_values, size = len(self.sites), p = mass_prob)
+            self.masses = rng_mass.choice(mass_values, size = len(self.sites), p = mass_prob)
         else:
             if not np.isscalar(mass):
                 raise TypeError("mass must be a scalar or a dict {mass: probability}")
             if mass <= 0:
                 raise ValueError("mass must be positive")
-            self.M = np.array([mass] * len(self.sites), dtype = np.float64)
+            self.masses = np.array([mass] * len(self.sites), dtype = np.float64)
 
-        self.frequency = np.array([frequency] * len(self.sites), dtype = np.float64)
+        self.frequencies = np.array([frequencies] * len(self.sites), dtype = np.float64)
 
         if energy_disorder:
 
@@ -127,9 +127,9 @@ class Phonon:
 
             rng = np.random.default_rng(random_seed)
 
-            dwm = rng.normal(size = len(self.sites)) * frequency * energy_disorder
+            dwm = rng.normal(size = len(self.sites)) * frequencies * energy_disorder
 
-            self.frequency += dwm
+            self.frequencies += dwm
 
         self.u = random_vector_on_unit_sphere(len(self.sites), seed = random_seed)
 
@@ -243,15 +243,15 @@ def generate_hessian(phonon : Phonon, return_operator = False):
 
     if return_operator:
         return HessianOperator(
-            masses = phonon.M,
-            frequencies = phonon.wM,
+            masses = phonon.masses,
+            frequencies = phonon.frequencies,
             N_phonon = N_phonon,
             nn_pairs = nn_pairs,
             nn_value = nn_value
         )
 
-    p_block = np.diag(1.0 / phonon.M)
-    q_block = np.diag(phonon.M * phonon.wM**2)
+    p_block = np.diag(1.0 / phonon.masses)
+    q_block = np.diag(phonon.masses * phonon.frequencies**2)
 
     if phonon.dispersive:
         nn_block = np.zeros((N_phonon, N_phonon), dtype = np.float64)
@@ -298,3 +298,7 @@ def _nn_vecdot_batch(vectors, nn_pairs, values):
         return_vec[:, idx2] += values * vectors[:, idx2]
 
     return return_vec
+
+
+
+

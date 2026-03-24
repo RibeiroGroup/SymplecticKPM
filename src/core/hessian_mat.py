@@ -89,8 +89,8 @@ def construct_hessian_matrix(
 
     wC = np.tile(field.omega, 2)
 
-    matter_hessian = matter.generate_hessian()
-    field_hessian = field.generate_hessian()
+    matter_hessian = matter.generate_hessian(return_operator = False)
+    field_hessian = field.generate_hessian(return_operator = False)
 
     #===== CALCULATING f_kl(R) - SPATIAL PROFILE OF THE FIELD =====
     R = matter.sites
