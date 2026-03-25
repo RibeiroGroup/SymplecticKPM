@@ -117,7 +117,7 @@ def kpm(
     
     return result
 
-def kpm2(K, Pi, M, nvecs = 64, seed = 1, pad = 1.01, grid_size = 4000):
+def kpm_wsqrtK(K, Pi, M, nvecs = 64, seed = 1, pad = 1.01, grid_size = 4000):
 
     D, U = np.linalg.eigh(K)
 

@@ -59,14 +59,19 @@ class DysonLinearPhonon:
         self, 
         dimension,
         N, a,
-        spring_constant_range,
-        mass_range,
+        spring_constants,
+        masses,
         random_seed
     ):
 
-        assert isinstance(spring_constant_range, list) and len(spring_constant_range) == 2
+        assert isinstance(spring_constants, np.ndarray)  
+        assert len(spring_constants) == N - 1
+        assert np.all(spring_constants > 0)
 
-        assert isinstance(mass_range, list) and len(mass_range) == 2
+        assert isinstance(masses, np.ndarray) 
+        assert len(masses) == N
+        assert np.all(masses > 0)
+
         assert N > 1, "DysonLinearPhonon requires N > 1"
     
         Lx, Ly, Lz = dimension
@@ -91,12 +96,10 @@ class DysonLinearPhonon:
         self.sites[:, 2] = coord[2]
 
         self.u = random_vector_on_unit_sphere(len(self.sites), seed = random_seed)
+
+        self.masses = masses
         
-        rng = np.random.default_rng(seed = random_seed + 1)
-
-        self.spring_constant = rng.uniform(*spring_constant_range, size = len(self.sites) - 1)
-
-        self.masses = rng.uniform(*mass_range, size = len(self.sites))
+        self.spring_constants = spring_constants
 
     def __len__(self):
         return len(self.sites)
@@ -118,13 +121,13 @@ class DysonLinearPhonon:
 def generate_hessian(phonon, return_operator):
     if return_operator:
         return HessianOperator(
-                spring_constant = phonon.spring_constant,
+                spring_constants = phonon.spring_constants,
                 masses = phonon.masses
                 )
 
     hessian = np.zeros((2 * phonon.N, 2 * phonon.N))
 
-    K = phonon.spring_constant
+    K = phonon.spring_constants
 
     diagonal = np.hstack([
             [K[0]], 
@@ -144,12 +147,12 @@ def generate_hessian(phonon, return_operator):
 
 @dataclass
 class HessianOperator:
-    spring_constant : np.ndarray
+    spring_constants : np.ndarray
     masses          : np.ndarray
 
     def __post_init__(self):
 
-        assert len(self.spring_constant) == len(self.masses) - 1
+        assert len(self.spring_constants) == len(self.masses) - 1
         self.N = len(self.masses)
 
     def vecdot(self, vec):
@@ -159,7 +162,7 @@ class HessianOperator:
 
         return _nn_vecdot(
                 vec, 
-                K = self.spring_constant, 
+                K = self.spring_constants, 
                 N = self.N, 
                 M = self.masses
                 ) 
