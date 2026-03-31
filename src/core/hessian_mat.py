@@ -2,11 +2,14 @@ from dataclasses import dataclass
 
 import numpy as np
 
+"""
+Script for constructing the pseudo-Hessian matrix K of the polaritonic system
+This matrix will have shape of 2N x 2N with N is the total number of photon and phonon modes
+
+"""
+
 @dataclass
 class PolaritonHessianMatrix:
-    """
-    Class for Pseudo-Hessian of the phonon-photon polariton
-    """
     N_matter :          int         
     N_photon :          int
     matter_hessian:     np.ndarray
@@ -129,3 +132,24 @@ def construct_hessian_matrix(
     )
 
     return hessian
+
+def get_projector(N_matter, N_photon):
+
+    n = N_matter + N_photon
+
+    qm_slice = slice(0, self.N_matter)
+    qf_slice = slice(self.N_matter, n)
+
+    pm_slice = slice(n, n + self.N_matter)
+    pf_slice = slice(n + self.N_matter, 2 * n)
+
+    hessian = np.zeros(2 * n, 2 * n)
+    diagonal = np.zeros(2 * n)
+
+    diagonal[qf_slice] = 1
+    diagonal[pf_slice] = 1
+
+    np.fill_diagonal(hessian, diagonal)
+
+    return hessian
+

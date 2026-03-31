@@ -71,24 +71,26 @@ def parse_args():
         help="Probability of sampling the second isotope mass.",
     )
     parser.add_argument(
-        "--glassy",
-        action="store_true",
+        "--glassy", action = 'store_true',
         help="Use exponential disorder in the Dyson spring constants and masses.",
     )
     parser.add_argument(
-        "--mass",
+        '--gamma', type = int, default = 1
+    )
+    parser.add_argument(
+        "--mass", '-m',
         type=float,
         default=9.6,
         help="Mean oscillator mass in Dalton.",
     )
     parser.add_argument(
-        "--coupling-str",
+        "--coupling-str", '-g',
         type=float,
         default=0.0,
         help="Light-matter coupling strength as a fraction of --phonon-freq.",
     )
     parser.add_argument(
-        "--random-seed",
+        "--random-seed", '-s',
         type=int,
         default=1,
         help="Random seed used for phonon disorder and orientation sampling.",
@@ -125,11 +127,11 @@ def parse_args():
         required=True,
         help="Output path for the system pickle file.",
     )
-    parser.add_argument(
-        "--operator-hessian",
-        "-op", action = 'store_true',
-        help = 'Toggle the contruction of Hessian as an operator'
-    )
+    #parser.add_argument(
+    #    "--operator-hessian",
+    #    "-op", action = 'store_true',
+    #    help = 'Toggle the contruction of Hessian as an operator'
+    #)
 
     args = parser.parse_args()
 
@@ -202,8 +204,8 @@ def build_phonon(args, cavity):
 
     mean_spring = mean_mass_au * freq_au ** 2
     if args.glassy:
-        spring_constants = rng.exponential(scale=mean_spring, size=args.N - 1)
-        masses = rng.exponential(scale=mean_mass_au, size=args.N)
+        spring_constants = rng.gamma(shape=args.gamma, scale=mean_spring, size=args.N - 1)
+        masses = rng.gamma(shape=args.gamma, scale=mean_mass_au, size=args.N)
     else:
         spring_constants = np.full(args.N - 1, mean_spring, dtype=np.float64)
         masses = np.full(args.N, mean_mass_au, dtype=np.float64)
@@ -216,7 +218,6 @@ def build_phonon(args, cavity):
         masses=np.asarray(masses, dtype=np.float64),
         random_seed=args.random_seed,
     )
-    phonon.N_phonon = phonon.N
     phonon.a = spacing
     phonon.M = np.asarray(phonon.masses, dtype=np.float64)
     phonon.wM = np.zeros(args.N, dtype=np.float64)
@@ -230,11 +231,15 @@ def compute_omega_r(phonon, phonon_freq_cm, coupling_fraction):
     return float(
         convert_wavenumber(phonon_freq_cm * coupling_fraction)
         * np.sqrt(mean_mass)
-        / np.sqrt(phonon.N_phonon)
+        / np.sqrt(phonon.N)
     )
 
 
 def compute_emax(system):
+
+    if len(system['phonon']) > 10000:
+        raise Exception('Size of the system > 10000. Terminated!')
+
     hessian = construct_hessian_matrix(
         phonon=system["phonon"],
         field=system["field"],

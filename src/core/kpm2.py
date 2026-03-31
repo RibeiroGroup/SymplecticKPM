@@ -15,51 +15,6 @@ class KpmResult:
                          # corresponding to grid of energy/frequency
     runtime : dict       # runtime
 
-class UnityProjector:
-    def __init__(self):
-        pass
-
-    def vecdot(self, vec):
-        return vec
-
-class PhotonProjector:
-    def __init__(self, photon_indices, K_dim):
-        """
-        Class for the Photon projector matrix
-        Args:
-            + photon_indices (list): list of indices of photon operator 
-                e.g. [4,5,6,7,8]. If the maximum of the photon_indices 
-                less than half K_dim
-        """
-
-        self.photon_indices = np.zeros(K_dim, dtype = bool)
-
-        half_dim = K_dim // 2
-
-        if np.max(photon_indices) >= half_dim:
-
-            self.photon_indices[photon_indices] = True
-
-        elif np.max(photon_indices) < K_dim // 2:
-
-            self.photon_indices[:half_dim][photon_indices] = True
-            self.photon_indices[half_dim:][photon_indices] = True
-
-        self.K_dim = K_dim
-
-    def vecdot(self, vec):
-
-        vec_copy = vec.copy()
-        nvec = vec_copy.shape[0]
-
-        photon_indices = np.tile(
-                self.photon_indices[np.newaxis, :], (nvec, 1)
-                )
-
-        vec_copy[~photon_indices] = 0
-
-        return vec_copy
-
 class KPM:
     def __init__(self, K_operator, K_dim, Pi_operator, Emax, pad = 1.01):
         """
