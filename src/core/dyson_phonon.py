@@ -3,6 +3,7 @@ Class for representing Dyson's disordered linear phonon chain with Hamiltonian
 
 H = \sum_{i=1}^{N} p_i^2 / (2 m_i)
     + \sum_{i=1}^{N-1} (K_i / 2) (x_i - x_{i+1})^2
+    + \sum_{i=1}^{N} (k_i / 2) x_i^2
 
 In canonical coordinates ordered as
 
@@ -20,12 +21,12 @@ H_p = diag(1/m_1, ..., 1/m_N)
 and the position block H_q is the symmetric tridiagonal matrix
 
 H_q =
-[ K_1          -K_1          0            0        ...         0      ]
-[ -K_1     K_1 + K_2        -K_2          0        ...         0      ]
-[  0           -K_2     K_2 + K_3       -K_3      ...         0      ]
-[  .             .            .            .        .          .      ]
-[  0            ...       -K_{N-2}   K_{N-2}+K_{N-1}   -K_{N-1}      ]
-[  0            ...          0          -K_{N-1}      K_{N-1}        ]
+[ K_1 + k_1        -K_1             0              0          ...        0       ]
+[ -K_1        K_1 + K_2 + k_2      -K_2            0          ...        0       ]
+[  0               -K_2        K_2 + K_3 + k_3    -K_3        ...        0       ]
+[  .                 .               .               .           .         .       ]
+[  0                ...          -K_{N-2}   K_{N-2}+K_{N-1}+k_{N-1}  -K_{N-1}    ]
+[  0                ...             0             -K_{N-1}       K_{N-1}+k_N     ]
 """
 
 import os, sys
@@ -61,7 +62,8 @@ class DysonLinearPhonon:
         N, a,
         spring_constants,
         masses,
-        random_seed
+        random_seed,
+        pinning = None
     ):
 
         assert isinstance(spring_constants, np.ndarray)  
@@ -71,6 +73,13 @@ class DysonLinearPhonon:
         assert isinstance(masses, np.ndarray) 
         assert len(masses) == N
         assert np.all(masses > 0)
+
+        if pinning is None:
+            pinning = np.zeros(N, dtype = np.float64)
+
+        assert isinstance(pinning, np.ndarray)
+        assert len(pinning) == N
+        assert np.all(pinning >= 0)
 
         assert N > 1, "DysonLinearPhonon requires N > 1"
     
@@ -98,8 +107,8 @@ class DysonLinearPhonon:
         self.u = random_vector_on_unit_sphere(len(self.sites), seed = random_seed)
 
         self.masses = masses
-        
         self.spring_constants = spring_constants
+        self.pinning = pinning
 
     def __len__(self):
         return len(self.sites)
@@ -122,17 +131,19 @@ def generate_hessian(phonon, return_operator):
     if return_operator:
         return HessianOperator(
                 spring_constants = phonon.spring_constants,
-                masses = phonon.masses
+                masses = phonon.masses,
+                pinning = phonon.pinning
                 )
 
     hessian = np.zeros((2 * phonon.N, 2 * phonon.N))
 
     K = phonon.spring_constants
+    k = phonon.pinning
 
     diagonal = np.hstack([
-            [K[0]], 
-            [K[i - 1] + K[i] for i in range(1, len(K))],
-            [K[-1]],
+            [K[0] + k[0]], 
+            [K[i - 1] + K[i] + k[i] for i in range(1, len(K))],
+            [K[-1] + k[-1]],
             1 / phonon.masses,
         ])
 
@@ -149,10 +160,12 @@ def generate_hessian(phonon, return_operator):
 class HessianOperator:
     spring_constants : np.ndarray
     masses          : np.ndarray
+    pinning         : np.ndarray
 
     def __post_init__(self):
 
         assert len(self.spring_constants) == len(self.masses) - 1
+        assert len(self.pinning) == len(self.masses)
         self.N = len(self.masses)
 
     def vecdot(self, vec):
@@ -164,14 +177,16 @@ class HessianOperator:
                 vec, 
                 K = self.spring_constants, 
                 N = self.N, 
-                M = self.masses
+                M = self.masses,
+                k = self.pinning
                 ) 
 
 @nb.jit(cache = True)
-def _nn_vecdot(vec, K, N, M):
+def _nn_vecdot(vec, K, N, M, k):
     return_vec = np.zeros(vec.shape)
 
     for i in range(N):
+        return_vec[:,i] += k[i] * vec[:, i]
 
         if i != 0:
             return_vec[:,i] += K[i-1] * vec[:, i]
