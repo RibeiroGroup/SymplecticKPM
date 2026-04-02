@@ -15,7 +15,12 @@ class KpmResult:
                          # corresponding to grid of energy/frequency
     runtime : dict       # runtime
 
-class KPM:
+class BaseKPM:
+    def __init__(self
+
+class KPM_wsqrtK(BaseKPM):
+
+class FastKPM:
     def __init__(self, K_operator, K_dim, Pi_operator, Emax, pad = 1.01):
         """
         Kernel Polynomial Method where the operator is suppied instead of the
