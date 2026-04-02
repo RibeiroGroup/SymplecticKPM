@@ -16,9 +16,10 @@ class KpmResult:
     runtime : dict       # runtime
 
 class BaseKPM:
-    def __init__(self
+    def __init__(self):
 
 class KPM_wsqrtK(BaseKPM):
+    def __init__(self):
 
 class FastKPM:
     def __init__(self, K_operator, K_dim, Pi_operator, Emax, pad = 1.01):

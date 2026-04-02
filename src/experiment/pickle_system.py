@@ -261,7 +261,6 @@ def main():
 
     system = {
         "phonon": phonon,
-        "field": cavity,
         "cavity": cavity,
         "Omega_R": omega_r,
         "metadata": {
