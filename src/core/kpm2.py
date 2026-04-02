@@ -3,6 +3,7 @@ import os, sys
 from dataclasses import dataclass
 
 import numpy as np
+from scipy.sparse.linalg import eigs
 
 @dataclass
 class KpmResult:
@@ -16,37 +17,44 @@ class KpmResult:
     runtime : dict       # runtime
 
 class BaseKPM:
-    def __init__(self):
+    def __init__(self, seed, nvecs, K_dim):
 
-class KPM_wsqrtK(BaseKPM):
-    def __init__(self):
-
-class FastKPM:
-    def __init__(self, K_operator, K_dim, Pi_operator, Emax, pad = 1.01):
-        """
-        Kernel Polynomial Method where the operator is suppied instead of the
-        matrix.
-        Args:
-            + K_operator (Python object): object for representing the pseudo-Hessian matrix,
-                e.g. core.phonon_coupling.PhononPolaritonHessianOperator or Matrix.
-                This object has to have vecdot method, which return the dot product btw K
-                and a vector as argument.
-            + K_dim (float): dimension of the K matrix
-            + Pi_operator (Python object):
-        """
-
-        self.K = K_operator
-        self.Pi = Pi_operator
+        self.seed = None
+        self.nvecs = None
 
         self.K_dim = K_dim
 
-        try:
-            self.K.vecdot
-        except AttributeError:
-            raise Exception('Provided K_operator does not have vecdot method!')
+        self.alpha = None
+        self.beta = None
+        self.alpha_prev = None
+        self.alpha_curr = None
 
-        self.Emax = Emax
-        self.Hw_scalar = 1 / (self.Emax * pad)
+        self.curr_moment = 0
+        self.moment = []
+
+        self.reset(seed=seed, nvecs=nvecs)
+
+    def _trace(self, alpha, alpha_n):
+        return np.mean(np.einsum('ij,ij->i', alpha, alpha_n))
+
+    def reset(self, seed, nvecs):
+        if seed is not None:
+            self.seed = seed
+        elif self.seed is None:
+            raise ValueError("A seed must be provided when initializing KPM state.")
+
+        assert isinstance(nvecs , int) and nvecs > 0
+        self.nvecs = nvecs
+
+        rng = np.random.default_rng(self.seed)
+        # stochastic probe vectors
+        self.alpha = rng.choice([-1, 1], size=(self.nvecs, self.K_dim))
+
+        self.alpha_prev = None
+        self.alpha_curr = None
+        self.beta = None
+        self.curr_moment = 0
+        self.moment = []
 
     def _J(self, vec):
         """
@@ -62,74 +70,176 @@ class FastKPM:
 
         return _J(vec = vec, half_dim = self.K_dim // 2)
 
-    def _K(self,vec):
-        # Support both operator-style (nvecs x K_dim) and matrix-style (K_dim x nvecs) vecdot.
-        out = self.K.vecdot(vec)
-
-        if out.shape != vec.shape:
-            if out.shape == (vec.shape[1], vec.shape[0]):
-                out = out.T
-            else:
-                raise ValueError(
-                    "K_operator.vecdot returned unexpected shape: "
-                    f"{out.shape} for input {vec.shape}"
-                )
-
-        return out
-
-    def _Pi(self,vec):
-        return self.Pi.vecdot(vec)
-
-    def _trace(self, alpha, alpha_n):
-        return np.mean(np.einsum('ij,ij->i', alpha, alpha_n))
-
-    def get_moment(self, seed, max_moment, nvecs):
-
-        rng = np.random.default_rng(seed)
-
-        moment = np.zeros(max_moment, dtype=np.complex128)
-
-        # stochastic probe vectors
-        alpha = rng.choice([-1,1], size = (nvecs, self.K_dim))
-
-        # alpha0 = i Pi J Pi K @ alpha
-        alpha0 = 1j * self._Pi(self._J(self._Pi(self._K(alpha))))
-
-        moment[0] = self._trace(alpha, alpha0)
-
-        # alpha1 = (1j / lambda_max) JK @ alpha0
-        if max_moment > 1:
-            alpha1 = (1j * self.Hw_scalar) * self._J(self._K(alpha0))
-
-            moment[1] = self._trace(alpha, alpha1)
-
-            alpha_prev = alpha0
-            alpha_curr = alpha1
-
-            for i in tqdm(range(2, max_moment)):
-
-                alpha_next = (2j * self.Hw_scalar) * self._J(self._K(alpha_curr)) - alpha_prev
-
-                moment[i] = self._trace(alpha, alpha_next)
-
-                alpha_curr, alpha_prev = alpha_next, alpha_curr
-
-        return moment.real
-
     def __call__(
-            self, seed, max_moment, nvecs, grid_size = 2000
+            self, max_moment, grid_size = 2000
             ):
 
-        moment = self.get_moment(seed, max_moment, nvecs)
+        if self.curr_moment == 0:
+            self.get_moment(num_moments=max_moment)
+
+        elif self.curr_moment < max_moment:
+            self.get_moment(num_moments=max_moment - self.curr_moment)
+
+        moment = np.asarray(self.moment, dtype=np.complex128).real
         
         result = construct_approximator(
-                moment = moment,
+                moment = moment[:max_moment],
                 grid_size = grid_size,
                 Hw_scalar = self.Hw_scalar,
                 Emax = self.Emax
                 )
 
         return result
+
+class OriginalKPM(BaseKPM):
+    def __init__(self, seed, nvecs, K, K_dim, Pi, Emax, pad = 1.01):
+
+        super().__init__(seed, nvecs, K_dim)
+        self.Emax = Emax
+        self.pad = pad
+
+        assert isinstance(K, np.ndarray)
+        assert K.shape == (K_dim , K_dim)
+        assert isinstance(Pi, np.ndarray)
+        assert Pi.shape == K.shape 
+
+        D, U = np.linalg.eigh(K)
+
+        try: 
+            assert np.all(D > 0)
+        except AssertionError:
+            raise Exception('The Hessian is not positive-definite!')
+
+        # reassemble for the square of the Hessian matrix
+        sqrtK = U @ np.diag(np.sqrt(D)) @ U.T
+
+        self.Hw = 1j * sqrtK @ getJK(sqrtK)
+
+        if self.Emax is None:
+            self.Emax = abs(eigs(self.Hw, 1, return_eigenvectors = False)[0].real)
+
+        self.Hw_scalar = 1 / (self.Emax * self.pad)
+        self.Hw *= self.Hw_scalar
+
+        self.Nw = 1j * sqrtK @ Pi @ getJK(Pi) @ sqrtK
+
+    def _Hw(self, alpha):
+        return alpha @ self.Hw.T
+
+    def _Nw(self, alpha):
+        return alpha @ self.Nw.T
+
+    def get_moment(self, num_moments):
+        assert isinstance(num_moments, int) and num_moments > 0
+        if self.Hw_scalar is None:
+            raise ValueError("Emax must be provided before moments can be computed.")
+
+        moments_to_add = num_moments
+
+        if self.curr_moment == 0 and moments_to_add > 0:
+            self.beta = -self._Nw(self.alpha)
+            self.alpha_prev = self.alpha
+            self.moment.append(self._trace(self.beta, self.alpha_prev))
+            self.curr_moment = 1
+            moments_to_add -= 1
+
+        if self.curr_moment == 1 and moments_to_add > 0:
+            self.alpha_curr = self._Hw(self.alpha_prev)
+            self.moment.append(self._trace(self.beta, self.alpha_curr))
+            self.curr_moment = 2
+            moments_to_add -= 1
+
+        for _ in tqdm(range(moments_to_add)):
+            alpha_next = 2 * self._Hw(self.alpha_curr) - self.alpha_prev
+
+            self.moment.append(self._trace(self.beta, alpha_next))
+            self.curr_moment += 1
+            self.alpha_prev, self.alpha_curr = self.alpha_curr, alpha_next
+
+        return self.moment
+
+class FastKPM(BaseKPM):
+    def __init__(self, seed, nvecs, K, K_dim, Pi, Emax, pad = 1.01):
+
+        super().__init__(seed, nvecs, K_dim)
+
+        self.K = K
+        self.Pi = Pi
+        self.Emax = Emax
+        self.pad = pad
+
+        assert isinstance(Emax, float) and Emax > 0
+        self.Hw_scalar = 1 / (Emax * pad)
+
+        try:
+            self.K.vecdot
+        except AttributeError:
+            raise Exception('Provided K_operator does not have vecdot method!')
+
+        try:
+            self.Pi.vecdot
+        except AttributeError:
+            raise Exception('Provided Pi_operator does not have vecdot method!')
+
+    def _K(self,vec):
+        # Support both operator-style (nvecs x K_dim) and matrix-style (K_dim x nvecs) vecdot.
+        out = self.K.vecdot(vec)
+
+        if out.shape != vec.shape:
+            raise ValueError(
+                "K_operator.vecdot returned unexpected shape: "
+                f"{out.shape} for input {vec.shape}"
+            )
+
+        return out
+
+    def _Pi(self,vec):
+        out = self.Pi.vecdot(vec)
+
+        if out.shape != vec.shape:
+            raise ValueError(
+                "Pi_operator.vecdot returned unexpected shape: "
+                f"{out.shape} for input {vec.shape}"
+            )
+
+        return out
+
+    def get_moment(self, num_moments):
+        assert isinstance(num_moments, int) and num_moments > 0
+        if self.Hw_scalar is None:
+            raise ValueError("Emax must be provided before moments can be computed.")
+
+        moments_to_add = num_moments
+
+        if self.curr_moment == 0 and moments_to_add > 0:
+            # alpha0 = i Pi J Pi K @ alpha
+            alpha0 = 1j * self._Pi(self._J(self._Pi(self._K(self.alpha))))
+
+            self.moment.append(self._trace(self.alpha, alpha0))
+            self.curr_moment = 1
+            self.alpha_prev = alpha0
+            moments_to_add -= 1
+
+        if self.curr_moment == 1 and moments_to_add > 0:
+            # alpha1 = (1j / lambda_max) JK @ alpha0
+            alpha1 = (1j * self.Hw_scalar) * self._J(self._K(self.alpha_prev))
+
+            self.moment.append(self._trace(self.alpha, alpha1))
+            self.curr_moment = 2
+            self.alpha_curr = alpha1
+            moments_to_add -= 1
+
+        for _ in tqdm(range(moments_to_add)):
+            alpha_next = (
+                (2j * self.Hw_scalar) * self._J(self._K(self.alpha_curr))
+                - self.alpha_prev
+            )
+
+            self.moment.append(self._trace(self.alpha, alpha_next))
+            self.curr_moment += 1
+            self.alpha_prev, self.alpha_curr = self.alpha_curr, alpha_next
+
+        return self.moment
 
 def _J(
         vec : np.ndarray,       # input vector
@@ -143,6 +253,17 @@ def _J(
     The input is assume to be an array of N vector with shape [N, self.K_dim]
     """
     return np.hstack([vec[:, half_dim:], -vec[:, :half_dim]])
+
+def getJK(K):
+    n = int(K.shape[0] / 2)
+
+    JK = np.zeros(K.shape)
+    JK[:n,:n] =  K[n:,:n] #
+    JK[n:,n:] = -K[:n,n:] #
+    JK[n:,:n] = -K[:n,:n]
+    JK[:n,n:] =  K[n:,n:]
+
+    return JK
 
 def construct_approximator(moment, grid_size, Hw_scalar, Emax):
 

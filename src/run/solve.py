@@ -10,7 +10,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
 import core.constant as CONST
-import core.kpm as KPM
+import core.kpm2 as KPM
 import core.phonon_coupling as POL
 import core.symplectic as SYM
 import run.utils as run_utils
