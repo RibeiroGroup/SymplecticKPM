@@ -137,13 +137,13 @@ def get_projector(N_matter, N_photon):
 
     n = N_matter + N_photon
 
-    qm_slice = slice(0, self.N_matter)
-    qf_slice = slice(self.N_matter, n)
+    qm_slice = slice(0, N_matter)
+    qf_slice = slice(N_matter, n)
 
-    pm_slice = slice(n, n + self.N_matter)
-    pf_slice = slice(n + self.N_matter, 2 * n)
+    pm_slice = slice(n, n + N_matter)
+    pf_slice = slice(n + N_matter, 2 * n)
 
-    hessian = np.zeros(2 * n, 2 * n)
+    hessian = np.zeros((2 * n, 2 * n))
     diagonal = np.zeros(2 * n)
 
     diagonal[qf_slice] = 1

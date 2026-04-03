@@ -1,3 +1,9 @@
+"""
+script for solving small system. 
+Since the script utilizing matrix-based method (both Williamson's decomposition
+and KPM), it is only appropriate for small to medium size system (less than 10000 phonon
+and photon).
+"""
 import argparse
 import pickle
 import sys
@@ -10,9 +16,13 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
 import core.constant as CONST
-import core.kpm2 as KPM
-import core.phonon_coupling as POL
+
+import core.hopfield_kpm as HKPM
+
+import core.polariton_hessian_matrix as POL
+
 import core.symplectic as SYM
+
 import run.utils as run_utils
 
 
@@ -27,6 +37,11 @@ def parse_args():
         type=str,
         help="Path to a system pickle file or a directory containing system pickles.",
     )
+    parser.add_argument(
+            '--phonon',
+            action = 'store_true',
+            help = 'Solving Phonon system only'
+            )
     parser.add_argument(
         "--out-path",
         "-o",
@@ -65,6 +80,12 @@ def parse_args():
         help="Number of Chebyshev moments for KPM.",
     )
 
+    parser.add_argument(
+        "--force", '-f',
+        action = 'store_true',
+        help = 'Ignore the result pickle, force the calculation.'
+            )
+
     args = parser.parse_args()
 
     if not args.kpm and not args.sym:
@@ -84,39 +105,42 @@ def load_system(path):
         return pickle.load(handle)
 
 
-def build_hessian(system):
-    return POL.construct_hessian_matrix(
-        phonon=system["phonon"],
-        field=system["field"],
-        Omega_R=system["Omega_R"],
-    )
-
-
-def build_photon_projector(hessian):
-    return np.diag(
-        np.hstack(
-            [
-                np.zeros(hessian.N_phonon),
-                np.ones(hessian.N_photon),
-                np.zeros(hessian.N_phonon),
-                np.ones(hessian.N_photon),
-            ]
+def build_hessian(system, phonon_only = False):
+    if phonon_only:
+        return system['phonon'].generate_hessian(return_operator = False)
+    else:
+        return POL.construct_hessian_matrix(
+            matter=system["phonon"],
+            field=system["field"],
+            Omega_R=system["Omega_R"],
         )
-    )
 
+
+def build_projector(hessian, phonon_only=False):
+    if phonon_only:
+        return np.eye(hessian.shape[0], dtype=np.float64)
+
+    return POL.get_projector(
+        N_matter=hessian.N_matter,
+        N_photon=hessian.N_photon,
+    )
 
 def run_kpm(hessian, args):
-    projector = build_photon_projector(hessian)
+    hessian_matrix = hessian if isinstance(hessian, np.ndarray) else hessian()
+    projector = build_projector(hessian, phonon_only=args.phonon)
+    kpm = HKPM.OriginalKPM(
+        seed=args.seed,
+        nvecs=args.nvecs,
+        K=hessian_matrix,
+        K_dim=hessian_matrix.shape[0],
+        Pi=projector,
+        Emax=None,
+    )
 
     start = time.time()
-    kpm_result = KPM.kpm(
-        K=hessian(),
-        Pi=projector,
-        M=args.moment,
-        nvecs=args.nvecs,
-        seed=args.seed,
-    )
+    kpm_result = kpm(max_moment=args.moment)
     runtime = time.time() - start
+    kpm_result.runtime = runtime
 
     return {
         "kpm_result": kpm_result,
@@ -124,25 +148,30 @@ def run_kpm(hessian, args):
     }
 
 
-def run_symplectic(hessian):
-    start = time.time()
-    D, S = SYM.full_williamson(hessian())
-    runtime = time.time() - start
+def run_symplectic(hessian, phonon_only=False):
+    hessian_matrix = hessian if isinstance(hessian, np.ndarray) else hessian()
 
-    mode_content = SYM.get_mode_content(hessian, S)
-    photon_content = np.sum(
-        mode_content[:, hessian.N_phonon : hessian.N_phonon + hessian.N_photon],
-        axis=1,
-    )
+    start = time.time()
+    D, S = SYM.full_williamson(hessian_matrix)
+    runtime = time.time() - start
 
     pol_freq = np.diag(D)[: D.shape[0] // 2]
     sort_idx = np.argsort(pol_freq)
 
-    return {
+    result = {
         "runtime": runtime,
         "pol_freq": CONST.to_cm(pol_freq)[sort_idx],
-        "photon_content": photon_content[sort_idx],
     }
+
+    if not phonon_only:
+        mode_content = SYM.get_mode_content(hessian, S)
+        photon_content = np.sum(
+            mode_content[:, hessian.N_matter : hessian.N_matter + hessian.N_photon],
+            axis=1,
+        )
+        result["photon_content"] = photon_content[sort_idx]
+
+    return result
 
 
 def write_pickle(path, payload):
@@ -155,11 +184,12 @@ def process_system(pickle_path, out_root, args):
     print(f"Initiating system {name}")
 
     system = load_system(pickle_path)
-    hessian = build_hessian(system)
+    hessian = build_hessian(system, phonon_only=args.phonon)
+    suffix = "_phonon" if args.phonon else ""
 
     if args.kpm:
-        kpm_path = out_root / f"kpm_{name}_{args.seed}.pkl"
-        if kpm_path.is_file():
+        kpm_path = out_root / f"kpm_{name}{suffix}_{args.seed}.pkl"
+        if kpm_path.is_file() and not args.force:
             print("Skip KPM!")
         else:
             result = run_kpm(hessian, args)
@@ -168,11 +198,11 @@ def process_system(pickle_path, out_root, args):
             write_pickle(kpm_path, result)
 
     if args.sym:
-        sym_path = out_root / f"sym_{name}.pkl"
-        if sym_path.is_file():
+        sym_path = out_root / f"sym_{name}{suffix}.pkl"
+        if sym_path.is_file() and not args.force:
             print("Skip SYM!")
         else:
-            result = run_symplectic(hessian)
+            result = run_symplectic(hessian, phonon_only=args.phonon)
             print("runtime", result["runtime"])
             print("Done, writing pickle file.")
             write_pickle(sym_path, result)

@@ -17,6 +17,12 @@ class KpmResult:
     runtime : dict       # runtime
 
 class BaseKPM:
+    """
+    Base class for all KPM method in this script
+    Args:
+        + seed (int): random seed for generating probe vectors
+        + nvecs (int): number of random probe vectors to be used
+    """
     def __init__(self, seed, nvecs, K_dim):
 
         self.seed = None

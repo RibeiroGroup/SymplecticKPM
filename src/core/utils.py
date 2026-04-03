@@ -35,9 +35,6 @@ def to_cm(array):
     freq =  array / ((CONST.c * 10**2) * CONST.h / Eh)
     return freq
 
-def calculate_cavity_length(cavity_freq):
-    return np.pi / (convert_wavenumber(cavity_freq) / c)
-
 def convert_mass(array):
     """
     Convert mass in Dalton to a.u.
@@ -63,10 +60,8 @@ def convert_dipole(array):
     dipole /= (1e2  * CONST.e * a0)
 
     return dipole
-
-
 def calculate_cavity_length(cavity_freq):
-    return np.pi / (convert_wavenumber(cavity_freq) / CONST.c)
+    return np.pi / (convert_wavenumber(cavity_freq) / c)
 
 def generate_all_kvector(cavity, max_frequency, min_frequency = 0):
 
@@ -295,7 +290,6 @@ class GaussianKernelDOS(BaseKernelDOS):
         gauss = np.exp(-0.5 * (x - xref) ** 2 / gamma ** 2)
 
         return gauss / denom
-
 
 
 
