@@ -22,7 +22,7 @@ mkdir -p "experiment/test"
 pickle_disorder_path="experiment/test/disorder_500.pkl"
 pickle_order_path="experiment/test/order_500.pkl"
 
-python experiment/pickle_dyson_phonon.py -N 500 -f $pfreq -m $mass -g $g -s 1 -p $pin -rsc --N-cav 500 -cz $cfreq -cx 1 -o "$pickle_disorder_path"
+python experiment/pickle_dyson_phonon.py -N 500 -f $pfreq -m $mass -g $g -s 1 -p $pin -rm --N-cav 500 -cz $cfreq -cx 1 -o "$pickle_disorder_path"
 echo "Finish disorder system with 500 sites. Saved to $pickle_disorder_path"
 
 python experiment/pickle_dyson_phonon.py -N 500 -f $pfreq -m $mass -g $g -s 1 -p $pin --N-cav 500 -cz $cfreq -cx 1 -o "$pickle_order_path"
