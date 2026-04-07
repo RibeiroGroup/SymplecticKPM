@@ -120,9 +120,11 @@ class OriginalKPM(BaseKPM):
         sqrtK = U @ np.diag(np.sqrt(D)) @ U.T
 
         self.Hw = 1j * sqrtK @ getJK(sqrtK)
+        omega, _ = np.linalg.eigh(self.Hw)
 
         if self.Emax is None:
-            self.Emax = abs(eigs(self.Hw, 1, return_eigenvectors = False)[0].real)
+            #self.Emax = abs(eigs(self.Hw, 1, return_eigenvectors = False)[0].real)
+            self.Emax = np.max(abs(omega))
 
         self.Hw_scalar = 1 / (self.Emax * self.pad)
         self.Hw *= self.Hw_scalar

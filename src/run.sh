@@ -3,13 +3,17 @@ set -euo pipefail
 
 #
 #####################################################################################################################################
-N=1000
-pfreq=250
-pin=500
+N=1200
 mass=100
 
-cfreq1=501
-cfreq2=707
+pfreq1=300
+pin1=500
+
+pfreq2=250
+pin2=100
+
+cfreq1=500
+cfreq2=500
 
 g=0.5
 
@@ -24,10 +28,10 @@ mkdir -p "experiment/test"
 pickle_disorder_path="experiment/test/disorder_500.pkl"
 pickle_order_path="experiment/test/order_500.pkl"
 
-python experiment/pickle_dyson_phonon.py -N $N -f $pfreq -m $mass -g $g -s 1 -p $pin -rsc --gamma 1 --N-cav $N -cz $cfreq1 -cx 1 -o "$pickle_disorder_path"
+python experiment/pickle_dyson_phonon.py -N $N -f $pfreq1 -m $mass -g $g -s 1 -p $pin1 -rsc --N-cav $N -cz $cfreq1 -cx 1 -o "$pickle_disorder_path"
 echo "Finish disorder system with 500 sites. Saved to $pickle_disorder_path"
 
-python experiment/pickle_dyson_phonon.py -N $N -f $pfreq -m $mass -g $g -s 1 -p $pin --N-cav $N -cz $cfreq2 -cx 1 -o "$pickle_order_path"
+python experiment/pickle_dyson_phonon.py -N $N -f $pfreq2 -m $mass -g $g -s 1 -p $pin2 --N-cav $N -cz $cfreq2 -cx 1 -o "$pickle_order_path"
 echo "Finish order system with 500 sites. Saved to $pickle_order_path"
 
 #####################################################################################################################################
