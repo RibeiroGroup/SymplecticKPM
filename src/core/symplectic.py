@@ -189,8 +189,13 @@ def getWZ(hessian):
     #    n = hessian.shape[0] // 2
     #    mw = np.diag(hessian)[:n]
     #else: raise Exception
-    n = len(hessian.diagonal) // 2
-    mw = hessian.diagonal[:n]
+    try:
+        n = len(hessian.diagonal) // 2
+        mw = hessian.diagonal[:n]
+    except TypeError:
+        diagonal = np.diag(hessian)
+        n = len(diagonal) // 2
+        mw = diagonal[:n]
     
     WZ = np.zeros((n * 2, n * 2), dtype = np.complex128)
 
@@ -208,6 +213,8 @@ def getWZ(hessian):
 
 def get_mode_content(hessian, S):
     """
+    Return the content of original mode in the normal modes obtained from 
+    symplectic diagonalization. 
     """
 
     WZ = getWZ(hessian)

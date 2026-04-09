@@ -86,6 +86,12 @@ def parse_args():
         help = 'Ignore the result pickle, force the calculation.'
             )
 
+    parser.add_argument(
+        "--mode-content",
+        action = 'store_true',
+        help = 'Save the full mode content. WARNING: large matrix.'
+    )
+
     args = parser.parse_args()
 
     if not args.kpm and not args.sym:
@@ -148,7 +154,7 @@ def run_kpm(hessian, args):
     }
 
 
-def run_symplectic(hessian, phonon_only=False):
+def run_symplectic(hessian, phonon_only, save_mode_content):
     hessian_matrix = hessian if isinstance(hessian, np.ndarray) else hessian()
 
     start = time.time()
@@ -164,12 +170,23 @@ def run_symplectic(hessian, phonon_only=False):
     }
 
     if not phonon_only:
+
         mode_content = SYM.get_mode_content(hessian, S)
+
         photon_content = np.sum(
             mode_content[:, hessian.N_matter : hessian.N_matter + hessian.N_photon],
             axis=1,
         )
         result["photon_content"] = photon_content[sort_idx]
+
+    else:
+
+        mode_content = SYM.get_mode_content(hessian, S)
+
+    if save_mode_content:
+        result['mode_content'] = np.round(
+            mode_content.real, decimals = 5
+            )
 
     return result
 
@@ -202,7 +219,9 @@ def process_system(pickle_path, out_root, args):
         if sym_path.is_file() and not args.force:
             print("Skip SYM!")
         else:
-            result = run_symplectic(hessian, phonon_only=args.phonon)
+            result = run_symplectic(
+                hessian, phonon_only=args.phonon, save_mode_content = args.mode_content
+                )
             print("runtime", result["runtime"])
             print("Done, writing pickle file.")
             write_pickle(sym_path, result)
