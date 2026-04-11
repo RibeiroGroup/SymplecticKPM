@@ -4,18 +4,19 @@ set -euo pipefail
 #
 #####################################################################################################################################
 N=512
+N_cav=256
 mass=100
 
-pfreq1=300
-pin1=499
+pfreq1=400
+pin1=598
 
-pfreq2=245
-pin2=100
+pfreq2=283
+pin2=200
 
-cfreq1=500
-cfreq2=500
+cfreq1=600
+cfreq2=600
 
-g=0.5
+g=200
 
 moment=1200
 nvecs=32
@@ -29,11 +30,13 @@ pickle_disorder_path="experiment/test/disorder_500.pkl"
 pickle_order_path="experiment/test/order_500.pkl"
 
 python experiment/pickle_dyson_phonon.py -N $N -f $pfreq1 -m $mass -g $g -s 1 -p $pin1 -rsc \
-    --N-cav $N -cz $cfreq1 -cx 1 -o "$pickle_disorder_path"
+    --N-cav $N_cav -cz $cfreq1 -cx 1 -o "$pickle_disorder_path"
+
 echo "Finish disorder system with 500 sites. Saved to $pickle_disorder_path"
 
 python experiment/pickle_dyson_phonon.py -N $N -f $pfreq2 -m $mass -g $g -s 1 -p $pin2 \
-    --N-cav $N -cz $cfreq2 -cx 1 -o "$pickle_order_path"
+    --N-cav $N_cav -cz $cfreq2 -cx 1 -o "$pickle_order_path"
+
 echo "Finish order system with 500 sites. Saved to $pickle_order_path"
 
 #####################################################################################################################################
@@ -45,6 +48,7 @@ kpm_out_path="experiment/test/phonon_kpm"
 
 python run/solve_small.py "$pickle_disorder_path" -o "$kpm_out_path" --phonon --sym --mode-content \
     --kpm  --seed 1 --nvecs $nvecs -m $moment -f
+
 python run/solve_small.py "$pickle_order_path" -o "$kpm_out_path" --phonon --sym --mode-content\
     --kpm  --seed 1 --nvecs $nvecs -m $moment -f
 

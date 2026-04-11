@@ -69,7 +69,7 @@ def parse_args():
         "-g",
         type=float,
         default=0.0,
-        help="Light-matter coupling strength as a fraction of --phonon-freq.",
+        help="Light-matter coupling strength as frequency in cm^{-1}",
     )
     parser.add_argument(
         "--random-seed",
@@ -203,12 +203,15 @@ def build_phonon(args, cavity):
     return phonon
 
 
-def compute_omega_r(phonon, phonon_freq_cm, coupling_fraction):
-    if coupling_fraction == 0.0:
+def compute_omega_r(phonon, phonon_freq_cm, coupling_strength):
+    if coupling_strength == 0.0:
         return 0.0
+
     mean_mass = float(np.mean(np.asarray(phonon.masses, dtype=np.float64)))
+    coupling_strength = convert_wavenumber(coupling_strength)
+
     return float(
-        convert_wavenumber(phonon_freq_cm * coupling_fraction)
+        coupling_strength
         * np.sqrt(mean_mass)
         / np.sqrt(phonon.N)
     )
@@ -239,7 +242,7 @@ def main():
     omega_r = compute_omega_r(
         phonon=phonon,
         phonon_freq_cm=args.phonon_freq,
-        coupling_fraction=args.coupling_str,
+        coupling_strength=args.coupling_str,
     )
 
     system = {
@@ -253,7 +256,7 @@ def main():
             "phonon_freq_cm": args.phonon_freq,
             "pin_freq_cm": args.pin_freq,
             "mass_dalton": args.mass,
-            "coupling_fraction": args.coupling_str,
+            "coupling_strength": args.coupling_str,
             "random_seed": args.random_seed,
             "random_mass": args.random_mass,
             "random_spring_constant": args.random_spring_constant,
