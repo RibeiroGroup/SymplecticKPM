@@ -56,14 +56,23 @@ def random_vector_on_unit_sphere(N, seed = 1):
     return np.vstack(random_vec)
 
 class DysonLinearPhonon:
+    """
+    Class for Dyson linear disordered phonon chain
+    Args:
+        + dimension (tuple of three floats): dimensions of the box that contain the phonon
+            chain along the x,y, and z direction
+        + 
+    """
     def __init__(
         self, 
         dimension,
-        N, a,
+        N, 
+        a,
         spring_constants,
         masses,
         random_seed,
-        pinning = None
+        pinning = None,
+        dipole_orientation = None
     ):
 
         assert isinstance(spring_constants, np.ndarray)  
