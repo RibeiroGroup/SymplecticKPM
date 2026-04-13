@@ -72,6 +72,7 @@ class DysonLinearPhonon:
         masses,
         random_seed,
         pinning = None,
+        orientation = np.array([1,0,0]),
         dipole_orientation = None
     ):
 
@@ -98,7 +99,7 @@ class DysonLinearPhonon:
         # center the phonon cube at the center of the space
         center = np.array([Lx, Ly, Lz]) / 2 
         # determine the initial grid point with indices (0, 0, 0)
-        coord = center - np.array([N/2, 0, 0]) * a
+        coord = center - orientation * N/2 * a
         
         # enumerate all possible indices
         self.sites_idx = np.arange(N)
@@ -113,7 +114,19 @@ class DysonLinearPhonon:
         self.sites[:, 1] = coord[1]
         self.sites[:, 2] = coord[2]
 
-        self.u = random_vector_on_unit_sphere(len(self.sites), seed = random_seed)
+        if dipole_orientation is None:
+            self.u = random_vector_on_unit_sphere(len(self.sites), seed = random_seed)
+        else:
+            rng = np.random.default_rng(seed = random_seed)
+            self.u = np.zeros((N,3))
+            if dipole_orientation == 'x':
+                self.u[:,0] = rng.uniform(low = -1, high = 1, size = N)
+            elif dipole_orientation == 'y':
+                self.u[:,1] = rng.uniform(low = -1, high = 1, size = N)
+            elif dipole_orientation == 'z':
+                self.u[:,2] = rng.uniform(low = -1, high = 1, size = N)
+            else:
+                raise Exception("Does not recognize dipole_orientation ", dipole_orientation)
 
         self.masses = masses
         self.spring_constants = spring_constants

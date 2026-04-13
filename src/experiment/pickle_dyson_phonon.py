@@ -196,6 +196,8 @@ def build_phonon(args, cavity):
         pinning=np.asarray(pin_spring_constants, dtype=np.float64),
         masses=np.asarray(masses, dtype=np.float64),
         random_seed=args.random_seed,
+        orientation = np.array([0,0,1]),
+        dipole_orientation = None
     )
     phonon.a = spacing
     phonon.M = np.asarray(phonon.masses, dtype=np.float64)
@@ -212,7 +214,7 @@ def compute_omega_r(phonon, phonon_freq_cm, coupling_strength):
 
     return float(
         coupling_strength
-        * np.sqrt(mean_mass)
+        * np.sqrt(mean_mass) * 2 * 2
         / np.sqrt(phonon.N)
     )
 
