@@ -122,18 +122,19 @@ def build_hessian(system, phonon_only = False):
         )
 
 
-def build_projector(hessian, phonon_only=False):
+def build_projector(hessian, project_photon=True, phonon_only=False):
     if phonon_only:
         return np.eye(hessian.shape[0], dtype=np.float64)
 
     return POL.get_projector(
         N_matter=hessian.N_matter,
         N_photon=hessian.N_photon,
+        project_photon = project_photon
     )
 
-def run_kpm(hessian, args):
+def run_kpm(hessian, args, project_photon = True):
     hessian_matrix = hessian if isinstance(hessian, np.ndarray) else hessian()
-    projector = build_projector(hessian, phonon_only=args.phonon)
+    projector = build_projector(hessian, project_photon = project_photon, phonon_only=args.phonon)
     kpm = HKPM.OriginalKPM(
         seed=args.seed,
         nvecs=args.nvecs,
@@ -202,30 +203,46 @@ def process_system(pickle_path, out_root, args):
 
     system = load_system(pickle_path)
     hessian = build_hessian(system, phonon_only=args.phonon)
-    suffix = "_phonon" if args.phonon else ""
 
     if args.kpm:
-        kpm_path = out_root / f"kpm_{name}{suffix}_{args.seed}.pkl"
-        if kpm_path.is_file() and not args.force:
-            print("Skip KPM!")
+        if args.phonon:
+            kpm_phonon_path = out_root / f"kpm_{name}_{args.seed}.pkl"
+            if kpm_phonon_path.is_file() and not args.force:
+                print("Skip KPM!")
+            else:
+                result = run_kpm(hessian, args)
+                print("runtime", result["runtime"])
+                print("Done, writing pickle file.")
+                write_pickle(kpm_phonon_path, result)
         else:
-            result = run_kpm(hessian, args)
-            print("runtime", result["runtime"])
-            print("Done, writing pickle file.")
-            write_pickle(kpm_path, result)
+            kpm_photon_path = out_root / f"kpm_photon_{name}_{args.seed}.pkl"
+            kpm_phonon_path = out_root / f"kpm_phonon_{name}_{args.seed}.pkl"
+            if kpm_photon_path.is_file() and kpm_phonon_path.is_file() and not args.force:
+                print("Skip KPM!")
+            else:
+                result = run_kpm(hessian, args, project_photon = True)
+                print("runtime", result["runtime"])
+                print("Done, writing pickle file.")
+                write_pickle(kpm_photon_path, result)
+
+                result = run_kpm(hessian, args, project_photon = False)
+                print("runtime", result["runtime"])
+                print("Done, writing pickle file.")
+                write_pickle(kpm_phonon_path, result)
 
     if args.sym:
-        sym_path = out_root / f"sym_{name}{suffix}.pkl"
+        sym_path = out_root / f"sym_{name}.pkl"
         if sym_path.is_file() and not args.force:
             print("Skip SYM!")
         else:
             result = run_symplectic(
-                hessian, phonon_only=args.phonon, save_mode_content = args.mode_content
+                hessian, 
+                phonon_only=args.phonon, 
+                save_mode_content = args.mode_content
                 )
             print("runtime", result["runtime"])
             print("Done, writing pickle file.")
             write_pickle(sym_path, result)
-
 
 def main():
     args = parse_args()

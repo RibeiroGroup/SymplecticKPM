@@ -133,7 +133,7 @@ def construct_hessian_matrix(
 
     return hessian
 
-def get_projector(N_matter, N_photon):
+def get_projector(N_matter, N_photon, project_photon = True):
 
     n = N_matter + N_photon
 
@@ -146,8 +146,12 @@ def get_projector(N_matter, N_photon):
     hessian = np.zeros((2 * n, 2 * n))
     diagonal = np.zeros(2 * n)
 
-    diagonal[qf_slice] = 1
-    diagonal[pf_slice] = 1
+    if project_photon:
+        diagonal[qf_slice] = 1
+        diagonal[pf_slice] = 1
+    elif not project_photon:
+        diagonal[qm_slice] = 1
+        diagonal[pm_slice] = 1
 
     np.fill_diagonal(hessian, diagonal)
 

@@ -78,7 +78,7 @@ class DysonLinearPhonon:
 
         assert isinstance(spring_constants, np.ndarray)  
         assert len(spring_constants) == N - 1
-        assert np.all(spring_constants > 0)
+        assert np.all(spring_constants >= 0)
 
         assert isinstance(masses, np.ndarray) 
         assert len(masses) == N

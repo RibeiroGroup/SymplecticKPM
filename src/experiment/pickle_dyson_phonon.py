@@ -59,6 +59,9 @@ def parse_args():
         help = 'Pinning frequency for the phonon chain'
             )
     parser.add_argument(
+        "--pin-freq-variance", '-pfv', type = float, default = 0.0
+        )
+    parser.add_argument(
         "--gamma",
         type=float,
         default=1.0,
@@ -187,6 +190,12 @@ def build_phonon(args, cavity):
         spring_constants = rng.gamma(shape=args.gamma, scale=mean_spring, size=args.N - 1)
 
     pin_spring_constants = np.ones(args.N) * mean_mass_au * pin_freq_au**2
+    if args.pin_freq_variance == 0:
+        pass
+    else:
+        pin_spring_constants += rng.normal(
+                scale = convert_wavenumber(args.pin_freq_variance), 
+                size = args.N)
 
     phonon = DysonLinearPhonon(
         dimension=dimension,
