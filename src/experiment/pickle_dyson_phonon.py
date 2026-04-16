@@ -88,6 +88,15 @@ def parse_args():
         help="Override lattice spacing in bohr.",
     )
     parser.add_argument(
+            "--offset", type = float, default = 100,
+            help = 'The distance between the phonon chain the mirror/cavity edge'
+            )
+    parser.add_argument(
+            '--xyz', type = str, default = 'z',
+            choices = ('x', 'y', 'z'),
+            help = 'Orientation of the phonon chain. Values: x, y, or z'
+            )
+    parser.add_argument(
         "--cavity-path",
         "-cav",
         type=str,
@@ -164,9 +173,16 @@ def construct_cavity(args):
     return cavity
 
 
-def build_phonon(args, cavity):
+def build_phonon(args, cavity, xyz = 'z'):
+
+    if xyz == 'x':
+        idx = 0; unit_vec = np.array([1,0,0])
+    elif xyz == 'y':
+        idx = 1; unit_vec = np.array([0,1,0])
+    elif xyz == 'z':
+        idx = 2; unit_vec = np.array([0,0,1])
+
     dimension = tuple(np.asarray(cavity.box_dim, dtype=np.float64))
-    l_x = float(dimension[0])
 
     freq_au = float(convert_wavenumber(args.phonon_freq))
     pin_freq_au = float(convert_wavenumber(args.pin_freq))
@@ -175,7 +191,10 @@ def build_phonon(args, cavity):
 
     rng = np.random.default_rng(seed=args.random_seed)
 
-    spacing = args.spacing if args.spacing is not None else l_x / args.N
+    phonon_length = float(dimension[idx]) - args.offset * 2
+    assert phonon_length > 0
+    spacing = args.spacing if args.spacing is not None else phonon_length / args.N
+
     if spacing <= 0:
         raise ValueError("Dyson phonon spacing must be positive")
 
@@ -189,13 +208,17 @@ def build_phonon(args, cavity):
     if args.random_spring_constant:
         spring_constants = rng.gamma(shape=args.gamma, scale=mean_spring, size=args.N - 1)
 
-    pin_spring_constants = np.ones(args.N) * mean_mass_au * pin_freq_au**2
-    if args.pin_freq_variance == 0:
-        pass
-    else:
-        pin_spring_constants += rng.normal(
+    pin_freqs = np.full(args.N, pin_freq_au, dtype=np.float64)
+    if args.pin_freq_variance != 0:
+        pin_freqs += rng.normal(
                 scale = convert_wavenumber(args.pin_freq_variance), 
                 size = args.N)
+        if np.any(pin_freqs < 0):
+            raise ValueError(
+                "Sampled pinning frequencies must be non-negative; "
+                "reduce --pin-freq-variance or increase --pin-freq"
+            )
+    pin_spring_constants = mean_mass_au * pin_freqs**2
 
     phonon = DysonLinearPhonon(
         dimension=dimension,
@@ -205,7 +228,7 @@ def build_phonon(args, cavity):
         pinning=np.asarray(pin_spring_constants, dtype=np.float64),
         masses=np.asarray(masses, dtype=np.float64),
         random_seed=args.random_seed,
-        orientation = np.array([0,0,1]),
+        orientation = unit_vec,
         dipole_orientation = None
     )
     phonon.a = spacing
@@ -223,7 +246,7 @@ def compute_omega_r(phonon, phonon_freq_cm, coupling_strength):
 
     return float(
         coupling_strength
-        * np.sqrt(mean_mass) * 2 * 2
+        * np.sqrt(mean_mass)
         / np.sqrt(phonon.N)
     )
 
@@ -249,7 +272,7 @@ def main():
     else:
         cavity = construct_cavity(args)
 
-    phonon = build_phonon(args, cavity)
+    phonon = build_phonon(args, cavity, xyz=args.xyz)
     omega_r = compute_omega_r(
         phonon=phonon,
         phonon_freq_cm=args.phonon_freq,
@@ -273,6 +296,7 @@ def main():
             "random_spring_constant": args.random_spring_constant,
             "gamma": args.gamma,
             "spacing": args.spacing,
+            "xyz": args.xyz,
             "cavity_path": args.cavity_path,
             "N_cav": args.N_cav,
             "cavity_freq_x": args.cavity_freq_x,

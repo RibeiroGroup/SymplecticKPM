@@ -4,20 +4,20 @@ set -euo pipefail
 #####################################################################################################################################
 N=500
 N_cav=$(($N/2))
-mass=10
+mass=1
 
-pfreq=400
+pfreq=300
 pin=598
 pfv=0
 
 cfreq=600
-g=50
+g=100
 
 moment=1200
 nvecs=32
 seed=1
 
-cx=2
+cx=$((500*4/$N))
 #####################################################################################################################################
 
 run_id="N${N}_pf${pfreq}_pin${pin}_pfv${pfv}_cf${cfreq}_g${g}_cx${cx}_seed${seed}"
@@ -49,7 +49,7 @@ cat > "${run_root}/params.json" <<EOF
 EOF
 
 python experiment/pickle_dyson_phonon.py -N $N -f $pfreq -m $mass -g $g -s 1 -p $pin -pfv $pfv -rsc \
-    --N-cav $N_cav -cz $cfreq -cx $cx -o "$pickle_disorder_path"
+    --N-cav $N_cav -cz $cfreq -cx $cx -o "$pickle_disorder_path" --xyz x
 
 echo "Finished disordered system. Saved to $pickle_disorder_path"
 

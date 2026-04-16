@@ -93,6 +93,14 @@ class DysonLinearPhonon:
 
         assert N > 1, "DysonLinearPhonon requires N > 1"
     
+        orientation = np.asarray(orientation, dtype=np.float64)
+        if orientation.shape != (3,):
+            raise ValueError("orientation must be a length-3 vector")
+        orientation_norm = np.linalg.norm(orientation)
+        if np.isclose(orientation_norm, 0.0):
+            raise ValueError("orientation must be non-zero")
+        orientation = orientation / orientation_norm
+
         Lx, Ly, Lz = dimension
         self.Lx, self.Ly, self.Lz = Lx, Ly, Lz
 
@@ -106,13 +114,15 @@ class DysonLinearPhonon:
 
         self.N = N
 
-        x_sites = np.array(copy.deepcopy(self.sites_idx), dtype=np.float64)
-        x_sites = coord[0] + x_sites * a
-
-        self.sites = np.zeros((N, 3), dtype=np.float64)
-        self.sites[:, 0] = x_sites
-        self.sites[:, 1] = coord[1]
-        self.sites[:, 2] = coord[2]
+        site_offsets = np.array(copy.deepcopy(self.sites_idx), dtype=np.float64)[:, None] * a
+        self.sites = coord[None, :] + site_offsets * orientation[None, :]
+        if np.any(self.sites < 0) or np.any(self.sites[:, 0] > Lx) or np.any(self.sites[:, 1] > Ly) or np.any(self.sites[:, 2] > Lz):
+            raise ValueError(
+                "DysonLinearPhonon sites must remain inside the box defined by "
+                f"dimension={dimension}; got site coordinate range "
+                f"min={self.sites.min(axis=0)}, max={self.sites.max(axis=0)}"
+            )
+        self.orientation = orientation
 
         if dipole_orientation is None:
             self.u = random_vector_on_unit_sphere(len(self.sites), seed = random_seed)
