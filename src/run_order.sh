@@ -6,10 +6,10 @@ N=500
 N_cav=$(($N/2))
 mass=1
 
-#pfreq=260
-#pin=300
-pfreq=0
+pfreq=296
 pin=600
+#pfreq=0
+#pin=600
 
 pfv=0
 

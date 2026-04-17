@@ -269,12 +269,12 @@ class GaussianKernelDOS(BaseKernelDOS):
         if isinstance(gamma, np.ndarray):
             assert len(gamma) == len(discrete_points)
             self.gamma = gamma
-        if isinstance(gamma, float):
+        elif isinstance(gamma, float):
             self.gamma = gamma
         elif gamma is None:
             pass
         else:
-            raise Exception
+            raise Exception('Not support data type: ', type(gamma))
 
         super().__init__(discrete_points, scale)
 
