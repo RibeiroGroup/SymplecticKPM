@@ -55,6 +55,10 @@ def random_vector_on_unit_sphere(N, seed = 1):
 
     return np.vstack(random_vec)
 
+class BaseDysonPhonon:
+    def __init__(self):
+        pass
+
 class DysonLinearPhonon:
     """
     Class for Dyson linear disordered phonon chain
@@ -158,6 +162,10 @@ class DysonLinearPhonon:
     def generate_hessian(self, return_operator = False):
 
         return generate_hessian(self, return_operator = return_operator)
+
+class Dyson2dPhonon(BaseDysonPhonon):
+    def __init__(self):
+        pass
 
 def generate_hessian(phonon, return_operator):
     if return_operator:
