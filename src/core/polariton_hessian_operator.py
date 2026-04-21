@@ -20,6 +20,8 @@ sys.path.append(os.getcwd() + "/core")
 
 from nufft import NUFFT
 
+from core.utils import power_iteration
+
 
 class PolaritonHessianOperator:
     def __init__(self, matter, field, coupling_strength, nthreads=None):
@@ -61,6 +63,8 @@ class PolaritonHessianOperator:
         self.wC = self.field.omega
         self.wC2 = np.tile(self.wC, 2)
         self.g = coupling_strength
+
+        self.compute_Emax()
 
     def _vecdot_diagonal(self, vec1, vec2, vec3, vec4):
         """
@@ -197,6 +201,12 @@ class PolaritonHessianOperator:
         """
         half_dim = self.N1 + self.N2
         return np.hstack([vec[:, half_dim:], -vec[:, :half_dim]])
+
+    def compute_Emax(self):
+
+        vec = np.random.normal(size = (2 * self.N))
+
+        self.Emax = power_iteration(self, vec)
 
 
 class UnityProjector:

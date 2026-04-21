@@ -1,6 +1,14 @@
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 from dataclasses import dataclass
 
 import numpy as np
+from scipy.sparse.linalg import eigs
+
+from core.utils import getJK
 
 """
 Script for constructing the pseudo-Hessian matrix K of the polaritonic system
@@ -83,6 +91,13 @@ class PolaritonHessianMatrix:
         K = self.__call__()
         return vec @ K.T
 
+    def compute_Emax(self):
+
+        K = self.__call__()
+        jk = np.asarray(getJK(K), dtype=np.complex128)
+
+        self.Emax = float(abs(eigs(-1j * jk, 1, return_eigenvectors=False)[0].real))
+
 def construct_hessian_matrix(
     matter, field, Omega_R
     ):
@@ -131,6 +146,8 @@ def construct_hessian_matrix(
         pq_block = pq_block
     )
 
+    hessian.compute_Emax()
+
     return hessian
 
 def get_projector(N_matter, N_photon, project_photon = True):
@@ -156,4 +173,3 @@ def get_projector(N_matter, N_photon, project_photon = True):
     np.fill_diagonal(hessian, diagonal)
 
     return hessian
-

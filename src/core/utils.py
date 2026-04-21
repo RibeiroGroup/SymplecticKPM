@@ -99,7 +99,7 @@ def power_iteration(
     Using of the power iteration to search the largest eigenvalue
     of the operator.
     """
-    assert len(vec.shape) == 1 and len(vec) == self.N * 2
+    assert len(vec.shape) == 1 and len(vec) == operator.N * 2
 
     b_curr = vec[np.newaxis,:]
 
@@ -291,6 +291,16 @@ class GaussianKernelDOS(BaseKernelDOS):
 
         return gauss / denom
 
+def getJK(K):
+    n = int(K.shape[0] / 2)
+
+    JK = np.zeros(K.shape)
+    JK[:n,:n] =  K[n:,:n] #
+    JK[n:,n:] = -K[:n,n:] #
+    JK[n:,:n] = -K[:n,:n]
+    JK[:n,n:] =  K[n:,n:]
+
+    return JK
 
 
 
