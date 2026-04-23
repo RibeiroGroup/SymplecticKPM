@@ -95,11 +95,6 @@ def parse_args():
         help="Number of threads used by the operator-based Hessian.",
     )
     parser.add_argument(
-        "--operator",
-        action="store_true",
-        help="Use the operator Hessian instead of the dense matrix.",
-    )
-    parser.add_argument(
         "--force",
         "-f",
         action="store_true",
@@ -127,23 +122,14 @@ def load_system(path):
 
 def build_hessian(system, args):
     if args.phonon:
-        hessian = system["phonon"].generate_hessian(return_operator=args.operator)
-        if args.operator:
-            return hessian
-        return DenseBatchOperator(matrix=hessian)
+        hessian = system["phonon"].generate_hessian(return_operator=True)
+        return hessian
 
-    if args.operator:
-        return POL.PhononPolaritonHessianOperator(
-            phonon=system["phonon"],
-            field=system["field"],
-            Omega_R=system["Omega_R"],
-            nthreads=args.nthreads,
-        )
-
-    return POL.construct_hessian_matrix(
+    return POL.PhononPolaritonHessianOperator(
         phonon=system["phonon"],
         field=system["field"],
         Omega_R=system["Omega_R"],
+        nthreads=args.nthreads,
     )
 
 
@@ -159,7 +145,7 @@ def build_projector(hessian, project_photon=True, phonon_only=False):
     )
 
 
-def build_kpm(system, hessian, project_photon=True, phonon_only=False):
+def build_kpm(seed, system, hessian, project_photon=True, phonon_only=False):
     projector = build_projector(
         hessian,
         project_photon=project_photon,
@@ -167,7 +153,7 @@ def build_kpm(system, hessian, project_photon=True, phonon_only=False):
     )
 
     return KPM.FastKPM(
-        seed=None,
+        seed=seed,
         nvecs=1,
         K=hessian,
         K_dim=hessian.N * 2,
@@ -180,14 +166,15 @@ def get_rank_seed(seed, size, rank):
     return int(seed_seq.spawn(size)[rank].generate_state(1)[0])
 
 
-def run_kpm(system, hessian, args, comm, rank, size, project_photon=True):
+def run_kpm(seed, system, hessian, args, comm, rank, size, project_photon=True):
     kpm = build_kpm(
+        seed,
         system,
         hessian,
         project_photon=project_photon,
         phonon_only=args.phonon,
     )
-    rank_seed = get_rank_seed(args.seed, size, rank)
+    rank_seed = get_rank_seed(seed, size, rank)
     kpm.reset(seed=rank_seed, nvecs=args.nvecs)
 
     start = time.time()
@@ -214,8 +201,7 @@ def run_kpm(system, hessian, args, comm, rank, size, project_photon=True):
             "size": size,
             "nvecs_per_rank": args.nvecs,
             "total_nvecs": size * args.nvecs,
-            "seed": args.seed,
-            "operator": args.operator,
+            "seed": seed
         },
     }
 
@@ -255,7 +241,7 @@ def process_system(pickle_path, out_root, args, comm, rank, size):
 
     if args.phonon:
         result_path = targets[0]
-        result = run_kpm(system, hessian, args, comm, rank, size)
+        result = run_kpm(args.seed, system, hessian, args, comm, rank, size)
 
         if rank == 0:
             log(rank, f"runtime {result['runtime']:.6f}s")
@@ -266,6 +252,7 @@ def process_system(pickle_path, out_root, args, comm, rank, size):
     photon_path, phonon_path = targets
 
     photon_result = run_kpm(
+        args.seed,
         system,
         hessian,
         args,
@@ -275,6 +262,7 @@ def process_system(pickle_path, out_root, args, comm, rank, size):
         project_photon=True,
     )
     phonon_result = run_kpm(
+        args.seed,
         system,
         hessian,
         args,

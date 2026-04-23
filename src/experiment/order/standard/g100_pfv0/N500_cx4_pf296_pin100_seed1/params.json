@@ -1,13 +1,14 @@
 {
-  "system_type": "disorder",
+  "system_type": "order",
   "N": 500,
   "N_cav": 250,
   "mass": 1,
-  "pfreq": 300,
-  "pin": 598,
+  "pfreq": 296,
+  "pin": 100,
   "cfreq": 600,
   "g": 100,
   "moment": 1200,
   "nvecs": 32,
-  "seed": 1
+  "seed": 1,
+  "solver": "solve_small"
 }

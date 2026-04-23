@@ -59,7 +59,7 @@ class PhononPolaritonHessianOperator:
             raise AttributeError("field object must provide vecdot() or generate_hessian(return_operator=True)")
 
         # Number of phonon modes
-        self.N1 = self.phonon.N_phonon
+        self.N1 = getattr(self.phonon, "N_phonon", getattr(self.phonon, "N", len(self.phonon.sites)))
         # Number of EM modes (half of which is the number of k-vectors)
         self.N2 = len(self.field.k_vector) * 2
 
@@ -67,13 +67,6 @@ class PhononPolaritonHessianOperator:
 
         self.wC = field.omega
         self.wC2 = np.tile(self.wC, 2)
-        
-        self.diagonal = np.hstack([
-            phonon.M * phonon.wM ** 2,
-            self.wC2 ** 2,
-            1.0 / phonon.M,
-            [1] * len(field.omega) * 2
-            ])
 
         self.g = Omega_R
 
@@ -92,15 +85,16 @@ class PhononPolaritonHessianOperator:
         phonon_vec = np.hstack([vec1, vec3])
         phonon_w = self._phonon_hessian.vecdot(phonon_vec)
 
-        w = np.zeros((vec1.shape[0], 2 * self.N), dtype=vec1.dtype)
+        field_vec = np.hstack([vec2, vec4])
+        field_w = self._field_hessian.vecdot(field_vec)
+        out_dtype = np.result_type(phonon_w.dtype, field_w.dtype, np.float64)
+        w = np.zeros((vec1.shape[0], 2 * self.N), dtype=out_dtype)
 
         # Dipole self-energy is part of the polaritonic Hessian.
         w[:, :self.N1] = phonon_w[:, :self.N1] + (self.g ** 2 / 2) * vec1
         w[:, self.N : self.N + self.N1] = phonon_w[:, self.N1:]
 
         # Reuse cavity Hessian operator for photon (q, p) blocks.
-        field_vec = np.hstack([vec2, vec4])
-        field_w = self._field_hessian.vecdot(field_vec)
         w[:, self.N1 : self.N] = field_w[:, :self.N2]
         w[:, self.N + self.N1 : 2 * self.N] = field_w[:, self.N2:]
 
@@ -275,6 +269,10 @@ class PhononPolaritonHessianOperator:
             lamb_prev = lamb
 
         return eigenvalues[-1]
+
+    def compute_Emax(self):
+        vec = np.random.normal(size=(2 * self.N,))
+        return self.power_iteration(vec)
             
 
 @dataclass

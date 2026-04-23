@@ -7,6 +7,8 @@ from dataclasses import dataclass
 import numpy as np
 import numba as nb
 
+from core.utils import power_iteration
+
 path = '/'.join(os.getcwd().split('/')[:-1])
 sys.path.append(path + '/core')
 
@@ -205,6 +207,14 @@ class HessianOperator:
     nn_pairs : tuple = ()
     nn_value : float = 0.0
 
+    @property
+    def N(self):
+        return self.N_phonon
+
+    def _J(self, vec):
+        half_dim = self.N
+        return np.hstack([vec[:, half_dim:], -vec[:, :half_dim]])
+
     def vecdot(self, vec):
         """
         Accept vec with shape:
@@ -234,6 +244,10 @@ class HessianOperator:
             result += _nn_vecdot_batch(vec, self.nn_pairs, values = self.nn_value)
 
         return result
+
+    def compute_Emax(self):
+        vec = np.random.normal(size=(2 * self.N))
+        return power_iteration(self, vec)
 
 def generate_hessian(phonon : Phonon, return_operator = False):
     N_phonon = phonon.N_phonon
@@ -298,7 +312,6 @@ def _nn_vecdot_batch(vectors, nn_pairs, values):
         return_vec[:, idx2] += values * vectors[:, idx2]
 
     return return_vec
-
 
 
 

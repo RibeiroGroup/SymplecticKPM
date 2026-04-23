@@ -36,6 +36,8 @@ from dataclasses import dataclass
 import numpy as np
 import numba as nb
 
+from core.utils import power_iteration
+
 def random_vector_on_unit_sphere(N, seed = 1):
 
     rng = np.random.default_rng(seed = seed) 
@@ -54,10 +56,6 @@ def random_vector_on_unit_sphere(N, seed = 1):
         random_vec.append(test / norm)
 
     return np.vstack(random_vec)
-
-class BaseDysonPhonon:
-    def __init__(self):
-        pass
 
 class DysonLinearPhonon:
     """
@@ -163,10 +161,6 @@ class DysonLinearPhonon:
 
         return generate_hessian(self, return_operator = return_operator)
 
-class Dyson2dPhonon(BaseDysonPhonon):
-    def __init__(self):
-        pass
-
 def generate_hessian(phonon, return_operator):
     if return_operator:
         return HessianOperator(
@@ -208,34 +202,34 @@ class HessianOperator:
         assert len(self.pinning) == len(self.masses)
         self.N = len(self.masses)
 
+    def _J(self, vec):
+        half_dim = self.N
+        return np.hstack([vec[:, half_dim:], -vec[:, :half_dim]])
+
     def vecdot(self, vec):
+        vec = np.asarray(vec)
 
-        assert len(vec.shape) == 2
-        assert vec.shape[1] == self.N * 2
+        if vec.ndim != 2:
+            raise ValueError("vec must be a 2D batch array")
+        if vec.shape[1] != self.N * 2:
+            raise ValueError(
+                f"vec has unexpected width {vec.shape[1]} for operator dimension {2 * self.N}"
+            )
 
-        return _nn_vecdot(
-                vec, 
-                K = self.spring_constants, 
-                N = self.N, 
-                M = self.masses,
-                k = self.pinning
-                ) 
+        q = vec[:, : self.N]
+        p = vec[:, self.N :]
 
-@nb.jit(cache = True)
-def _nn_vecdot(vec, K, N, M, k):
-    return_vec = np.zeros(vec.shape)
+        result = np.zeros(vec.shape, dtype=np.result_type(vec.dtype, np.float64))
+        result_q = result[:, : self.N]
+        result_p = result[:, self.N :]
 
-    for i in range(N):
-        return_vec[:,i] += k[i] * vec[:, i]
+        result_q += self.pinning[None, :] * q
+        result_q[:, :-1] += self.spring_constants[None, :] * (q[:, :-1] - q[:, 1:])
+        result_q[:, 1:] += self.spring_constants[None, :] * (q[:, 1:] - q[:, :-1])
+        result_p += (1.0 / self.masses)[None, :] * p
 
-        if i != 0:
-            return_vec[:,i] += K[i-1] * vec[:, i]
-            return_vec[:,i] += - K[i-1] * vec[:,i-1]
+        return result
 
-        if i != len(K):
-            return_vec[:,i] += K[i] * vec[:, i]
-            return_vec[:,i] += - K[i] * vec[:,i+1]
-
-        return_vec[:, i + N] += (1 / M[i]) * vec[:, i + N]
-
-    return return_vec
+    def compute_Emax(self):
+        vec = np.random.normal(size=(2 * self.N))
+        return power_iteration(self, vec)

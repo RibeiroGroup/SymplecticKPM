@@ -53,7 +53,7 @@ python experiment/pickle_dyson_phonon.py -N $N -f $pfreq -m $mass -g $g -s 1 -p 
 
 echo "Solving photonic Density of States for Phonon-Microcavity System"
 
-python run/solve_small.py "$pickle_disorder_path" -o "$pdos_root" --mode-content \
+python run/kpm_mpi.py "$pickle_disorder_path" -o "$pdos_root" --mode-content \
     --kpm --seed $seed --nvecs $nvecs -m $moment -f --sym 
 
 echo "Disordered run complete. Outputs stored in $run_root"

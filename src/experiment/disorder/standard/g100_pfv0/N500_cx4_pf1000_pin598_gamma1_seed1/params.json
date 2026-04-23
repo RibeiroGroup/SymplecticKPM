@@ -9,5 +9,6 @@
   "g": 100,
   "moment": 1200,
   "nvecs": 32,
-  "seed": 1
+  "seed": 1,
+  "solver": "solve_small"
 }
