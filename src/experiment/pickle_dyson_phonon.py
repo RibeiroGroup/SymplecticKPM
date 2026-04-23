@@ -4,15 +4,12 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from scipy.sparse.linalg import eigs
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from core.constant import convert_mass, convert_wavenumber
 from core.dyson_phonon import DysonLinearPhonon
 from core.electromagnetic import OpticalCavity
-from core.kpm import getJK
-from core.phonon_coupling import construct_hessian_matrix
 from core.utils import calculate_cavity_length
 
 
@@ -250,20 +247,6 @@ def compute_omega_r(phonon, phonon_freq_cm, coupling_strength):
         / np.sqrt(phonon.N)
     )
 
-
-def compute_emax(system):
-    if len(system["phonon"]) > 10000:
-        raise Exception("Size of the system > 10000. Terminated!")
-
-    hessian = construct_hessian_matrix(
-        phonon=system["phonon"],
-        field=system["field"],
-        Omega_R=system["Omega_R"],
-    )
-    jk = np.asarray(getJK(hessian()), dtype=np.complex128)
-    return float(abs(eigs(-1j * jk, 1, return_eigenvectors=False)[0].real))
-
-
 def main():
     args = parse_args()
 
@@ -303,7 +286,6 @@ def main():
             "cavity_freq_z": args.cavity_freq_z,
         },
     }
-    #system["Emax"] = compute_emax(system)
 
     out_path = Path(args.out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)

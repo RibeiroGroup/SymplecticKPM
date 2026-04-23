@@ -2,6 +2,7 @@ import argparse
 import pickle
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -14,6 +15,28 @@ import core.hopfield_kpm as KPM
 import core.phonon_coupling as POL
 import core.polariton_hessian_operator as PHO
 import run.utils as run_utils
+
+
+@dataclass
+class DenseBatchOperator:
+    matrix: np.ndarray
+
+    @property
+    def N(self):
+        return self.matrix.shape[0] // 2
+
+    def vecdot(self, vec):
+        vec = np.asarray(vec)
+
+        if vec.ndim != 2:
+            raise ValueError("vec must be a 2D batch array")
+        if vec.shape[1] != self.matrix.shape[0]:
+            raise ValueError(
+                "vec has unexpected width: "
+                f"{vec.shape[1]} for matrix dimension {self.matrix.shape[0]}"
+            )
+
+        return vec @ self.matrix.T
 
 
 def parse_args():
@@ -76,6 +99,12 @@ def parse_args():
         action="store_true",
         help="Use the operator Hessian instead of the dense matrix.",
     )
+    parser.add_argument(
+        "--force",
+        "-f",
+        action="store_true",
+        help="Overwrite existing result pickle files.",
+    )
 
     args = parser.parse_args()
 
@@ -98,7 +127,10 @@ def load_system(path):
 
 def build_hessian(system, args):
     if args.phonon:
-        return system["phonon"].generate_hessian(return_operator=args.operator)
+        hessian = system["phonon"].generate_hessian(return_operator=args.operator)
+        if args.operator:
+            return hessian
+        return DenseBatchOperator(matrix=hessian)
 
     if args.operator:
         return POL.PhononPolaritonHessianOperator(
@@ -133,11 +165,13 @@ def build_kpm(system, hessian, project_photon=True, phonon_only=False):
         project_photon=project_photon,
         phonon_only=phonon_only,
     )
+
     return KPM.FastKPM(
-        K_operator=hessian,
+        seed=None,
+        nvecs=1,
+        K=hessian,
         K_dim=hessian.N * 2,
-        Pi_operator=projector,
-        Emax=system["Emax"],
+        Pi=projector
     )
 
 
@@ -154,16 +188,14 @@ def run_kpm(system, hessian, args, comm, rank, size, project_photon=True):
         phonon_only=args.phonon,
     )
     rank_seed = get_rank_seed(args.seed, size, rank)
+    kpm.reset(seed=rank_seed, nvecs=args.nvecs)
 
     start = time.time()
-    moment_local = kpm.get_moment(
-        rank_seed,
-        max_moment=args.moment,
-        nvecs=args.nvecs,
-    )
+    moment_local = np.asarray(kpm.get_moment(num_moments=args.moment), dtype=np.float64)
     moment_sum = comm.allreduce(moment_local, op=MPI.SUM)
     moment_avg = moment_sum / size
-    runtime = time.time() - start
+    runtime_local = time.time() - start
+    runtime = comm.reduce(runtime_local, op=MPI.MAX, root=0)
 
     if rank != 0:
         return None
@@ -178,6 +210,13 @@ def run_kpm(system, hessian, args, comm, rank, size, project_photon=True):
     return {
         "kpm_result": kpm_result,
         "runtime": runtime,
+        "mpi": {
+            "size": size,
+            "nvecs_per_rank": args.nvecs,
+            "total_nvecs": size * args.nvecs,
+            "seed": args.seed,
+            "operator": args.operator,
+        },
     }
 
 
@@ -186,37 +225,45 @@ def write_pickle(path, payload):
         pickle.dump(payload, handle)
 
 
+def log(rank, message):
+    if rank == 0:
+        print(message, flush=True)
+
+
 def process_system(pickle_path, out_root, args, comm, rank, size):
     name = Path(pickle_path).stem
-    print(f"Initiating system {name}")
+    if args.phonon:
+        targets = [out_root / f"kpm_{name}_{args.seed}.pkl"]
+    else:
+        targets = [
+            out_root / f"kpm_photon_{name}_{args.seed}.pkl",
+            out_root / f"kpm_phonon_{name}_{args.seed}.pkl",
+        ]
+
+    should_skip = comm.bcast(
+        all(path.is_file() for path in targets) and not args.force if rank == 0 else None,
+        root=0,
+    )
+    if should_skip:
+        log(rank, f"Skipping {name}: output pickle files already exist.")
+        return
+
+    log(rank, f"Initiating system {name}")
 
     system = load_system(pickle_path)
     hessian = build_hessian(system, args)
 
     if args.phonon:
-        result_path = out_root / f"kpm_{name}_{args.seed}.pkl"
-        result_exists = comm.bcast(result_path.is_file() if rank == 0 else None, root=0)
-        if result_exists:
-            print("Found pickle file, skip!")
-            return
-
+        result_path = targets[0]
         result = run_kpm(system, hessian, args, comm, rank, size)
 
         if rank == 0:
-            print("runtime", result["runtime"])
-            print("Done, writing pickle file.")
+            log(rank, f"runtime {result['runtime']:.6f}s")
+            log(rank, f"Writing {result_path.name}")
             write_pickle(result_path, result)
         return
 
-    photon_path = out_root / f"kpm_photon_{name}_{args.seed}.pkl"
-    phonon_path = out_root / f"kpm_phonon_{name}_{args.seed}.pkl"
-    result_exists = comm.bcast(
-        photon_path.is_file() and phonon_path.is_file() if rank == 0 else None,
-        root=0,
-    )
-    if result_exists:
-        print("Found pickle files, skip!")
-        return
+    photon_path, phonon_path = targets
 
     photon_result = run_kpm(
         system,
@@ -238,12 +285,12 @@ def process_system(pickle_path, out_root, args, comm, rank, size):
     )
 
     if rank == 0:
-        print("runtime", photon_result["runtime"])
-        print("Done, writing pickle file.")
+        log(rank, f"photon runtime {photon_result['runtime']:.6f}s")
+        log(rank, f"Writing {photon_path.name}")
         write_pickle(photon_path, photon_result)
 
-        print("runtime", phonon_result["runtime"])
-        print("Done, writing pickle file.")
+        log(rank, f"phonon runtime {phonon_result['runtime']:.6f}s")
+        log(rank, f"Writing {phonon_path.name}")
         write_pickle(phonon_path, phonon_result)
 
 

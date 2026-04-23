@@ -64,8 +64,6 @@ class PolaritonHessianOperator:
         self.wC2 = np.tile(self.wC, 2)
         self.g = coupling_strength
 
-        self.compute_Emax()
-
     def _vecdot_diagonal(self, vec1, vec2, vec3, vec4):
         """
         Helper method for calculating the diagonal contribution.
@@ -206,7 +204,9 @@ class PolaritonHessianOperator:
 
         vec = np.random.normal(size = (2 * self.N))
 
-        self.Emax = power_iteration(self, vec)
+        Emax = power_iteration(self, vec)
+
+        return Emax
 
 
 class UnityProjector:
@@ -253,4 +253,3 @@ class PhotonProjector:
         vec_copy[~photon_indices] = 0
 
         return vec_copy
-

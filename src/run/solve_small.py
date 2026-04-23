@@ -141,7 +141,6 @@ def run_kpm(hessian, args, project_photon = True):
         K=hessian_matrix,
         K_dim=hessian_matrix.shape[0],
         Pi=projector,
-        Emax=None,
     )
 
     start = time.time()

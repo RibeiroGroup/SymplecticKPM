@@ -9,7 +9,7 @@ from scipy.sparse.linalg import eigs
 class KpmResult:
     moment : np.ndarray  # moment of the KPM
     E : np.ndarray       # energy/frequency grid
-    Emax : np.float64    # maximum energy/frequency
+    Emax : np.float64 | None    # maximum energy/frequency
     rho_A : np.ndarray   # DOS prior to division by omega, given as array of values
                          # corresponding to grid of energy/frequency
     rho_ph : np.ndarray  # projected (photonic) DOS, given as array of values
@@ -98,10 +98,9 @@ class BaseKPM:
         return result
 
 class OriginalKPM(BaseKPM):
-    def __init__(self, seed, nvecs, K, K_dim, Pi, Emax, pad = 1.01):
+    def __init__(self, seed, nvecs, K, K_dim, Pi, pad = 1.01):
 
         super().__init__(seed, nvecs, K_dim)
-        self.Emax = Emax
         self.pad = pad
 
         assert isinstance(K, np.ndarray)
@@ -122,9 +121,7 @@ class OriginalKPM(BaseKPM):
         self.Hw = 1j * sqrtK @ getJK(sqrtK)
         omega, _ = np.linalg.eigh(self.Hw)
 
-        if self.Emax is None:
-            #self.Emax = abs(eigs(self.Hw, 1, return_eigenvectors = False)[0].real)
-            self.Emax = np.max(abs(omega))
+        self.Emax = float(np.max(abs(omega)))
 
         self.Hw_scalar = 1 / (self.Emax * self.pad)
         self.Hw *= self.Hw_scalar
@@ -167,17 +164,22 @@ class OriginalKPM(BaseKPM):
         return self.moment
 
 class FastKPM(BaseKPM):
-    def __init__(self, seed, nvecs, K, K_dim, Pi, Emax, pad = 1.01):
+    def __init__(self, seed, nvecs, K, K_dim, Pi, pad = 1.01):
 
         super().__init__(seed, nvecs, K_dim)
 
         self.K = K
         self.Pi = Pi
-        self.Emax = Emax
+
+        try:
+            self.Emax = float(K.compute_Emax())
+        except AttributeError:
+            raise Exception('Expect the Hessian object to have compute_Emax method.')
+
         self.pad = pad
 
-        assert isinstance(Emax, float) and Emax > 0
-        self.Hw_scalar = 1 / (Emax * pad)
+        assert self.Emax > 0
+        self.Hw_scalar = 1 / (self.Emax * pad)
 
         try:
             self.K.vecdot

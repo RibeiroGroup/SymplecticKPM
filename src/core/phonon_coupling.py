@@ -6,6 +6,7 @@ sys.path.append(os.getcwd() + '/core')
 import numpy as np
 
 from nufft import NUFFT
+from core.utils import power_iteration
 
 class PhononPolaritonHessianOperator:
     """
@@ -347,6 +348,14 @@ class PhononPolaritonHessianMatrix:
     def vecdot(self, vec):
         K = self.__call__()
         return vec @ K.T
+
+    def _J(self, vec):
+        half_dim = self.N
+        return np.hstack([vec[:, half_dim:], -vec[:, :half_dim]])
+
+    def compute_Emax(self):
+        vec = np.random.normal(size=(2 * self.N,))
+        return float(power_iteration(self, vec))
 
 def construct_hessian_matrix(
         phonon, field, Omega_R
