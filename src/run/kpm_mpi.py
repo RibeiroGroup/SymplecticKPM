@@ -13,6 +13,7 @@ sys.path.insert(0, str(REPO_ROOT))
 
 import core.hopfield_kpm as KPM
 import core.phonon_coupling as POL
+import core.polariton_hessian_matrix as POLM
 import core.polariton_hessian_operator as PHO
 import run.utils as run_utils
 
@@ -100,6 +101,11 @@ def parse_args():
         action="store_true",
         help="Overwrite existing result pickle files.",
     )
+    parser.add_argument(
+        "--fast-kpm",
+        action="store_true",
+        help="Use DenseFastKPM on the explicit Hessian matrix instead of operator FastKPM.",
+    )
 
     args = parser.parse_args()
 
@@ -121,6 +127,16 @@ def load_system(path):
 
 
 def build_hessian(system, args):
+    if args.fast_kpm and args.phonon:
+        return system["phonon"].generate_hessian(return_operator=False)
+
+    if args.fast_kpm:
+        return POLM.construct_hessian_matrix(
+            matter=system["phonon"],
+            field=system["field"],
+            Omega_R=system["Omega_R"],
+        )
+
     if args.phonon:
         hessian = system["phonon"].generate_hessian(return_operator=True)
         return hessian
@@ -134,6 +150,16 @@ def build_hessian(system, args):
 
 
 def build_projector(hessian, project_photon=True, phonon_only=False):
+    if isinstance(hessian, np.ndarray):
+        return np.eye(hessian.shape[0], dtype=np.float64)
+
+    if args_fast_kpm := hasattr(hessian, "N_matter"):
+        return POLM.get_projector(
+            N_matter=hessian.N_matter,
+            N_photon=hessian.N_photon,
+            project_photon=project_photon,
+        )
+
     if phonon_only:
         return PHO.UnityProjector()
 
@@ -152,6 +178,16 @@ def build_kpm(seed, system, hessian, project_photon=True, phonon_only=False):
         phonon_only=phonon_only,
     )
 
+    if isinstance(projector, np.ndarray):
+        hessian_matrix = hessian if isinstance(hessian, np.ndarray) else hessian()
+        return KPM.DenseFastKPM(
+            seed=seed,
+            nvecs=1,
+            K=hessian_matrix,
+            K_dim=hessian_matrix.shape[0],
+            Pi=projector,
+        )
+
     return KPM.FastKPM(
         seed=seed,
         nvecs=1,
@@ -167,6 +203,8 @@ def get_rank_seed(seed, size, rank):
 
 
 def run_kpm(seed, system, hessian, args, comm, rank, size, project_photon=True):
+    init_start = time.time()
+
     kpm = build_kpm(
         seed,
         system,
@@ -176,13 +214,15 @@ def run_kpm(seed, system, hessian, args, comm, rank, size, project_photon=True):
     )
     rank_seed = get_rank_seed(seed, size, rank)
     kpm.reset(seed=rank_seed, nvecs=args.nvecs)
+    init_runtime_local = time.time() - init_start
+    init_runtime = comm.reduce(init_runtime_local, op=MPI.MAX, root=0)
 
-    start = time.time()
+    kpm_start = time.time()
     moment_local = np.asarray(kpm.get_moment(num_moments=args.moment), dtype=np.float64)
     moment_sum = comm.allreduce(moment_local, op=MPI.SUM)
     moment_avg = moment_sum / size
-    runtime_local = time.time() - start
-    runtime = comm.reduce(runtime_local, op=MPI.MAX, root=0)
+    kpm_runtime_local = time.time() - kpm_start
+    kpm_runtime = comm.reduce(kpm_runtime_local, op=MPI.MAX, root=0)
 
     if rank != 0:
         return None
@@ -196,7 +236,10 @@ def run_kpm(seed, system, hessian, args, comm, rank, size, project_photon=True):
 
     return {
         "kpm_result": kpm_result,
-        "runtime": runtime,
+        "runtime": {
+            "init_runtime": init_runtime,
+            "kpm_runtime": kpm_runtime,
+        },
         "mpi": {
             "size": size,
             "nvecs_per_rank": args.nvecs,
@@ -244,7 +287,8 @@ def process_system(pickle_path, out_root, args, comm, rank, size):
         result = run_kpm(args.seed, system, hessian, args, comm, rank, size)
 
         if rank == 0:
-            log(rank, f"runtime {result['runtime']:.6f}s")
+            log(rank, f"init runtime {result['runtime']['init_runtime']:.6f}s")
+            log(rank, f"kpm runtime {result['runtime']['kpm_runtime']:.6f}s")
             log(rank, f"Writing {result_path.name}")
             write_pickle(result_path, result)
         return
@@ -273,11 +317,13 @@ def process_system(pickle_path, out_root, args, comm, rank, size):
     )
 
     if rank == 0:
-        log(rank, f"photon runtime {photon_result['runtime']:.6f}s")
+        log(rank, f"photon init runtime {photon_result['runtime']['init_runtime']:.6f}s")
+        log(rank, f"photon kpm runtime {photon_result['runtime']['kpm_runtime']:.6f}s")
         log(rank, f"Writing {photon_path.name}")
         write_pickle(photon_path, photon_result)
 
-        log(rank, f"phonon runtime {phonon_result['runtime']:.6f}s")
+        log(rank, f"phonon init runtime {phonon_result['runtime']['init_runtime']:.6f}s")
+        log(rank, f"phonon kpm runtime {phonon_result['runtime']['kpm_runtime']:.6f}s")
         log(rank, f"Writing {phonon_path.name}")
         write_pickle(phonon_path, phonon_result)
 

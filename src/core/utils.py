@@ -124,6 +124,38 @@ def power_iteration(
 
     return eigenvalues[-1]
 
+def power_iteration_(
+    K, J, vec, max_iter = 100, tol = 1e-5
+    ):
+    """
+    Using of the power iteration to search the largest eigenvalue
+    of the operator.
+    """
+    assert len(vec.shape) == 1
+
+    b_curr = vec[np.newaxis,:]
+
+    eigenvalues = []
+    lamb_prev = 100
+
+    for i in range(max_iter):
+        Ab = -J(K(J(K(b_curr))))
+
+        b_next = Ab / np.linalg.norm(Ab[0])
+
+        lamb = b_next[0].T @ Ab[0] / np.linalg.norm(b_next[0])
+        lamb = np.sqrt(lamb)
+
+        eigenvalues.append(lamb)
+
+        if abs(lamb - lamb_prev) <= tol:
+            break
+
+        b_curr = b_next
+        lamb_prev = lamb
+
+    return eigenvalues[-1]
+
 def sample_rotation_matrix_householder(N):
     """
     Generate N random 3x3 rotation matrices based on Householder method:
@@ -301,6 +333,5 @@ def getJK(K):
     JK[:n,n:] =  K[n:,n:]
 
     return JK
-
 
 

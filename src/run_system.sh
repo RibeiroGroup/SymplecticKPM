@@ -2,10 +2,11 @@
 set -euo pipefail
 
 #####################################################################################################################################
-system_type="${1:-order}"
-solver="${2:-solve_small}"
+system_type="order"
+solver="solve_small"
+fast_kpm=false
 
-N=500
+N=1000
 N_cav=$((N / 2))
 mass=1
 
@@ -28,9 +29,29 @@ mpi_launcher="${MPI_LAUNCHER:-mpiexec}"
 cx=$((500 * 4 / N))
 #####################################################################################################################################
 
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        order|disorder)
+            system_type="$1"
+            ;;
+        solve_small|kpm_mpi)
+            solver="$1"
+            ;;
+        --fast-kpm)
+            fast_kpm=true
+            ;;
+        *)
+            echo "Usage: $0 [order|disorder] [solve_small|kpm_mpi] [--fast-kpm]" >&2
+            exit 1
+            ;;
+    esac
+    shift
+done
+
 if [[ "$system_type" == "order" ]]; then
     pfreq=296
     pin=100
+    gamma=0
     run_base="experiment/order"
     extra_pickle_args=()
 elif [[ "$system_type" == "disorder" ]]; then
@@ -41,18 +62,28 @@ elif [[ "$system_type" == "disorder" ]]; then
     run_base="experiment/disorder"
     extra_pickle_args=(-rsc --gamma "$gamma")
 else
-    echo "Usage: $0 [order|disorder] [solve_small|kpm_mpi]" >&2
+    echo "Usage: $0 [order|disorder] [solve_small|kpm_mpi] [--fast-kpm]" >&2
     exit 1
 fi
 
 if [[ "$solver" != "solve_small" && "$solver" != "kpm_mpi" ]]; then
-    echo "Usage: $0 [order|disorder] [solve_small|kpm_mpi]" >&2
+    echo "Usage: $0 [order|disorder] [solve_small|kpm_mpi] [--fast-kpm]" >&2
+    exit 1
+fi
+
+if [[ "$fast_kpm" == true && "$solver" != "solve_small" ]]; then
+    echo "--fast-kpm is only supported with solve_small" >&2
     exit 1
 fi
 
 if [[ "$solver" == "solve_small" ]]; then
     nvecs="$nvecs1"
 	upper_root="standard/g${g}_pfv${pfv}"
+    extra_solver_args=()
+    if [[ "$fast_kpm" == true ]]; then
+        extra_solver_args=(--fast-kpm)
+        upper_root="standard_fast/g${g}_pfv${pfv}"
+    fi
 elif [[ "$solver" == "kpm_mpi" ]]; then
     nvecs="$nvecs2"
 	upper_root="kpm_mpi/g${g}_pfv${pfv}"
@@ -82,7 +113,8 @@ cat > "${run_root}/params.json" <<EOF
   "moment": ${moment},
   "nvecs": ${nvecs},
   "seed": ${seed},
-  "solver": "${solver}"
+  "solver": "${solver}",
+  "fast_kpm": ${fast_kpm}
 }
 EOF
 
@@ -95,12 +127,12 @@ echo "Solving Density of States for Phonon"
 
 if [[ "$solver" == "solve_small" ]]; then
     python run/solve_small.py "$pickle_path" -o "$phonon_root" --phonon --mode-content \
-        --kpm --seed "$seed" --nvecs "$nvecs" -m "$moment" --sym -f
+        --kpm --seed "$seed" --nvecs "$nvecs" -m "$moment" -f "${extra_solver_args[@]}"
 
     echo "Solving photonic Density of States for Phonon-Microcavity System"
 
-    python run/solve_small.py "$pickle_path" -o "$pdos_root" --sym --mode-content \
-        --kpm --seed "$seed" --nvecs "$nvecs" -m "$moment" --sym -f
+    python run/solve_small.py "$pickle_path" -o "$pdos_root" --mode-content \
+        --kpm --seed "$seed" --nvecs "$nvecs" -m "$moment" -f "${extra_solver_args[@]}"
 else
     echo "Solving Density of States for Phonon with MPI-KPM"
 

@@ -133,8 +133,14 @@ def build_projector(hessian, project_photon=True, phonon_only=False):
     )
 
 def run_kpm(hessian, args, project_photon = True):
+    init_start = time.time()
     hessian_matrix = hessian if isinstance(hessian, np.ndarray) else hessian()
-    projector = build_projector(hessian, project_photon = project_photon, phonon_only=args.phonon)
+    projector = build_projector(
+        hessian,
+        project_photon=project_photon,
+        phonon_only=args.phonon,
+    )
+
     kpm = HKPM.OriginalKPM(
         seed=args.seed,
         nvecs=args.nvecs,
@@ -142,15 +148,22 @@ def run_kpm(hessian, args, project_photon = True):
         K_dim=hessian_matrix.shape[0],
         Pi=projector,
     )
+    init_runtime = time.time() - init_start
 
-    start = time.time()
+    kpm_start = time.time()
     kpm_result = kpm(max_moment=args.moment)
-    runtime = time.time() - start
-    kpm_result.runtime = runtime
+    kpm_runtime = time.time() - kpm_start
+    kpm_result.runtime = {
+        "init_runtime": init_runtime,
+        "kpm_runtime": kpm_runtime,
+    }
 
     return {
         "kpm_result": kpm_result,
-        "runtime": runtime,
+        "runtime": {
+            "init_runtime": init_runtime,
+            "kpm_runtime": kpm_runtime,
+        },
     }
 
 
@@ -210,7 +223,8 @@ def process_system(pickle_path, out_root, args):
                 print("Skip KPM!")
             else:
                 result = run_kpm(hessian, args)
-                print("runtime", result["runtime"])
+                print("init runtime", result["runtime"]["init_runtime"])
+                print("kpm runtime", result["runtime"]["kpm_runtime"])
                 print("Done, writing pickle file.")
                 write_pickle(kpm_phonon_path, result)
         else:
@@ -220,12 +234,14 @@ def process_system(pickle_path, out_root, args):
                 print("Skip KPM!")
             else:
                 result = run_kpm(hessian, args, project_photon = True)
-                print("runtime", result["runtime"])
+                print("init runtime", result["runtime"]["init_runtime"])
+                print("kpm runtime", result["runtime"]["kpm_runtime"])
                 print("Done, writing pickle file.")
                 write_pickle(kpm_photon_path, result)
 
                 result = run_kpm(hessian, args, project_photon = False)
-                print("runtime", result["runtime"])
+                print("init runtime", result["runtime"]["init_runtime"])
+                print("kpm runtime", result["runtime"]["kpm_runtime"])
                 print("Done, writing pickle file.")
                 write_pickle(kpm_phonon_path, result)
 

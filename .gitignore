@@ -1,2 +1,4 @@
 src/pickle_jar/*
 *.pkl
+src/experiment/order/
+src/experiment/disorder/

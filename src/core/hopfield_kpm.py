@@ -1,9 +1,16 @@
+import sys, os
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT))
+
 from tqdm import tqdm
-import os, sys
 from dataclasses import dataclass
 
 import numpy as np
 from scipy.sparse.linalg import eigs
+
+import core.utils as utils
 
 @dataclass
 class KpmResult:
@@ -232,6 +239,81 @@ class FastKPM(BaseKPM):
 
         if self.curr_moment == 1 and moments_to_add > 0:
             # alpha1 = (1j / lambda_max) JK @ alpha0
+            alpha1 = (1j * self.Hw_scalar) * self._J(self._K(self.alpha_prev))
+
+            self.moment.append(self._trace(self.alpha, alpha1))
+            self.curr_moment = 2
+            self.alpha_curr = alpha1
+            moments_to_add -= 1
+
+        for _ in tqdm(range(moments_to_add)):
+            alpha_next = (
+                (2j * self.Hw_scalar) * self._J(self._K(self.alpha_curr))
+                - self.alpha_prev
+            )
+
+            self.moment.append(self._trace(self.alpha, alpha_next))
+            self.curr_moment += 1
+            self.alpha_prev, self.alpha_curr = self.alpha_curr, alpha_next
+
+        return self.moment
+
+
+class DenseFastKPM(BaseKPM):
+    """
+    Dense-matrix specialization of the FastKPM recurrence.
+
+    This keeps the operator-style recurrence used by FastKPM, but removes the
+    Python dispatch and generic operator indirection when an explicit Hessian
+    matrix and projector matrix are already available.
+    """
+
+    def __init__(self, seed, nvecs, K, K_dim, Pi, pad=1.01):
+        super().__init__(seed, nvecs, K_dim)
+
+        self.pad = pad
+
+        assert isinstance(K, np.ndarray)
+        assert K.shape == (K_dim, K_dim)
+        assert isinstance(Pi, np.ndarray)
+        assert Pi.shape == (K_dim, K_dim)
+
+        self.K = np.asarray(K, dtype=np.float64)
+        self.Pi = np.asarray(Pi, dtype=np.float64)
+        self.Kt = np.ascontiguousarray(self.K.T)
+        self.Pit = np.ascontiguousarray(self.Pi.T)
+
+        self._compute_Emax()
+
+    def _K(self, vec):
+        return vec @ self.Kt
+
+    def _Pi(self, vec):
+        return vec @ self.Pit
+
+    def _compute_Emax(self):
+        vec = np.random.normal(size=(self.K_dim,))
+        self.Emax = utils.power_iteration_(self._K, self._J, vec)
+
+        assert self.Emax > 0
+        self.Hw_scalar = 1 / (self.Emax * self.pad)
+
+    def get_moment(self, num_moments):
+        assert isinstance(num_moments, int) and num_moments > 0
+        if self.Hw_scalar is None:
+            raise ValueError("Emax must be provided before moments can be computed.")
+
+        moments_to_add = num_moments
+
+        if self.curr_moment == 0 and moments_to_add > 0:
+            alpha0 = 1j * self._Pi(self._J(self._Pi(self._K(self.alpha))))
+
+            self.moment.append(self._trace(self.alpha, alpha0))
+            self.curr_moment = 1
+            self.alpha_prev = alpha0
+            moments_to_add -= 1
+
+        if self.curr_moment == 1 and moments_to_add > 0:
             alpha1 = (1j * self.Hw_scalar) * self._J(self._K(self.alpha_prev))
 
             self.moment.append(self._trace(self.alpha, alpha1))
