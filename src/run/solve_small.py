@@ -162,12 +162,11 @@ def run_kpm(hessian, args, project_photon = True):
 
     if args.fast_kpm:
         K = hessian
-        if isinstance(K, np.ndarray):
-            K_dim = K.shape[0]
-        else:
+
+        if not isinstance(K, np.ndarray):
             K = hessian()
-            K_dim = K.shape[0]
-            #K_dim = K.full_size()
+
+        K_dim = K.shape[0]
 
         kpm = HKPM.DenseFastKPM(
             seed=args.seed,

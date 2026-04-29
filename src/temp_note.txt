@@ -1,0 +1,36 @@
+Roadmap
+
+  1. Start with a GPU-parity target, not optimization. Keep the public API close to FastKPM in core/hopfield_kpm.py:325: K.vecdot(vec), Pi.vecdot(vec), compute_Emax(). Add GPUFastKPM
+     only after GPUPolaritonHessianOperator.vecdot() matches CPU output.
+  2. Replace core/nufft.py with a backend-aware GPU wrapper. Current NUFFT.sum_over_kvector() and sum_over_position() loop over each probe vector for 2D input in core/nufft.py:75,
+     which is a major bottleneck. CUFINUFFT’s Python nufft3d3 accepts batched strengths shaped like (n_tr, M), so implement GPUNUFFT using CuPy arrays and batched calls. For each
+     helper, use two batched calls: one for +nz, one for -nz, then form sin/cos on GPU.
+  3. Port the Hessian operator next. PolaritonHessianOperator.vecdot() is the hot path in core/polariton_hessian_operator.py:173. Create GPUPolaritonHessianOperator that keeps these
+     resident on device: matter.sites, matter.u, field polarization arrays, wC2, kappa/k, kz/k, probe vectors, and output buffers. Avoid np.hstack, np.stack, np.tile; use CuPy slicing,
+     broadcasting, and preallocated output arrays.
+  4. Batch the light-matter blocks aggressively. In _vecdot_leftmost_column_blocks() core/polariton_hessian_operator.py:87, combine x/y/z matter strengths into one batched CUFINUFFT
+     transform with shape roughly (3*nvec, N_matter). In _vecdot_topmost_row_blocks() core/polariton_hessian_operator.py:130, batch TE/TM components similarly instead of launching
+     separate transforms for each component.
+  5. Keep KPM recurrence on GPU. Current BaseKPM.reset() creates NumPy probe vectors in core/hopfield_kpm.py:84. GPUFastKPM should generate cupy.complex64 or complex128 Rademacher
+     probes, run _J, _K, _Pi, Chebyshev recurrence, and _trace on GPU. Only copy the scalar moment per iteration back to CPU.
+  6. GPU compute_Emax() is required. FastKPM.__init__() calls K.compute_Emax() before moments core/hopfield_kpm.py:333. Port power_iteration() to CuPy so Emax estimation does not
+     repeatedly transfer full vectors.
+  7. Validation gates. First compare CPU vs GPU NUFFT outputs, then full vecdot, then compute_Emax, then KPM moments. Use loose tolerances for complex64, e.g. rtol=1e-4 to 1e-5; use
+     complex128 if CUFINUFFT accuracy or spectral tails matter.
+  8. Performance gates. Profile separately: CUFINUFFT time, diagonal Hessian time, _J, projector, trace, and host-device copies. The main success metric is one full K.vecdot() inside
+     the KPM recurrence, because KPM calls it once per moment after initialization.
+
+  Implementation Order
+
+  - Add optional dependencies: cupy-cudaXX and cufinufft.
+  - Add core/gpu_nufft.py with GPUNUFFT.
+  - Add core/gpu_polariton_hessian_operator.py.
+  - Add CuPy projectors: GPUUnityProjector, GPUPhotonProjector.
+  - Add GPUFastKPM, mirroring FastKPM but using CuPy throughout.
+  - Add CPU/GPU parity tests before benchmarking.
+
+  Primary caution: do not just swap finufft for cufinufft. The real speedup comes from eliminating the row loop in core/nufft.py and avoiding host-device transfers across KPM moments.
+
+  Sources: CUFINUFFT Python docs confirm CuPy support and batched nufft3d3 input/output shapes: https://finufft.readthedocs.io/en/latest/python_gpu.html.
+
+

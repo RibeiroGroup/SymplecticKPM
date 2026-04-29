@@ -71,7 +71,7 @@ def main():
     g = 100
     moment = 1200
     nvecs1 = 32
-    nvecs2 = 4
+    nvecs2 = 64
     seed = 1
     grid_size = 2000
 
@@ -104,6 +104,7 @@ def main():
         upper_root = f"standard/g{g}_pfv{pfv}"
         extra_solver_args = []
         if args.fast_kpm:
+            nvecs = nvecs2
             upper_root = f"standard_fast/g{g}_pfv{pfv}"
             extra_solver_args.append("--fast-kpm")
     else:
