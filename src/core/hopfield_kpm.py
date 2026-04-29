@@ -1,5 +1,6 @@
 import sys, os
 from pathlib import Path
+from time import perf_counter
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
@@ -8,6 +9,7 @@ from tqdm import tqdm
 from dataclasses import dataclass
 
 import numpy as np
+import numba as nb
 from scipy.sparse.linalg import eigs
 
 import core.utils as utils
@@ -44,11 +46,40 @@ class BaseKPM:
 
         self.curr_moment = 0
         self.moment = []
+        self.profile_enabled = os.environ.get("HKPM_PROFILE", "").lower() in {"1", "true", "yes", "on"}
+        self.profile_stats = {}
 
         self.reset(seed=seed, nvecs=nvecs)
 
     def _trace(self, alpha, alpha_n):
         return np.mean(np.einsum('ij,ij->i', alpha, alpha_n))
+
+    def _profile_reset(self):
+        if self.profile_enabled:
+            self.profile_stats = {}
+
+    def _profile_add(self, key, dt):
+        if self.profile_enabled:
+            self.profile_stats[key] = self.profile_stats.get(key, 0.0) + dt
+
+    def _profile_call(self, key, fn, *args, **kwargs):
+        if not self.profile_enabled:
+            return fn(*args, **kwargs)
+
+        start = perf_counter()
+        out = fn(*args, **kwargs)
+        self._profile_add(key, perf_counter() - start)
+        return out
+
+    def _profile_report(self, cls_name, moments_requested):
+        if not self.profile_enabled:
+            return
+
+        total = sum(self.profile_stats.values())
+        print(
+            f"[HKPM_PROFILE] {cls_name} moments={moments_requested} total={total:.6f}s "
+            + " ".join(f"{k}={v:.6f}s" for k, v in sorted(self.profile_stats.items()))
+        )
 
     def reset(self, seed, nvecs):
         if seed is not None:
@@ -68,6 +99,7 @@ class BaseKPM:
         self.beta = None
         self.curr_moment = 0
         self.moment = []
+        self._profile_reset()
 
     def _J(self, vec):
         """
@@ -146,28 +178,30 @@ class OriginalKPM(BaseKPM):
         if self.Hw_scalar is None:
             raise ValueError("Emax must be provided before moments can be computed.")
 
+        self._profile_reset()
         moments_to_add = num_moments
 
         if self.curr_moment == 0 and moments_to_add > 0:
-            self.beta = -self._Nw(self.alpha)
+            self.beta = -self._profile_call("Nw", self._Nw, self.alpha)
             self.alpha_prev = self.alpha
-            self.moment.append(self._trace(self.beta, self.alpha_prev))
+            self.moment.append(self._profile_call("trace", self._trace, self.beta, self.alpha_prev))
             self.curr_moment = 1
             moments_to_add -= 1
 
         if self.curr_moment == 1 and moments_to_add > 0:
-            self.alpha_curr = self._Hw(self.alpha_prev)
-            self.moment.append(self._trace(self.beta, self.alpha_curr))
+            self.alpha_curr = self._profile_call("Hw", self._Hw, self.alpha_prev)
+            self.moment.append(self._profile_call("trace", self._trace, self.beta, self.alpha_curr))
             self.curr_moment = 2
             moments_to_add -= 1
 
         for _ in tqdm(range(moments_to_add)):
-            alpha_next = 2 * self._Hw(self.alpha_curr) - self.alpha_prev
+            alpha_next = 2 * self._profile_call("Hw", self._Hw, self.alpha_curr) - self.alpha_prev
 
-            self.moment.append(self._trace(self.beta, alpha_next))
+            self.moment.append(self._profile_call("trace", self._trace, self.beta, alpha_next))
             self.curr_moment += 1
             self.alpha_prev, self.alpha_curr = self.alpha_curr, alpha_next
 
+        self._profile_report(self.__class__.__name__, num_moments)
         return self.moment
 
 class FastKPM(BaseKPM):
@@ -261,39 +295,88 @@ class FastKPM(BaseKPM):
 
 class DenseFastKPM(BaseKPM):
     """
-    Dense-matrix specialization of the FastKPM recurrence.
+    FastKPM specialization for dense arrays or batch operators.
 
-    This keeps the operator-style recurrence used by FastKPM, but removes the
-    Python dispatch and generic operator indirection when an explicit Hessian
-    matrix and projector matrix are already available.
+    When explicit dense matrices are available, this uses direct batched
+    matrix multiplication. When passed operator-like objects with `vecdot`,
+    it reuses that faster batch path without materializing a full matrix.
     """
 
     def __init__(self, seed, nvecs, K, K_dim, Pi, pad=1.01):
         super().__init__(seed, nvecs, K_dim)
 
         self.pad = pad
+        self.K = K
+        self.Pi = Pi
+        self.Kt = None
+        self.JKt = None
+        self.Pit = None
 
-        assert isinstance(K, np.ndarray)
-        assert K.shape == (K_dim, K_dim)
-        assert isinstance(Pi, np.ndarray)
-        assert Pi.shape == (K_dim, K_dim)
+        if isinstance(K, np.ndarray):
+            assert K.shape == (K_dim, K_dim)
+            self.K = np.asarray(K, dtype=np.float64)
+            self.Kt = np.ascontiguousarray(self.K.T)
+            self.JKt = np.ascontiguousarray(getJK(self.K).T)
+        elif not hasattr(K, "vecdot"):
+            raise TypeError("K must be an ndarray or provide vecdot().")
 
-        self.K = np.asarray(K, dtype=np.float64)
-        self.Pi = np.asarray(Pi, dtype=np.float64)
-        self.Kt = np.ascontiguousarray(self.K.T)
-        self.Pit = np.ascontiguousarray(self.Pi.T)
+        if isinstance(Pi, np.ndarray):
+            assert Pi.shape == (K_dim, K_dim)
+            self.Pi = np.asarray(Pi, dtype=np.float64)
+            self.Pit = np.ascontiguousarray(self.Pi.T)
+        elif not hasattr(Pi, "vecdot"):
+            raise TypeError("Pi must be an ndarray or provide vecdot().")
 
         self._compute_Emax()
 
     def _K(self, vec):
-        return vec @ self.Kt
+        if self.Kt is not None:
+            return vec @ self.Kt
+
+        vec = np.asarray(vec, dtype=np.result_type(vec.dtype, np.float64))
+        out = self.K.vecdot(vec)
+
+        if out.shape != vec.shape:
+            raise ValueError(
+                "K.vecdot returned unexpected shape: "
+                f"{out.shape} for input {vec.shape}"
+            )
+
+        return out
 
     def _Pi(self, vec):
-        return vec @ self.Pit
+        if self.Pit is not None:
+            return vec @ self.Pit
+
+        vec = np.asarray(vec, dtype=np.result_type(vec.dtype, np.float64))
+        out = self.Pi.vecdot(vec)
+
+        if out.shape != vec.shape:
+            raise ValueError(
+                "Pi.vecdot returned unexpected shape: "
+                f"{out.shape} for input {vec.shape}"
+            )
+
+        return out
+
+    def _JK(self, vec):
+        if self.JKt is not None:
+            return vec @ self.JKt
+
+        return self._J(self._K(vec))
 
     def _compute_Emax(self):
-        vec = np.random.normal(size=(self.K_dim,))
-        self.Emax = utils.power_iteration_(self._K, self._J, vec)
+        self.Emax = None
+
+        if hasattr(self.K, "compute_Emax"):
+            try:
+                self.Emax = float(self.K.compute_Emax())
+            except (AttributeError, TypeError, ValueError, AssertionError):
+                self.Emax = None
+
+        if self.Emax is None:
+            vec = np.random.normal(size=(self.K_dim,))
+            self.Emax = utils.power_iteration_(self._K, self._J, vec)
 
         assert self.Emax > 0
         self.Hw_scalar = 1 / (self.Emax * self.pad)
@@ -303,36 +386,51 @@ class DenseFastKPM(BaseKPM):
         if self.Hw_scalar is None:
             raise ValueError("Emax must be provided before moments can be computed.")
 
+        self._profile_reset()
         moments_to_add = num_moments
 
         if self.curr_moment == 0 and moments_to_add > 0:
-            alpha0 = 1j * self._Pi(self._J(self._Pi(self._K(self.alpha))))
+            alpha0 = 1j * self._profile_call(
+                "PiJPiK",
+                lambda alpha: self._Pi(self._J(self._Pi(self._K(alpha)))),
+                self.alpha,
+            )
 
-            self.moment.append(self._trace(self.alpha, alpha0))
+            self.moment.append(self._profile_call("trace", self._trace, self.alpha, alpha0))
             self.curr_moment = 1
             self.alpha_prev = alpha0
             moments_to_add -= 1
 
         if self.curr_moment == 1 and moments_to_add > 0:
-            alpha1 = (1j * self.Hw_scalar) * self._J(self._K(self.alpha_prev))
+            alpha1 = (1j * self.Hw_scalar) * self._profile_call(
+                "JK",
+                self._JK,
+                self.alpha_prev,
+            )
 
-            self.moment.append(self._trace(self.alpha, alpha1))
+            self.moment.append(self._profile_call("trace", self._trace, self.alpha, alpha1))
             self.curr_moment = 2
             self.alpha_curr = alpha1
             moments_to_add -= 1
 
         for _ in tqdm(range(moments_to_add)):
             alpha_next = (
-                (2j * self.Hw_scalar) * self._J(self._K(self.alpha_curr))
+                (2j * self.Hw_scalar) * self._profile_call(
+                    "JK",
+                    self._JK,
+                    self.alpha_curr,
+                )
                 - self.alpha_prev
             )
 
-            self.moment.append(self._trace(self.alpha, alpha_next))
+            self.moment.append(self._profile_call("trace", self._trace, self.alpha, alpha_next))
             self.curr_moment += 1
             self.alpha_prev, self.alpha_curr = self.alpha_curr, alpha_next
 
+        self._profile_report(self.__class__.__name__, num_moments)
         return self.moment
 
+@nb.njit(cache=True)
 def _J(
         vec : np.ndarray,       # input vector
         half_dim : int          # half of dimension of the 
@@ -344,7 +442,10 @@ def _J(
     to vector. 
     The input is assume to be an array of N vector with shape [N, self.K_dim]
     """
-    return np.hstack([vec[:, half_dim:], -vec[:, :half_dim]])
+    out = np.empty_like(vec)
+    out[:, :half_dim] = vec[:, half_dim:]
+    out[:, half_dim:] = -vec[:, :half_dim]
+    return out
 
 def getJK(K):
     n = int(K.shape[0] / 2)

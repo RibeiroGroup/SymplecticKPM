@@ -1,0 +1,16 @@
+{
+  "system_type": "disorder",
+  "N": 2400,
+  "N_cav": 1200,
+  "mass": 1,
+  "pfreq": 600,
+  "pin": 598,
+  "cfreq": 600,
+  "g": 100,
+  "moment": 1200,
+  "nvecs": 32,
+  "seed": 1,
+  "solver": "solve_small",
+  "fast_kpm": false,
+  "sym": false
+}

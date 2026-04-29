@@ -242,14 +242,5 @@ class PhotonProjector:
         self.K_dim = K_dim
 
     def vecdot(self, vec):
-
-        vec_copy = vec.copy()
-        nvec = vec_copy.shape[0]
-
-        photon_indices = np.tile(
-                self.photon_indices[np.newaxis, :], (nvec, 1)
-                )
-
-        vec_copy[~photon_indices] = 0
-
-        return vec_copy
+        vec = np.asarray(vec)
+        return vec * self.photon_indices[np.newaxis, :]

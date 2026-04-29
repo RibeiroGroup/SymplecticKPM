@@ -179,12 +179,18 @@ def build_kpm(seed, system, hessian, project_photon=True, phonon_only=False):
     )
 
     if isinstance(projector, np.ndarray):
-        hessian_matrix = hessian if isinstance(hessian, np.ndarray) else hessian()
+        hessian_matrix = hessian if isinstance(hessian, np.ndarray) else hessian
+        if isinstance(hessian_matrix, np.ndarray):
+            K_dim = hessian_matrix.shape[0]
+        elif hasattr(hessian_matrix, "full_size"):
+            K_dim = hessian_matrix.full_size()
+        else:
+            raise TypeError("DenseFastKPM requires an ndarray or object with full_size().")
         return KPM.DenseFastKPM(
             seed=seed,
             nvecs=1,
             K=hessian_matrix,
-            K_dim=hessian_matrix.shape[0],
+            K_dim=K_dim,
             Pi=projector,
         )
 

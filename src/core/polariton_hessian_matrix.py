@@ -6,6 +6,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from dataclasses import dataclass
 
 import numpy as np
+import numba as nb
 
 from core.utils import power_iteration
 
@@ -32,6 +33,44 @@ class PolaritonHessianMatrix:
             np.diag(self.field_hessian)
         ])
 
+    def __post_init__(self):
+        assert self.matter_hessian.shape == (2 * self.N_matter, 2 * self.N_matter)
+        assert self.field_hessian.shape == (2 * self.N_photon, 2 * self.N_photon)
+        assert self.pq_block.shape == (self.N_photon, self.N_matter)
+        assert self.qq_block.shape == (self.N_photon, self.N_matter)
+        assert self.dse_block.shape == (self.N_matter, self.N_matter)
+
+        qm_block = self.matter_hessian[: self.N_matter, : self.N_matter] + self.dse_block
+        pm_block = self.matter_hessian[self.N_matter :, self.N_matter :]
+        qf_block = self.field_hessian[: self.N_photon, : self.N_photon]
+        pf_block = self.field_hessian[self.N_photon :, self.N_photon :]
+
+        self._qm_block = np.ascontiguousarray(qm_block, dtype=np.float64)
+        self._pm_block = np.ascontiguousarray(pm_block, dtype=np.float64)
+        self._qf_block = np.ascontiguousarray(qf_block, dtype=np.float64)
+        self._pf_block = np.ascontiguousarray(pf_block, dtype=np.float64)
+        self._pq_block = np.ascontiguousarray(self.pq_block, dtype=np.float64)
+        self._qq_block = np.ascontiguousarray(self.qq_block, dtype=np.float64)
+        self._qm_block_t = np.ascontiguousarray(self._qm_block.T)
+        self._pm_block_t = np.ascontiguousarray(self._pm_block.T)
+        self._qf_block_t = np.ascontiguousarray(self._qf_block.T)
+        self._pf_block_t = np.ascontiguousarray(self._pf_block.T)
+        self._pq_block_t = np.ascontiguousarray(self._pq_block.T)
+        self._qq_block_t = np.ascontiguousarray(self._qq_block.T)
+
+        self._qm_block_c = np.ascontiguousarray(self._qm_block, dtype=np.complex128)
+        self._pm_block_c = np.ascontiguousarray(self._pm_block, dtype=np.complex128)
+        self._qf_block_c = np.ascontiguousarray(self._qf_block, dtype=np.complex128)
+        self._pf_block_c = np.ascontiguousarray(self._pf_block, dtype=np.complex128)
+        self._pq_block_c = np.ascontiguousarray(self._pq_block, dtype=np.complex128)
+        self._qq_block_c = np.ascontiguousarray(self._qq_block, dtype=np.complex128)
+        self._qm_block_ct = np.ascontiguousarray(self._qm_block_c.T)
+        self._pm_block_ct = np.ascontiguousarray(self._pm_block_c.T)
+        self._qf_block_ct = np.ascontiguousarray(self._qf_block_c.T)
+        self._pf_block_ct = np.ascontiguousarray(self._pf_block_c.T)
+        self._pq_block_ct = np.ascontiguousarray(self._pq_block_c.T)
+        self._qq_block_ct = np.ascontiguousarray(self._qq_block_c.T)
+
     def __call__(self, omit_dse = False):
 
         n = self.N_matter + self.N_photon
@@ -57,16 +96,10 @@ class PolaritonHessianMatrix:
         Hess[qm_slice, qm_slice] = qm_block
         Hess[pm_slice, pm_slice] = pm_block
 
-        # qp and pq (usually zeros) block for [m]aterial
-        qpm_block = self.matter_hessian[: self.N_matter, self.N_matter : ]
-        pqm_block = self.matter_hessian[self.N_matter : , : self.N_matter]
-
-        Hess[qm_slice, pm_slice] = qpm_block
-        Hess[pm_slice, qm_slice] = pqm_block
-
+        # Internal matter q-p couplings are assumed zero.
         Hess[qf_slice, qf_slice] = self.field_hessian[: self.N_photon, : self.N_photon]
-        Hess[qf_slice, pf_slice] = self.field_hessian[: self.N_photon, self.N_photon : ]
-        Hess[pf_slice, qf_slice] = self.field_hessian[self.N_photon : , : self.N_photon]
+
+        # Internal photon q-p couplings are assumed zero.
         Hess[pf_slice, pf_slice] = self.field_hessian[self.N_photon : , self.N_photon : ]
 
         if not omit_dse:
@@ -86,14 +119,101 @@ class PolaritonHessianMatrix:
     def full_size(self):
         return (self.N_matter + self.N_photon) * 2
 
-    def vecdot(self, vec):
+    def explicit_vecdot(self, vec):
         K = self.__call__()
         return vec @ K.T
+
+    def vecdot(self, vec):
+        if np.iscomplexobj(vec):
+            vec = np.asarray(vec, dtype=np.complex128)
+            qm_block = self._qm_block_c
+            pm_block = self._pm_block_c
+            qf_block = self._qf_block_c
+            pf_block = self._pf_block_c
+            pq_block = self._pq_block_c
+            qq_block = self._qq_block_c
+            qm_block_t = self._qm_block_ct
+            pm_block_t = self._pm_block_ct
+            qf_block_t = self._qf_block_ct
+            pf_block_t = self._pf_block_ct
+            pq_block_t = self._pq_block_ct
+            qq_block_t = self._qq_block_ct
+        else:
+            vec = np.asarray(vec, dtype=np.float64)
+            qm_block = self._qm_block
+            pm_block = self._pm_block
+            qf_block = self._qf_block
+            pf_block = self._pf_block
+            pq_block = self._pq_block
+            qq_block = self._qq_block
+            qm_block_t = self._qm_block_t
+            pm_block_t = self._pm_block_t
+            qf_block_t = self._qf_block_t
+            pf_block_t = self._pf_block_t
+            pq_block_t = self._pq_block_t
+            qq_block_t = self._qq_block_t
+
+        return _vecdot(
+            self.N_matter,
+            self.N_photon,
+            vec,
+            qm_block,
+            qm_block_t,
+            pm_block,
+            pm_block_t,
+            qf_block,
+            qf_block_t,
+            pf_block,
+            pf_block_t,
+            pq_block,
+            pq_block_t,
+            qq_block,
+            qq_block_t,
+        )
 
     def compute_Emax(self):
         vec = np.random.normal(size=(self.full_size(),))
         return float(power_iteration(self, vec))
 
+
+@nb.jit(cache = True)
+def _vecdot(
+    N_matter,
+    N_photon,
+    vec,
+    qm_block,
+    qm_block_t,
+    pm_block,
+    pm_block_t,
+    qf_block,
+    qf_block_t,
+    pf_block,
+    pf_block_t,
+    pq_block,
+    pq_block_t,
+    qq_block,
+    qq_block_t,
+):
+
+    N = N_matter + N_photon
+
+    v1 = vec[:,   : N_matter]
+    v2 = vec[:, N_matter : N]
+    v3 = vec[:, N : N + N_matter]
+    v4 = vec[:, N + N_matter : 2*N]
+        
+    out1 = v1 @ qm_block_t + v2 @ qq_block + v4 @ pq_block
+    out2 = v1 @ qq_block_t + v2 @ qf_block_t
+    out3 = v3 @ pm_block_t
+    out4 = v1 @ pq_block_t + v4 @ pf_block_t
+
+    out = np.empty((vec.shape[0], 2 * N), dtype=vec.dtype)
+    out[:, :N_matter] = out1
+    out[:, N_matter:N] = out2
+    out[:, N:N + N_matter] = out3
+    out[:, N + N_matter:2 * N] = out4
+
+    return out
 
 def construct_hessian_matrix(
     matter, field, Omega_R

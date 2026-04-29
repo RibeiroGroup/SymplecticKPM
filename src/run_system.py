@@ -56,8 +56,8 @@ def run(cmd, cwd):
 
 def main():
     args = parse_args()
-    if args.fast_kpm and args.solver != "kpm_mpi":
-        raise SystemExit("--fast-kpm is only supported with kpm_mpi")
+    if args.fast_kpm and args.solver != "solve_small":
+        raise SystemExit("--fast-kpm is only supported with solve_small")
     if args.sym and args.solver != "solve_small":
         raise SystemExit("--sym is only supported with solve_small")
 
@@ -71,13 +71,13 @@ def main():
     g = 100
     moment = 1200
     nvecs1 = 32
-    nvecs2 = 8
+    nvecs2 = 4
     seed = 1
     grid_size = 2000
 
-    cx = 500 * 4 // N
+    cx = 1 #max(500 * 4 // N, 1)
 
-    mpi_ranks = os.environ.get("MPI_RANKS", "6")
+    mpi_ranks = os.environ.get("MPI_RANKS", "14")
     print('mpi_ranks', mpi_ranks)
 
     mpi_threads = os.environ.get("MPI_THREADS", "1")
@@ -103,6 +103,9 @@ def main():
         nvecs = nvecs1
         upper_root = f"standard/g{g}_pfv{pfv}"
         extra_solver_args = []
+        if args.fast_kpm:
+            upper_root = f"standard_fast/g{g}_pfv{pfv}"
+            extra_solver_args.append("--fast-kpm")
     else:
         nvecs = nvecs2
         upper_root = f"kpm_mpi/g{g}_pfv{pfv}"

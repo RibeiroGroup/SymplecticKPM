@@ -20,6 +20,7 @@ import core.constant as CONST
 import core.hopfield_kpm as HKPM
 
 import core.polariton_hessian_matrix as POL
+import core.polariton_hessian_operator as PHO
 
 import core.symplectic as SYM
 
@@ -79,6 +80,11 @@ def parse_args():
         default=500,
         help="Number of Chebyshev moments for KPM.",
     )
+    parser.add_argument(
+        "--fast-kpm",
+        action="store_true",
+        help="Use DenseFastKPM instead of OriginalKPM.",
+    )
 
     parser.add_argument(
         "--force", '-f',
@@ -122,9 +128,22 @@ def build_hessian(system, phonon_only = False):
         )
 
 
-def build_projector(hessian, project_photon=True, phonon_only=False):
+def build_projector(hessian, project_photon=True, phonon_only=False, use_operator=False):
     if phonon_only:
+        if use_operator:
+            return PHO.UnityProjector()
         return np.eye(hessian.shape[0], dtype=np.float64)
+
+    if use_operator:
+        if project_photon:
+            indices = np.arange(hessian.N_matter, hessian.N_matter + hessian.N_photon)
+        else:
+            indices = np.arange(0, hessian.N_matter)
+
+        return PHO.PhotonProjector(
+            photon_indices=indices,
+            K_dim=hessian.full_size(),
+        )
 
     return POL.get_projector(
         N_matter=hessian.N_matter,
@@ -134,20 +153,38 @@ def build_projector(hessian, project_photon=True, phonon_only=False):
 
 def run_kpm(hessian, args, project_photon = True):
     init_start = time.time()
-    hessian_matrix = hessian if isinstance(hessian, np.ndarray) else hessian()
     projector = build_projector(
         hessian,
         project_photon=project_photon,
         phonon_only=args.phonon,
+        use_operator=args.fast_kpm,
     )
 
-    kpm = HKPM.OriginalKPM(
-        seed=args.seed,
-        nvecs=args.nvecs,
-        K=hessian_matrix,
-        K_dim=hessian_matrix.shape[0],
-        Pi=projector,
-    )
+    if args.fast_kpm:
+        K = hessian
+        if isinstance(K, np.ndarray):
+            K_dim = K.shape[0]
+        else:
+            K = hessian()
+            K_dim = K.shape[0]
+            #K_dim = K.full_size()
+
+        kpm = HKPM.DenseFastKPM(
+            seed=args.seed,
+            nvecs=args.nvecs,
+            K=K,
+            K_dim=K_dim,
+            Pi=projector,
+        )
+    else:
+        hessian_matrix = hessian if isinstance(hessian, np.ndarray) else hessian()
+        kpm = HKPM.OriginalKPM(
+            seed=args.seed,
+            nvecs=args.nvecs,
+            K=hessian_matrix,
+            K_dim=hessian_matrix.shape[0],
+            Pi=projector,
+        )
     init_runtime = time.time() - init_start
 
     kpm_start = time.time()
