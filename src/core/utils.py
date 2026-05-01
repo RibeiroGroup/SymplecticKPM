@@ -125,7 +125,7 @@ def power_iteration(
     return eigenvalues[-1]
 
 def power_iteration_(
-    K, J, vec, max_iter = 100, tol = 1e-5
+    K, J, vec, max_iter = 1000, tol = 1e-10
     ):
     """
     Using of the power iteration to search the largest eigenvalue

@@ -69,7 +69,7 @@ def main():
     pfv = 0
     cfreq = 600
     g = 100
-    moment = 1200
+    moment = 1000
     nvecs1 = 32
     nvecs2 = 64
     seed = 1

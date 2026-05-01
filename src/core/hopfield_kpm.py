@@ -220,7 +220,7 @@ class DenseFastKPM(BaseKPM):
     it reuses that faster batch path without materializing a full matrix.
     """
 
-    def __init__(self, seed, nvecs, K, K_dim, Pi, pad=1.01):
+    def __init__(self, seed, nvecs, K, K_dim, Pi, pad=1.05):
         super().__init__(seed, nvecs, K_dim)
 
         self.pad = pad
