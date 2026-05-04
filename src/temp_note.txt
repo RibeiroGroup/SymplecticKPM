@@ -6,10 +6,10 @@ only after GPUPolaritonHessianOperator.vecdot() matches CPU output.
   2. Replace core/nufft.py with a backend-aware GPU wrapper. 
 Current NUFFT.sum_over_kvector() and sum_over_position() loop over each probe vector for 2D input in core/nufft.py:75,
 which is a major bottleneck. 
-CUFINUFFT’s Python nufft3d3 accepts batched strengths shaped like (n_tr, M), so implement GPUNUFFT using CuPy arrays and batched calls. For each
-helper, use two batched calls: one for +nz, one for -nz, then form sin/cos on GPU.
-  3. Port the Hessian operator next. 
-PolaritonHessianOperator.vecdot() is the hot path in core/polariton_hessian_operator.py:173. Create GPUPolaritonHessianOperator that keeps these
+CUFINUFFT’s Python nufft3d3 accepts batched strengths shaped like (n_tr, M), so implement GPUNUFFT using CuPy arrays and batched calls. 
+For each helper, use two batched calls: one for +nz, one for -nz, then form sin/cos on GPU.
+  3. Port the Hessian operator next. PolaritonHessianOperator.vecdot() is the hot path in core/polariton_hessian_operator.py:173. 
+Create GPUPolaritonHessianOperator that keeps these
 resident on device: matter.sites, matter.u, field polarization arrays, wC2, kappa/k, kz/k, probe vectors, and output buffers. 
 Avoid np.hstack, np.stack, np.tile; use CuPy slicing,broadcasting, and preallocated output arrays.
   4. Batch the light-matter blocks aggressively. 
@@ -18,7 +18,8 @@ transform with shape roughly (3*nvec, N_matter).
 In _vecdot_topmost_row_blocks() core/polariton_hessian_operator.py:130, batch TE/TM components similarly instead of launching
 separate transforms for each component.
   5. Keep KPM recurrence on GPU. 
-Current BaseKPM.reset() creates NumPy probe vectors in core/hopfield_kpm.py:84. GPUFastKPM should generate cupy.complex64 or complex128 Rademacher
+Current BaseKPM.reset() creates NumPy probe vectors in core/hopfield_kpm.py:84. 
+GPUFastKPM should generate cupy.complex64 or complex128 Rademacher
 probes, run _J, _K, _Pi, Chebyshev recurrence, and _trace on GPU. Only copy the scalar moment per iteration back to CPU.
   6. GPU compute_Emax() is required. 
 FastKPM.__init__() calls K.compute_Emax() before moments core/hopfield_kpm.py:333. Port power_iteration() to CuPy so Emax estimation does not

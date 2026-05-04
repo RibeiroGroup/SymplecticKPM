@@ -92,69 +92,105 @@ def generate_all_kvector(cavity, max_frequency, min_frequency = 0):
 
     return k_vec_int
     
-def power_iteration(
-    operator, vec, max_iter = 100, tol = 1e-5
-    ):
+def _apply_batched(operator, vec):
+    out = operator(vec)
+    out = np.asarray(out)
+
+    if out.ndim == 1:
+        return out[np.newaxis, :]
+
+    return out
+
+def _symplectic_J(vec):
+    half_dim = vec.shape[1] // 2
+    return np.hstack([vec[:, half_dim:], -vec[:, :half_dim]])
+
+def symplectic_power_iteration(operator, vec, J = None, max_iter = 100, tol = 1e-5):
     """
-    Using of the power iteration to search the largest eigenvalue
-    of the operator.
+    Power iteration for the largest symplectic eigenvalue.
+
+    Args:
+    + operator: either an object with `vecdot`, or a callable that acts on a
+      batch of row vectors
+    + vec (np.ndarray): initial vector
+    + J: optional callable that applies the symplectic matrix J
     """
-    assert len(vec.shape) == 1 and len(vec) == operator.N * 2
+    vec = np.asarray(vec)
+    assert vec.ndim == 1 and vec.shape[0] % 2 == 0
 
-    b_curr = vec[np.newaxis,:]
+    if hasattr(operator, "vecdot"):
+        K = operator.vecdot
+    else:
+        K = operator
 
-    eigenvalues = []
-    lamb_prev = 100
+    if J is None:
+        if hasattr(operator, "_J"):
+            J = operator._J
+        else:
+            J = _symplectic_J
 
-    for i in range(max_iter):
-        Ab = -operator._J(operator.vecdot(operator._J(operator.vecdot(b_curr))))
+    b_curr = vec[np.newaxis, :]
+    lamb_prev = np.inf
 
-        b_next = Ab / np.linalg.norm(Ab[0])
+    for _ in range(max_iter):
+        Ab = -_apply_batched(J, _apply_batched(K, _apply_batched(J, _apply_batched(K, b_curr))))
+        norm = np.linalg.norm(Ab[0])
+        if np.isclose(norm, 0.0):
+            raise ValueError("power iteration encountered a zero-norm vector.")
 
-        lamb = b_next[0].T @ Ab[0] / np.linalg.norm(b_next[0])
-        lamb = np.sqrt(lamb)
-
-        eigenvalues.append(lamb)
+        b_next = Ab / norm
+        lamb_sq = np.real_if_close(b_next[0].T @ Ab[0] / np.linalg.norm(b_next[0]))
+        lamb = np.sqrt(lamb_sq)
 
         if abs(lamb - lamb_prev) <= tol:
-            break
+            return float(lamb)
 
         b_curr = b_next
         lamb_prev = lamb
 
-    return eigenvalues[-1]
+    return float(lamb_prev)
 
-def power_iteration_(
-    K, J, vec, max_iter = 1000, tol = 1e-10
-    ):
+def power_iteration(operator, vec, max_iter = 1000, tol = 1e-10):
     """
-    Using of the power iteration to search the largest eigenvalue
-    of the operator.
+    Power iteration for the eigenvalue of largest magnitude.
+
+    Args:
+    + operator: either a square matrix, an object with `vecdot`, or a callable
+      that acts on a vector
+    + vec (np.ndarray): initial vector
     """
-    assert len(vec.shape) == 1
+    vec = np.asarray(vec)
+    assert vec.ndim == 1
 
-    b_curr = vec[np.newaxis,:]
+    if hasattr(operator, "vecdot"):
+        matvec = lambda x: np.asarray(operator.vecdot(x[np.newaxis, :]))[0]
+    elif callable(operator):
+        matvec = lambda x: np.asarray(operator(x))
+    else:
+        matrix = np.asarray(operator)
+        assert matrix.ndim == 2 and matrix.shape[0] == matrix.shape[1]
+        assert vec.shape[0] == matrix.shape[1]
+        matvec = lambda x: matrix @ x
 
-    eigenvalues = []
-    lamb_prev = 100
+    b_curr = vec / np.linalg.norm(vec)
+    lamb_prev = np.inf
 
-    for i in range(max_iter):
-        Ab = -J(K(J(K(b_curr))))
+    for _ in range(max_iter):
+        Ab = matvec(b_curr)
+        norm = np.linalg.norm(Ab)
+        if np.isclose(norm, 0.0):
+            raise ValueError("power iteration encountered a zero-norm vector.")
 
-        b_next = Ab / np.linalg.norm(Ab[0])
-
-        lamb = b_next[0].T @ Ab[0] / np.linalg.norm(b_next[0])
-        lamb = np.sqrt(lamb)
-
-        eigenvalues.append(lamb)
+        b_next = Ab / norm
+        lamb = np.real_if_close(b_next.T @ matvec(b_next))
 
         if abs(lamb - lamb_prev) <= tol:
-            break
+            return float(lamb)
 
         b_curr = b_next
         lamb_prev = lamb
 
-    return eigenvalues[-1]
+    return float(lamb_prev)
 
 def sample_rotation_matrix_householder(N):
     """
@@ -333,5 +369,3 @@ def getJK(K):
     JK[:n,n:] =  K[n:,n:]
 
     return JK
-
-

@@ -19,6 +19,7 @@ class KpmResult:
     moment : np.ndarray  # moment of the KPM
     E : np.ndarray       # energy/frequency grid
     Emax : np.float64 | None    # maximum energy/frequency
+    Hw_scalar : np.float64
     rho_A : np.ndarray   # DOS prior to division by omega, given as array of values
                          # corresponding to grid of energy/frequency
     rho_ph : np.ndarray  # projected (photonic) DOS, given as array of values
@@ -53,6 +54,34 @@ class BaseKPM:
 
     def _trace(self, alpha, alpha_n):
         return np.mean(np.einsum('ij,ij->i', alpha, alpha_n))
+
+    def _probe_projector(self):
+        return None
+
+    def _build_probe_vectors(self, rng, nvecs):
+        Z = rng.choice([-1.0, 1.0], size=(nvecs, self.K_dim))
+        projector = self._probe_projector()
+
+        if projector is not None:
+            Z = np.asarray(projector(Z), dtype=np.float64)
+            row_norm = np.linalg.norm(Z, axis=1)
+            keep = row_norm > 1e-12
+
+            if not np.any(keep):
+                raise ValueError("Projected probe generation produced only zero vectors.")
+
+            Z = Z[keep]
+
+        Q, R = np.linalg.qr(Z.T, mode="reduced")
+        diag = np.abs(np.diag(R))
+
+        if diag.size == 0:
+            raise ValueError("Probe QR factorization failed to produce any basis vectors.")
+
+        rank_tol = np.finfo(diag.dtype).eps * max(Z.shape) * diag.max()
+        rank = max(1, int(np.sum(diag > rank_tol)))
+
+        return Q[:, :rank].T.astype(np.complex128)
 
     def _profile_reset(self):
         if self.profile_enabled:
@@ -91,15 +120,9 @@ class BaseKPM:
         self.nvecs = nvecs // 2
 
         rng = np.random.default_rng(self.seed)
-        # stochastic probe vectors
-
-        Z = rng.choice([-1, 1], size=(nvecs, self.K_dim))
-        Q, _ = np.linalg.qr(Z.T)
-        alpha = Q.T.astype(np.complex64)
-
-        #self.alpha = rng.choice([-1, 1], size=(self.nvecs, self.K_dim))
+        alpha = self._build_probe_vectors(rng=rng, nvecs=nvecs)
         self.alpha = np.vstack([alpha, self._J(alpha)])
-        self.alpha = np.array(self.alpha, dtype = np.complex64)
+        self.alpha = np.array(self.alpha, dtype=np.complex128)
 
         self.alpha_prev = None
         self.alpha_curr = None
@@ -220,7 +243,8 @@ class DenseFastKPM(BaseKPM):
     it reuses that faster batch path without materializing a full matrix.
     """
 
-    def __init__(self, seed, nvecs, K, K_dim, Pi, pad=1.05):
+    def __init__(self, seed, nvecs, K, K_dim, Pi, pad=1.05, projected_probes=False):
+        self.projected_probes = projected_probes
         super().__init__(seed, nvecs, K_dim)
 
         self.pad = pad
@@ -244,6 +268,9 @@ class DenseFastKPM(BaseKPM):
         elif not hasattr(Pi, "vecdot"):
             raise TypeError("Pi must be an ndarray or provide vecdot().")
 
+        if self.projected_probes:
+            self.reset(seed=None, nvecs=nvecs)
+
         self._compute_Emax()
 
         self.JKt = np.ascontiguousarray((
@@ -251,6 +278,20 @@ class DenseFastKPM(BaseKPM):
 
     def _K(self, vec):
         return vec @ self.Kt
+
+    def _probe_projector(self):
+        if not self.projected_probes:
+            return None
+
+        pit = getattr(self, "Pit", None)
+        if pit is not None:
+            return lambda vec: vec @ pit
+
+        Pi = getattr(self, "Pi", None)
+        if hasattr(Pi, "vecdot"):
+            return Pi.vecdot
+
+        return None
 
     def _Pi(self, vec):
         if self.Pit is not None:
@@ -274,7 +315,7 @@ class DenseFastKPM(BaseKPM):
 
     def _compute_Emax(self):
         vec = np.random.normal(size=(self.K_dim,))
-        self.Emax = utils.power_iteration_(self._K, self._J, vec)
+        self.Emax = utils.symplectic_power_iteration(self._K, vec, J=self._J)
 
         assert self.Emax > 0
         self.Hw_scalar = 1 / (self.Emax * self.pad)
@@ -476,6 +517,7 @@ def construct_approximator(moment, grid_size, Hw_scalar, Emax):
             moment = moment,
             E = E,
             Emax = Emax,
+            Hw_scalar = Hw_scalar,
             rho_A = rho_A,
             rho_ph = rho_ph,
             runtime = None

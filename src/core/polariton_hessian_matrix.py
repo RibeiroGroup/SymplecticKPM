@@ -8,7 +8,7 @@ from dataclasses import dataclass
 import numpy as np
 import numba as nb
 
-from core.utils import power_iteration
+from core.utils import symplectic_power_iteration
 
 """
 Script for constructing the pseudo-Hessian matrix K of the polaritonic system
@@ -173,7 +173,7 @@ class PolaritonHessianMatrix:
 
     def compute_Emax(self):
         vec = np.random.normal(size=(self.full_size(),))
-        return float(power_iteration(self, vec))
+        return float(symplectic_power_iteration(self, vec))
 
 
 @nb.jit(cache = True)

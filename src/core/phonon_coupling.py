@@ -6,7 +6,7 @@ sys.path.append(os.getcwd() + '/core')
 import numpy as np
 
 from nufft import NUFFT
-from core.utils import power_iteration
+from core.utils import symplectic_power_iteration
 
 class PhononPolaritonHessianOperator:
     """
@@ -353,7 +353,7 @@ class PhononPolaritonHessianMatrix:
 
     def compute_Emax(self):
         vec = np.random.normal(size=(2 * self.N,))
-        return float(power_iteration(self, vec))
+        return float(symplectic_power_iteration(self, vec))
 
 def construct_hessian_matrix(
         phonon, field, Omega_R

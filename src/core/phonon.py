@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import numpy as np
 import numba as nb
 
-from core.utils import power_iteration
+from core.utils import symplectic_power_iteration
 
 path = '/'.join(os.getcwd().split('/')[:-1])
 sys.path.append(path + '/core')
@@ -247,7 +247,7 @@ class HessianOperator:
 
     def compute_Emax(self):
         vec = np.random.normal(size=(2 * self.N))
-        return power_iteration(self, vec)
+        return symplectic_power_iteration(self, vec)
 
 def generate_hessian(phonon : Phonon, return_operator = False):
     N_phonon = phonon.N_phonon
@@ -312,6 +312,5 @@ def _nn_vecdot_batch(vectors, nn_pairs, values):
         return_vec[:, idx2] += values * vectors[:, idx2]
 
     return return_vec
-
 
 

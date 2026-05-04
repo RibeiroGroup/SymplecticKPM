@@ -36,7 +36,7 @@ from dataclasses import dataclass
 import numpy as np
 import numba as nb
 
-from core.utils import power_iteration
+from core.utils import symplectic_power_iteration
 
 def random_vector_on_unit_sphere(N, seed = 1):
 
@@ -232,4 +232,4 @@ class HessianOperator:
 
     def compute_Emax(self):
         vec = np.random.normal(size=(2 * self.N))
-        return power_iteration(self, vec)
+        return symplectic_power_iteration(self, vec)

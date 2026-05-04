@@ -20,7 +20,7 @@ sys.path.append(os.getcwd() + "/core")
 
 from nufft import NUFFT
 
-from core.utils import power_iteration
+from core.utils import symplectic_power_iteration
 
 
 class PolaritonHessianOperator:
@@ -204,7 +204,7 @@ class PolaritonHessianOperator:
 
         vec = np.random.normal(size = (2 * self.N))
 
-        Emax = power_iteration(self, vec)
+        Emax = symplectic_power_iteration(self, vec)
 
         return Emax
 

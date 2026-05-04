@@ -70,12 +70,12 @@ def main():
     cfreq = 600
     g = 100
     moment = 1000
-    nvecs1 = 32
-    nvecs2 = 64
+    nvecs1 = 4
+    nvecs2 = 128
     seed = 1
     grid_size = 2000
 
-    cx = 1 #max(500 * 4 // N, 1)
+    cx = 2000 / N
 
     mpi_ranks = os.environ.get("MPI_RANKS", "14")
     print('mpi_ranks', mpi_ranks)
@@ -114,7 +114,7 @@ def main():
         if args.fast_kpm:
             upper_root = f"kpm_mpi_fast/g{g}_pfv{pfv}"
 
-    run_id = f"{upper_root}/N{N}_cx{cx}_pf{pfreq}_pin{pin}_gamma{gamma}_seed{seed}"
+    run_id = f"{upper_root}/N{N}_pf{pfreq}_pin{pin}_gamma{gamma}_seed{seed}"
     run_root = run_base / run_id
     system_root = run_root
     phonon_root = run_root / "phonon_dos"
