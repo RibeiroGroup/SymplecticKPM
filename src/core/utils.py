@@ -93,7 +93,16 @@ def generate_all_kvector(cavity, max_frequency, min_frequency = 0):
     return k_vec_int
     
 def _apply_batched(operator, vec):
-    out = operator(vec)
+    if hasattr(operator, "vecdot"):
+        out = operator.vecdot(vec)
+    elif callable(operator):
+        out = operator(vec)
+    else:
+        matrix = np.asarray(operator)
+        if matrix.ndim != 2 or matrix.shape[0] != matrix.shape[1]:
+            raise ValueError("Expected a square matrix, callable, or object with vecdot.")
+        out = np.asarray(vec) @ matrix.T
+
     out = np.asarray(out)
 
     if out.ndim == 1:

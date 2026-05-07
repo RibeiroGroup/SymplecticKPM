@@ -1,0 +1,51 @@
+{
+  "output_dir": "results/example_run_disorder_fast",
+  "save_system_pickle": true,
+  "save_hessian_matrix": false,
+  "phonon": {
+    "N": 400,
+    "mass_unit": "dalton",
+    "masses": 1,
+    "phonon_freq_cm": 120.0,
+    "pin_freq_cm": 598.0,
+    "pin_freq_variance_cm": 0.0,
+    "random_seed": 1,
+    "orientation": "x",
+    "offset": 100.0,
+    "dipole_orientation": null,
+    "disorder": {
+      "mode": "gamma",
+      "gamma": 5.0
+    }
+  },
+  "cavity": {
+    "enabled": true,
+    "generation": {
+      "mode": "sequence_x",
+      "N_cav": 200,
+      "nz": 1,
+      "freq_x_cm": 5,
+      "freq_z_cm": 600.0
+    }
+  },
+  "coupling_strength_cm": 100.0,
+  "hessian": {
+    "kind": "matrix"
+  },
+  "tasks": {
+    "kpm": {
+      "enabled": true,
+      "random_seed": 1,
+      "num_moment": 2000,
+      "num_probes": 1024,
+      "projection": "both",
+      "pad": 1.05,
+      "fast_kpm": true,
+      "projected_probes": true
+    },
+    "symplectic": {
+      "enabled": false,
+      "save_mode_content": true
+    }
+  }
+}
