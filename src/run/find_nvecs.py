@@ -1,32 +1,163 @@
-import os, sys
+import argparse
 import pickle
-
-path = '/'.join(os.getcwd().split('/')[:-1])
-sys.path.append(path)
-
-from importlib import reload
+import shutil
+import sys
+import time
+from pathlib import Path
 
 import numpy as np
-import matplotlib.pyplot as plt
-from scipy.sparse.linalg import eigs
 
-import core.phonon as PHON
-from core.dyson_phonon import DysonLinearPhonon
+REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT))
 
-import core.electromagnetic as EM
-import core.constant as CONST
-import core.symplectic as SYM
-
-import core.hopfield_kpm as KPM
-import core.polariton_hessian_matrix as HessMat
-#import hessian_op
-
-from core.utils import GaussianKernelDOS, calculate_cavity_length,\
-    convert_wavenumber as convert_wn, to_cm, convert_mass
-
-from run.solve_from_input import load_config
+import run.solve_from_input as RUN
 
 """
-Finding the optimum number of probes vector for performing 
-KPM calculation. 
+Script for running scan of number of probes vector
 """
+
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description="Sweep KPM probe counts for a JSON solve_from_input configuration."
+    )
+    parser.add_argument("input", type=str, help="Path to a JSON input file.")
+    parser.add_argument(
+        "--start",
+        type=int,
+        default=100,
+        help="Starting number of probe vectors.",
+    )
+    parser.add_argument(
+        "--stop",
+        type=int,
+        default=1000,
+        help="Final number of probe vectors.",
+    )
+    parser.add_argument(
+        "--step",
+        type=int,
+        default=50,
+        help="Step size for the probe-count sweep.",
+    )
+    parser.add_argument(
+        "--reference-nvecs",
+        type=int,
+        default=None,
+        help="Reference probe count used for convergence metrics. Defaults to --stop.",
+    )
+    parser.add_argument(
+        "--out-path",
+        type=str,
+        default=None,
+        help="Output pickle path. Defaults to <output_dir>/find_nvecs.pkl.",
+    )
+    return parser.parse_args()
+
+
+def projection_metrics(result, reference):
+    metrics = {}
+
+    for projection, payload in result["projections"].items():
+        moment = np.asarray(payload["moment"], dtype=np.complex128)
+        ref_moment = np.asarray(reference["projections"][projection]["moment"], dtype=np.complex128)
+
+        denom = max(np.linalg.norm(ref_moment), 1e-16)
+        metrics[projection] = {
+            "moment_l2_rel": float(np.linalg.norm(moment - ref_moment) / denom),
+            "moment_max_abs": float(np.max(np.abs(moment - ref_moment))),
+            "moment_norm": float(np.linalg.norm(moment)),
+            "moment_ref_norm": float(np.linalg.norm(ref_moment)),
+        }
+
+    return metrics
+
+
+def main():
+    args = parse_args()
+
+    if args.start <= 0 or args.stop <= 0 or args.step <= 0:
+        raise ValueError("--start, --stop, and --step must be positive.")
+    if args.start > args.stop:
+        raise ValueError("--start must be less than or equal to --stop.")
+
+    input_path = Path(args.input).resolve()
+    config = RUN.load_config(input_path)
+
+    tasks = config.get("tasks", {})
+    if not tasks.get("kpm", {}).get("enabled", False):
+        raise ValueError("tasks.kpm.enabled must be true in the input JSON.")
+
+    hessian_kind = config.get("hessian", {}).get("kind", "matrix")
+    if hessian_kind == "operator":
+        raise ValueError("find_nvecs requires hessian.kind = 'matrix'.")
+
+    out_root = Path(config.get("output_dir", input_path.with_suffix("").name)).resolve()
+    out_root.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(input_path, out_root / input_path.name)
+
+    out_path = Path(args.out_path).resolve() if args.out_path is not None else out_root / "find_nvecs.pkl"
+
+    system = RUN.build_system(config)
+    hessian = RUN.build_hessian(
+        system,
+        hessian_kind=hessian_kind,
+        nthreads=config.get("hessian", {}).get("nthreads"),
+    )
+
+    kpm_cfg = dict(tasks["kpm"])
+    kpm_cfg["hessian_kind"] = hessian_kind
+    kpm_cfg["fast_kpm"] = True
+    kpm_cfg["projection"] = 'photon'
+
+    reference_nvecs = args.reference_nvecs if args.reference_nvecs is not None else args.stop
+    if reference_nvecs <= 0:
+        raise ValueError("--reference-nvecs must be positive.")
+
+    sweep_nvecs = list(range(args.start, args.stop + 1, args.step))
+    if reference_nvecs not in sweep_nvecs:
+        sweep_nvecs.append(reference_nvecs)
+        sweep_nvecs = sorted(set(sweep_nvecs))
+
+    print(f"[find_nvecs] building reference with num_probes={reference_nvecs}")
+    reference_cfg = dict(kpm_cfg)
+    reference_cfg["num_probes"] = reference_nvecs
+    reference_result = RUN.run_kpm(hessian, system, reference_cfg)
+
+    sweep_results = []
+    wall_start = time.time()
+
+    for nvecs in sweep_nvecs:
+        run_cfg = dict(kpm_cfg)
+        run_cfg["num_probes"] = nvecs
+
+        print(f"[find_nvecs] running num_probes={nvecs}")
+        result = RUN.run_kpm(hessian, system, run_cfg)
+
+        entry = {
+            "num_probes": nvecs,
+            "runtime": result["runtime"],
+            "metrics": projection_metrics(result, reference_result),
+            "result": result,
+        }
+        sweep_results.append(entry)
+
+    payload = {
+        "input_path": str(input_path),
+        "output_dir": str(out_root),
+        "reference_num_probes": reference_nvecs,
+        "num_moment": int(kpm_cfg["num_moment"]),
+        "projection": kpm_cfg.get("projection", "both"),
+        "fast_kpm": True,
+        "sweep": sweep_results,
+        "reference": reference_result,
+        "total_runtime": time.time() - wall_start,
+    }
+
+    with open(out_path, "wb") as handle:
+        pickle.dump(payload, handle)
+
+    print(f"[find_nvecs] wrote {out_path}")
+
+
+if __name__ == "__main__":
+    main()

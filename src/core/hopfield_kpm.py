@@ -302,6 +302,13 @@ class FastKPM(BaseKPM):
 def _trace(alpha, beta):
     return np.mean(np.einsum("ij,ij->i", alpha, beta))
 
+"""
+def _build_probe_vectors(rng, nvecs, K_dim, probe_projector):
+
+    Z = rng.choice([-1.0, 1.0], size=(nvecs, K_dim))
+    
+    return Z
+"""
 
 def _build_probe_vectors(rng, nvecs, K_dim, probe_projector):
     Z = rng.choice([-1.0, 1.0], size=(nvecs, K_dim))
@@ -368,7 +375,8 @@ def construct_approximator(moment, grid_size, Hw_scalar, Emax):
     M = len(moment)
 
     g = jackson_kernel(M)
-    eps = np.linspace(0.000001, 0.999999, grid_size)
+    #eps = np.linspace(0.000001, 0.999999, grid_size)
+    eps = np.linspace(0.000001, 0.9, grid_size)
 
     T = np.zeros((M, grid_size))
     T[0, :] = 1.0

@@ -20,6 +20,9 @@ from core.dyson_phonon import DysonLinearPhonon
 from core.electromagnetic import OpticalCavity
 from core.utils import generate_all_kvector, convert_wavenumber, to_cm
 
+"""
+Script for running simulation with parameters specified by the JSON input file.
+"""
 
 def parse_args():
     parser = argparse.ArgumentParser(
@@ -296,7 +299,14 @@ def dense_hessian_matrix(hessian, system):
 
 
 def build_projector(system, dim, projection, use_operator):
-    if system["phonon_only"] or projection == "all":
+    if projection == "all":
+        if use_operator:
+            import core.polariton_hessian_operator as PHO
+
+            return PHO.UnityProjector()
+        return np.eye(dim, dtype=np.float64)
+
+    if system["phonon_only"]:
         if use_operator:
             import core.polariton_hessian_operator as PHO
 
@@ -330,6 +340,8 @@ def get_kpm_projections(system, projection):
         return ["all"]
     if projection == "both":
         return ["photon", "phonon"]
+    if projection == "all":
+        return ["all"]
     return [projection]
 
 

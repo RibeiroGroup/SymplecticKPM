@@ -1,5 +1,5 @@
 {
-  "output_dir": "results/example_run_disorder_fast_512",
+  "output_dir": "results/example_run_disorder_fast",
   "save_system_pickle": true,
   "save_hessian_matrix": false,
   "phonon": {
