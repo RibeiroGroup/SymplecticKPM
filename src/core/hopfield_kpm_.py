@@ -9,10 +9,8 @@ from tqdm import tqdm
 from dataclasses import dataclass
 
 import numpy as np
-import numba as nb
-from scipy.sparse.linalg import eigs
 
-from core.utils import power_iteration, symplectic_power_iteration
+from core.utils import symplectic_power_iteration
 
 @dataclass
 class KpmResult:
@@ -31,6 +29,7 @@ class HopfieldKPM:
             self, 
             K, 
             Pi, 
+            nvecs,
             random_seed = 1, 
             K_dim = None, 
             sqrtK_approx = None,
@@ -79,6 +78,8 @@ class HopfieldKPM:
             ) 
         self.Hw_scalar = 1 / (self.Emax * pad)
 
+        self.nvecs = nvecs
+
     def _sqrtK(self, vec) -> np.ndarray:
         if isinstance(self.sqrtK, np.ndarray):
             return vec @ self.sqrtK
@@ -119,14 +120,13 @@ class HopfieldKPM:
     def _Nw(self, vec : np.ndarray) -> np.ndarray:
         return 1j * self._sqrtK(self._Pi(self._J(self._Pi(self._sqrtK(vec)))))
     
-    def compute_moment(self, num_moment, num_probes):
+    def compute_moment(self, num_moment):
         assert isinstance(num_moment, int) and num_moment > 0
-        assert isinstance(num_probes, int) and num_probes > 0
 
         moment = []
 
         alpha = _build_probe_vectors(
-            self.rng, nvecs = num_probes, K_dim = self.K_dim, probe_projector=None
+            self.rng, nvecs = self.nvecs, K_dim = self.K_dim
             )
         alpha = np.asarray(alpha, dtype=np.complex128)
 
@@ -189,30 +189,9 @@ def construct_approximator(moment, grid_size, Hw_scalar, Emax):
 def _trace(alpha, beta):
     return np.mean(np.einsum('ij,ij->i', alpha, beta))
 
-def _build_probe_vectors(rng, nvecs, K_dim, probe_projector):
+def _build_probe_vectors(rng, nvecs, K_dim):
     Z = rng.choice([-1.0, 1.0], size=(nvecs, K_dim))
-    projector = None if probe_projector is None else probe_projector()
-
-    if projector is not None:
-        Z = np.asarray(projector(Z), dtype=np.float64)
-        row_norm = np.linalg.norm(Z, axis=1)
-        keep = row_norm > 1e-12
-
-        if not np.any(keep):
-            raise ValueError("Projected probe generation produced only zero vectors.")
-
-        Z = Z[keep]
-
-    Q, R = np.linalg.qr(Z.T, mode="reduced")
-    diag = np.abs(np.diag(R))
-
-    if diag.size == 0:
-        raise ValueError("Probe QR factorization failed to produce any basis vectors.")
-
-    rank_tol = np.finfo(diag.dtype).eps * max(Z.shape) * diag.max()
-    rank = max(1, int(np.sum(diag > rank_tol)))
-
-    return Q[:, :rank].T.astype(np.complex128)
+    return np.asarray(Z, dtype = np.complex128)
 
 def _J(
         vec : np.ndarray,       # input vector

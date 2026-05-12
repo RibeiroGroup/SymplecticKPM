@@ -1,0 +1,53 @@
+{
+  "output_dir": "results/system500/gamma1",
+  "save_system_pickle": true,
+  "save_hessian_matrix": false,
+  "phonon": {
+    "N": 500,
+    "dimension": [18892296.97338976, 18892296.97338976,   157435.80811158],
+    "mass_unit": "dalton",
+    "masses": 1,
+    "phonon_freq_cm": 1000.0,
+    "pin_freq_cm": 598.0,
+    "pin_freq_variance_cm": 0.0,
+    "random_seed": 1,
+    "orientation": "x",
+    "offset": 100.0,
+    "dipole_orientation": null,
+    "disorder": {
+      "mode": "gamma",
+      "gamma": 1
+    }
+  },
+  "cavity": {
+    "enabled": true,
+    "generation": {
+      "mode": "sequence_x",
+      "N_cav": 250,
+      "nz": 1,
+      "freq_x_cm": 10,
+      "freq_z_cm": 600.0
+    }
+  },
+  "coupling_strength_cm": 100.0,
+  "hessian": {
+    "kind": "matrix"
+  },
+  "tasks": {
+    "kpm": {
+      "enabled": true,
+      "random_seed": 1,
+      "num_moment": 1000,
+      "num_probes": 16,
+      "projection": "both",
+      "pad": 1.1,
+      "fast_kpm": false,
+      "approx_sqrtK":false,
+      "lanczos_deg":20
+    },
+    "symplectic": {
+      "enabled": false,
+      "save_mode_content": true
+    }
+  }
+}

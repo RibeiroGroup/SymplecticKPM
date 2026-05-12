@@ -12,27 +12,41 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
 import core.constant as CONST
-import core.hopfield_kpm as HKPM
+from core.hopfield_kpm import OriginalKPM, DenseFastKPM
+from core.hopfield_kpm_ import HopfieldKPM, construct_approximator as construct_hopfield_approximator
+from core.matrix_func_approx import LanczosApproxSqrtMatrix
 import core.polariton_hessian_matrix as POL
 import core.symplectic as SYM
 
 from core.dyson_phonon import DysonLinearPhonon
 from core.electromagnetic import OpticalCavity
-from core.utils import generate_all_kvector, convert_wavenumber, to_cm
+from core.utils import generate_all_kvector, to_cm
 
 """
 Script for running simulation with parameters specified by the JSON input file.
 """
 
 def parse_args():
+    """
+    Script CLI arguments:
+    + input : path to the JSON input file
+    """
     parser = argparse.ArgumentParser(
         description="Build a phonon/polariton system from JSON input and run KPM and/or symplectic diagonalization."
     )
     parser.add_argument("input", type=str, help="Path to a JSON input file.")
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Allow overwriting existing output files.",
+    )
     return parser.parse_args()
 
 
 def load_config(path):
+    """
+    Read the JSON file and store as a dictionary
+    """
     with open(path, "r", encoding="utf-8") as handle:
         return json.load(handle)
 
@@ -59,6 +73,9 @@ def orientation_from_label(label):
 
 
 def build_spring_constants(config, n_bonds, mean_spring, rng):
+    """
+    Generate spring constants
+    """
     disorder = config.get("disorder", {})
     mode = disorder.get("mode", "ordered")
 
@@ -350,14 +367,24 @@ def run_kpm(hessian, system, cfg):
 
     if cfg.get("hessian_kind", "matrix") == "operator":
         raise ValueError(
-            "OriginalKPM and DenseFastKPM require a dense Hessian matrix. "
+            "OriginalKPM, DenseFastKPM, and HopfieldKPM require a dense Hessian matrix. "
             "Set tasks.kpm to use hessian.kind = 'matrix'."
         )
 
     projections = get_kpm_projections(system, cfg.get("projection", "both"))
     dim = hessian_dimension(hessian, system)
+
     use_fast_kpm = bool(cfg.get("fast_kpm", False))
-    projected_probes = bool(cfg.get("projected_probes", False))
+    approx_sqrtK = cfg.get("approx_sqrtK", False)
+    lanczos_deg = int(cfg.get("lanczos_deg", 100))
+
+    if use_fast_kpm and approx_sqrtK:
+        raise ValueError(
+            "tasks.kpm.fast_kpm and tasks.kpm.approx_sqrtK are mutually exclusive. "
+            "Select only one KPM implementation."
+        )
+
+    probe_type = str(cfg.get("probe_type", "hutchinson"))
     random_seed = int(cfg.get("random_seed", 1))
     hessian_matrix = dense_hessian_matrix(hessian, system)
 
@@ -375,28 +402,49 @@ def run_kpm(hessian, system, cfg):
         proj_start = time.time()
         projector = build_projector(system, dim, projection, use_operator=False)
         if use_fast_kpm:
-            kpm = HKPM.DenseFastKPM(
+            kpm = DenseFastKPM(
                 seed=random_seed,
                 nvecs=int(cfg["num_probes"]),
                 K=hessian_matrix,
                 K_dim=hessian_matrix.shape[0],
                 Pi=projector,
                 pad=float(cfg.get("pad", 1.05)),
-                projected_probes=projected_probes,
+                probe_type=probe_type,
+            )
+        elif approx_sqrtK:
+            kpm = HopfieldKPM(
+                random_seed=random_seed,
+                nvecs=int(cfg["num_probes"]),
+                K=hessian_matrix,
+                K_dim=hessian_matrix.shape[0],
+                Pi=projector,
+                pad=float(cfg.get("pad", 1.05)),
+                sqrtK_approx=LanczosApproxSqrtMatrix,
+                kwargs={"lanczos_deg":lanczos_deg}
             )
         else:
-            kpm = HKPM.OriginalKPM(
+            kpm = OriginalKPM(
                 seed=random_seed,
                 nvecs=int(cfg["num_probes"]),
                 K=hessian_matrix,
                 K_dim=hessian_matrix.shape[0],
                 Pi=projector,
                 pad=float(cfg.get("pad", 1.05)),
+                probe_type=probe_type,
             )
         init_runtime += time.time() - proj_start
 
         solve_start = time.time()
-        kpm_result = kpm(max_moment=int(cfg["num_moment"]))
+        if approx_sqrtK and not use_fast_kpm:
+            moment = kpm.compute_moment(int(cfg["num_moment"]))
+            kpm_result = construct_hopfield_approximator(
+                moment=moment,
+                grid_size=int(cfg.get("grid_size", 2000)),
+                Hw_scalar=kpm.Hw_scalar,
+                Emax=kpm.Emax,
+            )
+        else:
+            kpm_result = kpm(max_moment=int(cfg["num_moment"]))
         solve_runtime += time.time() - solve_start
 
         kpm_result.runtime = {
@@ -414,7 +462,8 @@ def run_kpm(hessian, system, cfg):
     result["runtime"]["kpm_runtime"] = solve_runtime
     result["runtime"]["total_runtime"] = time.time() - start
     result["used_fast_kpm"] = use_fast_kpm
-    result["used_projected_probes"] = projected_probes
+    result["used_hopfield_kpm"] = bool(approx_sqrtK and not use_fast_kpm)
+    result["probe_type"] = probe_type
 
     return result
 
@@ -460,6 +509,15 @@ def write_pickle(path, payload):
         pickle.dump(payload, handle)
 
 
+def ensure_outputs_do_not_exist(paths):
+    existing = [path for path in paths if path.exists()]
+    if existing:
+        existing_str = ", ".join(str(path) for path in existing)
+        raise FileExistsError(
+            f"Refusing to overwrite existing output file(s): {existing_str}"
+        )
+
+
 def main():
     args = parse_args()
     input_path = Path(args.input).resolve()
@@ -467,6 +525,24 @@ def main():
 
     out_dir = Path(config.get("output_dir", input_path.with_suffix("").name)).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
+
+    tasks = config.get("tasks", {})
+    output_paths = [out_dir / input_path.name]
+
+    if config.get("save_system_pickle", False):
+        output_paths.append(out_dir / "system.pkl")
+
+    if config.get("save_hessian_matrix", False):
+        output_paths.append(out_dir / "hessian.pkl")
+
+    if tasks.get("kpm", {}).get("enabled", False):
+        output_paths.append(out_dir / "kpm.pkl")
+
+    if tasks.get("symplectic", {}).get("enabled", False):
+        output_paths.append(out_dir / "symplectic.pkl")
+
+    if not args.force:
+        ensure_outputs_do_not_exist(output_paths)
     shutil.copy2(input_path, out_dir / input_path.name)
 
     system = build_system(config)
@@ -482,8 +558,6 @@ def main():
 
     if config.get("save_hessian_matrix", False):
         write_pickle(out_dir / "hessian.pkl", dense_hessian_matrix(hessian, system))
-
-    tasks = config.get("tasks", {})
 
     if tasks.get("kpm", {}).get("enabled", False):
         kpm_cfg = dict(tasks["kpm"])

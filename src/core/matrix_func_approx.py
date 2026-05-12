@@ -14,29 +14,18 @@ class BaseApproxSqrtMatrix:
             self, 
             matrix, 
             matrix_dim,
-            pad_ = 1.05, 
-            skip_rescale = False,
             dtype = np.complex128
             ):
         
         if hasattr(matrix, 'vecdot'):
-            _M = lambda vec: matrix.vecdot(vec)
+            self._M = lambda vec: matrix.vecdot(vec)
         elif isinstance(matrix, np.ndarray) and len(matrix.shape) == 2: 
-            _M = lambda vec: vec @ matrix
+            self._M = lambda vec: vec @ matrix if len(vec.shape) == 2 else matrix @ vec
         else:
             raise Exception("M has to either class equipped with vecdot or 2D array")   
 
         self.matrix_dim = matrix_dim   
-
-        if skip_rescale:
-            self._scaled_M = lambda vec: _M(vec)
-            self.pad = 1
-        else:
-            probe = np.random.normal(size = (self.matrix_dim))
-            self.pad = pad_ * power_iteration(operator=_M, vec=probe)
-
-            self._scaled_M = lambda vec: _M(vec) / self.pad
-
+        
         self.dtype = dtype
 
 class ChebyshevApproxSqrtMatrix(BaseApproxSqrtMatrix):
@@ -49,6 +38,8 @@ class ChebyshevApproxSqrtMatrix(BaseApproxSqrtMatrix):
             skip_rescale = False,
             dtype = np.complex128
             ):
+
+        super().__init__(matrix, matrix_dim, pad_, skip_rescale, dtype)
 
         chebpoly = np.polynomial.chebyshev.Chebyshev(np.zeros(1))
 
@@ -66,7 +57,14 @@ class ChebyshevApproxSqrtMatrix(BaseApproxSqrtMatrix):
 
         self.cheb_coef = self.chebpoly.coef
 
-        super().__init__(matrix, matrix_dim, pad_, skip_rescale, dtype)
+        if skip_rescale:
+            self._scaled_M = lambda vec: _M(vec)
+            self.pad = 1
+        else:
+            probe = np.random.normal(size = (self.matrix_dim))
+            self.pad = pad_ * power_iteration(operator=self._M, vec=probe)
+
+            self._scaled_M = lambda vec: self._M(vec) / self.pad
 
     def _shifted_scaled_M(self, vec):
         return 2 * self._scaled_M(vec) - vec
@@ -108,7 +106,162 @@ class ChebyshevApproxSqrtMatrix(BaseApproxSqrtMatrix):
 
         return result
 
+class LanczosApproxSqrtMatrix(BaseApproxSqrtMatrix):
+    """
+    Lanczos algorithm for approximating the action of a matrix function, e.g. 
+    approximating y = sqrt(M)x without having to explicitly forming sqrt(M).
+    Using the algorithm from this paper "https://arxiv.org/pdf/1708.07788"
+    """
+    def __init__(
+            self,
+            matrix,
+            matrix_dim,
+            lanczos_deg,
+            dtype = np.complex128
+            ):
+        
+        self.lanczos_deg = lanczos_deg
+        super().__init__(matrix, matrix_dim, dtype)
 
+    def _batch_lanczos_process(self, vec, lanczos_deg):
+        # assume vec to have nvecs x N vector
+        nvecs = vec.shape[0]
+        Mdim = vec.shape[1]
+
+        alpha_list = np.full((lanczos_deg, nvecs), np.nan)
+
+        # beta list will contain [beta_2, beta_3, ..., beta_k, beta_{k+1}], which has k element
+        # beta_0 is excluded as it is 0
+        # when building the tridiagonal matrix, the last element will be excluded
+        beta_list  = np.full((lanczos_deg, nvecs), np.nan)
+
+        # list of Q [Q_1, Q_2 , Q_3, ..., Q_k, Q_{k+1}]
+        # the first Q_1 is the initially provided vector
+        # note that there are one more Q compare to alpha's
+        allq_list = np.full((lanczos_deg + 1, nvecs, Mdim), np.nan, dtype=np.complex128)
+
+        active_list = np.arange(nvecs)
+
+        vec_norm = np.linalg.norm(vec,axis = 1)
+
+        q_prev = np.zeros(vec.shape)
+        q_curr = vec / vec_norm[:, None]
+
+        allq_list[0, :, :] = q_curr
+
+        beta_curr = np.zeros(nvecs)
+
+        def refill_dropout(array, active_list):
+
+            if len(array.shape) == 1:
+                refill_array = np.full(nvecs, np.nan)
+                refill_array[active_list] = array
+            elif len(array.shape) == 2:
+                refill_array = np.full((nvecs, Mdim), np.nan)
+                refill_array[active_list, :] = array
+            else:
+                raise Exception
+
+            return refill_array
+
+        for i in range(lanczos_deg):
+
+            # variable with trailing dash mean array with no drop out element.
+            # no trailing mean with dropout element fill in with np.nan
+
+            # extract data of only active probe for q_i, q_{i-1}, and beta_{i}
+            q_curr_, q_prev_, beta_curr_ = q_curr[active_list], q_prev[active_list], beta_curr[active_list]
+
+            # calculating q_{i+1}
+            q_next_ = self._M(q_curr_) - beta_curr_[:, None] * q_prev_
+
+            # calculating alpha_{i}
+            alpha_curr_ = np.einsum('ij,ij->i', q_next_, q_curr_.conj())
+
+            q_next_ = q_next_ - alpha_curr_[:,None] * q_curr_
+
+            # calculating beta_{i+1}
+            beta_next_ = np.linalg.norm(q_next_, axis = 1)
+
+            # add alpha and beta to the list
+            alpha_list[i, :] = refill_dropout(alpha_curr_, active_list)
+
+            # drop probes whose next Lanczos vector vanishes
+            keep_mask = ~np.isclose(beta_next_, 0.0, atol=1e-10)
+            if not np.any(keep_mask):
+                break
+
+            q_next_ = q_next_[keep_mask] / beta_next_[keep_mask, None]
+            beta_next_ = beta_next_[keep_mask]
+            active_list = active_list[keep_mask]
+
+            q_next = refill_dropout(q_next_, active_list)
+            beta_next = refill_dropout(beta_next_, active_list)
+            beta_list[i, :] = beta_next # note that i=0 correspond to beta_2 (the first non-zero beta)
+
+            allq_list[i + 1, :, :] = q_next
+
+            q_curr, q_prev, beta_curr = q_next, q_curr, beta_next
+
+        return alpha_list, beta_list, allq_list, vec_norm
+
+    def _compute_single_output(self, alpha, beta, allq, vec_norm):
+
+        assert len(alpha.shape) == 1
+        assert len(beta.shape) == 1
+        assert len(allq.shape) == 2
+        N = len(alpha)
+
+        assert len(beta) <= len(alpha)
+        if len(allq) == len(alpha) + 1:
+            allq = allq[:-1, :]
+        elif len(allq) != len(alpha):
+            raise ValueError(
+                "allq must contain either Q_1..Q_k or Q_1..Q_{k+1} "
+                f"for {len(alpha)} Lanczos coefficients, got shape {allq.shape}"
+            )
+
+        T = np.zeros((N, N))
+        np.fill_diagonal(T, alpha)
+
+        offdiag_len = min(N - 1, len(beta))
+        off_diag_idx = np.arange(offdiag_len)
+        T[off_diag_idx, off_diag_idx + 1] = beta[:offdiag_len]
+        T[off_diag_idx + 1, off_diag_idx] = beta[:offdiag_len]
+
+        eigvals, eigvecs = np.linalg.eigh(T)
+
+        first_eigvec = eigvecs[0, :]
+        coef = np.einsum('ij,j->i', eigvecs, np.sqrt(eigvals) * first_eigvec.conj())
+
+        output = vec_norm * np.einsum('kn,k->n',allq, coef)
+
+        return output 
+
+    def vecdot(self, vec):
+
+        assert len(vec.shape) == 2 
+        assert vec.shape[1] == self.matrix_dim
+        nvecs = vec.shape[0]
+
+        output = np.zeros((nvecs, self.matrix_dim), dtype = np.complex128)
+
+        alpha_list, beta_list, allq_list, vec_norm = self._batch_lanczos_process(vec, self.lanczos_deg)
+
+        for i in range(nvecs):
+            alpha_count = np.sum(~np.isnan(alpha_list[:, i]))
+            beta_count = np.sum(~np.isnan(beta_list[:, i]))
+            q_count = np.sum(~np.isnan(allq_list[:, i, 0]))
+
+            alpha = alpha_list[:alpha_count, i]
+            beta = beta_list[:beta_count, i]
+            allq = allq_list[:q_count, i, :]
+
+            output[i, :] = self._compute_single_output(alpha, beta, allq, vec_norm[i])
+
+        return output
+
+"""
 class LanczosApproxSqrtMatrix(BaseApproxSqrtMatrix):
     def __init__(
             self,
@@ -119,6 +272,7 @@ class LanczosApproxSqrtMatrix(BaseApproxSqrtMatrix):
             skip_rescale = False,
             dtype = np.complex128
             ):
+        
         self.lanczos_deg = lanczos_deg
         super().__init__(matrix, matrix_dim, pad_, skip_rescale, dtype)
 
@@ -222,3 +376,4 @@ class LanczosApproxSqrtMatrix(BaseApproxSqrtMatrix):
 
         result = self._lanczos_sqrt_batch(vec)
         return np.asarray(result * np.sqrt(self.pad), dtype=self.dtype)
+"""

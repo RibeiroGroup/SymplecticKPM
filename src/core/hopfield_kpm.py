@@ -9,9 +9,10 @@ from dataclasses import dataclass
 from tqdm import tqdm
 
 import numpy as np
+from scipy.linalg import hadamard
+import sympy as sm
 
 import core.utils as utils
-
 
 @dataclass
 class KpmResult:
@@ -25,7 +26,7 @@ class KpmResult:
 
 
 class BaseKPM:
-    def __init__(self, seed, nvecs, K_dim):
+    def __init__(self, seed, nvecs, K_dim, probe_type='hutchinson'):
         self.seed = seed
         self.nvecs = nvecs
         self.K_dim = K_dim
@@ -38,10 +39,17 @@ class BaseKPM:
         self.curr_moment = 0
         self.moment = []
 
-        self.reset(seed=seed, nvecs=nvecs)
+        assert probe_type in [
+            'hutchinson',
+            'orthogonal',
+            'hadamard',
+            'complex',
+            'discrete_complex',
+            'mub'
+            ]
+        self.probe_type = probe_type
 
-    def _probe_projector(self):
-        return None
+        self.reset(seed=seed, nvecs=nvecs)
 
     def reset(self, seed, nvecs):
         if seed is not None:
@@ -53,12 +61,45 @@ class BaseKPM:
         self.nvecs = nvecs // 2
 
         rng = np.random.default_rng(self.seed)
-        alpha = _build_probe_vectors(
-            rng=rng,
-            nvecs=nvecs,
-            K_dim=self.K_dim,
-            probe_projector=self._probe_projector,
-        )
+        if self.probe_type == 'hutchinson':
+            alpha = _build_hutchinson_probe_vectors(
+                rng=rng,
+                nvecs=nvecs,
+                K_dim=self.K_dim
+            )
+        elif self.probe_type == 'orthogonal':
+            alpha = _build_orthogonal_probe_vectors(
+                rng=rng,
+                nvecs=nvecs,
+                K_dim=self.K_dim
+            )
+        elif self.probe_type == 'hadamard':
+            alpha = _build_hadamard_probe_vectors(
+                rng=rng,
+                nvecs=nvecs,
+                K_dim=self.K_dim
+            )
+        elif self.probe_type == 'complex':
+            alpha = _build_complex_probe_vectors(
+                rng=rng,
+                nvecs=nvecs,
+                K_dim=self.K_dim
+            )
+        elif self.probe_type == 'discrete_complex':
+            alpha = _build_discrete_complex_probe_vectors(
+                rng=rng,
+                nvecs=nvecs,
+                K_dim=self.K_dim
+            )
+        elif self.probe_type == 'mub':
+            alpha = _build_mub_probe_vectors(
+                rng=rng,
+                nvecs=nvecs,
+                K_dim=self.K_dim
+            )
+        else:
+            raise NotImplementedError
+        
         self.alpha = np.vstack([alpha, _J(alpha, half_dim=self.K_dim // 2)])
         self.alpha = np.asarray(self.alpha, dtype=np.complex128)
 
@@ -87,8 +128,8 @@ class BaseKPM:
 
 
 class OriginalKPM(BaseKPM):
-    def __init__(self, seed, nvecs, K, K_dim, Pi, pad=1.01):
-        super().__init__(seed, nvecs, K_dim)
+    def __init__(self, seed, nvecs, K, K_dim, Pi, pad=1.01, probe_type='hutchinson'):
+        super().__init__(seed, nvecs, K_dim, probe_type=probe_type)
         self.pad = pad
 
         assert isinstance(K, np.ndarray) and K.shape == (K_dim, K_dim)
@@ -120,7 +161,7 @@ class OriginalKPM(BaseKPM):
         moments_to_add = num_moments
 
         if self.curr_moment == 0 and moments_to_add > 0:
-            self.beta = -self._Nw(self.alpha)
+            self.beta = -self._Nw(self.alpha.conj())
             self.alpha_prev = self.alpha
             self.moment.append(_trace(self.beta, self.alpha_prev))
             self.curr_moment = 1
@@ -142,8 +183,7 @@ class OriginalKPM(BaseKPM):
 
 
 class DenseFastKPM(BaseKPM):
-    def __init__(self, seed, nvecs, K, K_dim, Pi, pad=1.05, projected_probes=False):
-        self.projected_probes = projected_probes
+    def __init__(self, seed, nvecs, K, K_dim, Pi, pad=1.05, probe_type='hutchinson'):
         self.pad = pad
         self.K = K
         self.Pi = Pi
@@ -162,25 +202,13 @@ class DenseFastKPM(BaseKPM):
         elif not hasattr(Pi, "vecdot"):
             raise TypeError("Pi must be an ndarray or provide vecdot().")
 
-        super().__init__(seed, nvecs, K_dim)
-
-        if self.projected_probes:
-            self.reset(seed=None, nvecs=nvecs)
+        super().__init__(seed, nvecs, K_dim, probe_type=probe_type)
 
         self._compute_Emax()
         self.JKt = np.ascontiguousarray((1j * self.Hw_scalar) * getJK(self.K).T)
 
     def _K(self, vec):
         return vec @ self.Kt
-
-    def _probe_projector(self):
-        if not self.projected_probes:
-            return None
-        if self.Pit is not None:
-            return lambda vec: vec @ self.Pit
-        if hasattr(self.Pi, "vecdot"):
-            return self.Pi.vecdot
-        return None
 
     def _Pi(self, vec):
         if self.Pit is not None:
@@ -211,21 +239,21 @@ class DenseFastKPM(BaseKPM):
 
         if self.curr_moment == 0 and moments_to_add > 0:
             alpha0 = 1j * self._Pi(self._J(self._Pi(self._K(self.alpha))))
-            self.moment.append(_trace(self.alpha, alpha0))
+            self.moment.append(_trace(self.alpha.conj(), alpha0))
             self.curr_moment = 1
             self.alpha_prev = alpha0
             moments_to_add -= 1
 
         if self.curr_moment == 1 and moments_to_add > 0:
             alpha1 = self._JK(self.alpha_prev)
-            self.moment.append(_trace(self.alpha, alpha1))
+            self.moment.append(_trace(self.alpha.conj(), alpha1))
             self.curr_moment = 2
             self.alpha_curr = alpha1
             moments_to_add -= 1
 
         for _ in tqdm(range(moments_to_add)):
             alpha_next = 2 * self._JK(self.alpha_curr) - self.alpha_prev
-            self.moment.append(_trace(self.alpha, alpha_next))
+            self.moment.append(_trace(self.alpha.conj(), alpha_next))
             self.curr_moment += 1
             self.alpha_prev, self.alpha_curr = self.alpha_curr, alpha_next
 
@@ -233,8 +261,8 @@ class DenseFastKPM(BaseKPM):
 
 
 class FastKPM(BaseKPM):
-    def __init__(self, seed, nvecs, K, K_dim, Pi, pad=1.01):
-        super().__init__(seed, nvecs, K_dim)
+    def __init__(self, seed, nvecs, K, K_dim, Pi, pad=1.01, probe_type='hutchinson'):
+        super().__init__(seed, nvecs, K_dim, probe_type=probe_type)
 
         self.K = K
         self.Pi = Pi
@@ -302,27 +330,12 @@ class FastKPM(BaseKPM):
 def _trace(alpha, beta):
     return np.mean(np.einsum("ij,ij->i", alpha, beta))
 
-"""
-def _build_probe_vectors(rng, nvecs, K_dim, probe_projector):
-
+def _build_hutchinson_probe_vectors(rng, nvecs, K_dim):
     Z = rng.choice([-1.0, 1.0], size=(nvecs, K_dim))
-    
     return Z
-"""
 
-def _build_probe_vectors(rng, nvecs, K_dim, probe_projector):
+def _build_orthogonal_probe_vectors(rng, nvecs, K_dim):
     Z = rng.choice([-1.0, 1.0], size=(nvecs, K_dim))
-    projector = None if probe_projector is None else probe_projector()
-
-    if projector is not None:
-        Z = np.asarray(projector(Z), dtype=np.float64)
-        row_norm = np.linalg.norm(Z, axis=1)
-        keep = row_norm > 1e-12
-
-        if not np.any(keep):
-            raise ValueError("Projected probe generation produced only zero vectors.")
-
-        Z = Z[keep]
 
     Q, R = np.linalg.qr(Z.T, mode="reduced")
     diag = np.abs(np.diag(R))
@@ -335,6 +348,62 @@ def _build_probe_vectors(rng, nvecs, K_dim, probe_projector):
 
     return Q[:, :rank].T.astype(np.complex128)
 
+def _build_hadamard_probe_vectors(rng, nvecs, K_dim):
+    order = 1
+    while order < max(nvecs, K_dim):
+        order <<= 1
+
+    hadamard_mat = hadamard(order, dtype=np.float64)
+    row_idx = rng.choice(order, size=nvecs, replace=False)
+    signs = rng.choice([-1.0, 1.0], size=(nvecs, 1))
+    return signs * hadamard_mat[row_idx, :K_dim]
+
+def _build_complex_probe_vectors(rng, nvecs, K_dim):
+
+    phi = rng.uniform(0, 2 * np.pi, size = (nvecs, K_dim))
+
+    ei_phi = np.exp(1j * phi)
+        
+    return ei_phi
+
+def _build_discrete_complex_probe_vectors(rng, nvecs, K_dim):
+
+    probe = rng.choice([1,-1,1j,-1j], size = (nvecs, K_dim))
+        
+    return probe
+
+def _build_mub_probe_vectors(rng, nvecs, K_dim):
+    N = max(nvecs, K_dim)
+
+    N = sm.nextprime(N)
+
+    probes = np.zeros((nvecs, N))
+    probes = np.asarray(probes, dtype = np.complex128)
+
+    for i in range(nvecs):
+        k = rng.integers(0, N+1)
+        v = rng.integers(0, N)
+        probes[i,:] = _mub_single_probe(N, k, v)
+
+    padded_probes = probes[:,:K_dim]
+
+    return padded_probes
+
+def _mub_single_probe(N, k, v):
+    assert k <= N and v < N
+
+    if k == 0:
+        x = np.zeros(N)
+        x[v] = np.sqrt(N)
+        return x
+    
+    j = np.arange(N)
+
+    phase_integer = j * v + ((j + 1) * (j + 2) // 2) * k
+
+    x = np.exp(2j * np.pi * phase_integer / N)
+
+    return x
 
 def _J(
         vec : np.ndarray,
@@ -371,12 +440,11 @@ def getJK(K):
     return JK
 
 
-def construct_approximator(moment, grid_size, Hw_scalar, Emax):
+def construct_approximator(moment, grid_size, Hw_scalar, Emax, eps_max = 0.999999):
     M = len(moment)
 
     g = jackson_kernel(M)
-    #eps = np.linspace(0.000001, 0.999999, grid_size)
-    eps = np.linspace(0.000001, 0.9, grid_size)
+    eps = np.linspace(0.000001, eps_max, grid_size)
 
     T = np.zeros((M, grid_size))
     T[0, :] = 1.0
