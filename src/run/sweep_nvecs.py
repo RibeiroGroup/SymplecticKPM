@@ -70,10 +70,10 @@ def parse_args():
 
 def build_output_path(out_root, out_path_arg, probe_type):
     if out_path_arg is None:
-        return out_root / f"find_nvecs_{probe_type}.pkl"
+        return out_root / f"sweep/find_nvecs_{probe_type}.pkl"
 
     out_path = Path(out_path_arg).resolve()
-    return out_path.with_name(f"{out_path.stem}_{probe_type}{out_path.suffix}")
+    return out_path.with_name(f"sweep/{out_path.stem}_{probe_type}{out_path.suffix}")
 
 
 def projection_metrics(result, reference):

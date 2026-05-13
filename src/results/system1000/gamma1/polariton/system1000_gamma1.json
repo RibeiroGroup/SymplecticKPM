@@ -37,7 +37,7 @@
     "kpm": {
       "enabled": true,
       "random_seed": 1,
-      "num_moment": 1000,
+      "num_moment": 2000,
       "num_probes": 32,
       "projection": "photon",
       "pad": 1.1,

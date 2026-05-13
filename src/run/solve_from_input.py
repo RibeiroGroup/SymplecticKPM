@@ -464,6 +464,17 @@ def run_kpm(hessian, system, cfg):
     result["used_fast_kpm"] = use_fast_kpm
     result["used_hopfield_kpm"] = bool(approx_sqrtK and not use_fast_kpm)
     result["probe_type"] = probe_type
+    result["config"] = {
+        "num_moment": int(cfg["num_moment"]),
+        "num_probes": int(cfg["num_probes"]),
+        "pad": float(cfg.get("pad", 1.05)),
+        "probe_type": probe_type,
+        "random_seed": random_seed,
+        "fast_kpm": use_fast_kpm,
+        "approx_sqrtK": bool(approx_sqrtK),
+        "lanczos_deg": lanczos_deg,
+        "hessian_kind": cfg.get("hessian_kind", "matrix"),
+    }
 
     return result
 
@@ -482,6 +493,9 @@ def run_symplectic(hessian, system, cfg):
         "runtime": runtime,
         "freq_au": pol_freq[sort_idx],
         "freq_cm": CONST.to_cm(pol_freq)[sort_idx],
+        "config": {
+            "save_mode_content": bool(cfg.get("save_mode_content", False)),
+        },
     }
 
     if not system["phonon_only"]:
@@ -509,13 +523,197 @@ def write_pickle(path, payload):
         pickle.dump(payload, handle)
 
 
-def ensure_outputs_do_not_exist(paths):
-    existing = [path for path in paths if path.exists()]
-    if existing:
-        existing_str = ", ".join(str(path) for path in existing)
-        raise FileExistsError(
-            f"Refusing to overwrite existing output file(s): {existing_str}"
+def load_pickle(path):
+    with open(path, "rb") as handle:
+        return pickle.load(handle)
+
+
+def normalized_physical_config(config):
+    data = json.loads(json.dumps(config))
+    for key in ("output_dir", "tasks", "save_system_pickle", "save_hessian_matrix", "hessian"):
+        data.pop(key, None)
+    return data
+
+
+def kpm_output_filename(cfg):
+    if bool(cfg.get("fast_kpm", False)):
+        return "kpm_fast.pkl"
+    if bool(cfg.get("approx_sqrtK", False)):
+        return "kpm_lanczos.pkl"
+    return "kpm.pkl"
+
+
+def normalized_kpm_config(cfg):
+    if not cfg:
+        return None
+
+    return {
+        "num_moment": int(cfg["num_moment"]),
+        "num_probes": int(cfg["num_probes"]),
+        "pad": float(cfg.get("pad", 1.05)),
+        "probe_type": str(cfg.get("probe_type", "hutchinson")),
+        "random_seed": int(cfg.get("random_seed", 1)),
+        "fast_kpm": bool(cfg.get("fast_kpm", False)),
+        "approx_sqrtK": bool(cfg.get("approx_sqrtK", False)),
+        "lanczos_deg": int(cfg.get("lanczos_deg", 100)),
+        "hessian_kind": cfg.get("hessian_kind", "matrix"),
+    }
+
+
+def normalized_symplectic_config(cfg):
+    if not cfg:
+        return None
+    return {
+        "save_mode_content": bool(cfg.get("save_mode_content", False)),
+    }
+
+
+def normalized_kpm_input_consistency(config):
+    tasks = config.get("tasks", {})
+    kpm_cfg = tasks.get("kpm", {})
+    if not kpm_cfg.get("enabled", False):
+        return None
+
+    return {
+        "num_moment": int(kpm_cfg["num_moment"]),
+        "num_probes": int(kpm_cfg["num_probes"]),
+    }
+
+
+def ensure_same_input_system(existing_input_path, config):
+    existing_config = load_config(existing_input_path)
+    if normalized_physical_config(existing_config) != normalized_physical_config(config):
+        raise ValueError(
+            "Existing input JSON in the output directory describes a different physical system: "
+            f"{existing_input_path}"
         )
+
+    if normalized_kpm_input_consistency(existing_config) != normalized_kpm_input_consistency(config):
+        raise ValueError(
+            "Existing input JSON in the output directory has different KPM num_moment or num_probes: "
+            f"{existing_input_path}"
+        )
+
+    return existing_config
+
+
+def merge_kpm_results(existing_result, new_result):
+    merged = dict(existing_result)
+    merged_projections = dict(existing_result.get("projections", {}))
+    merged_projections.update(new_result.get("projections", {}))
+    merged["projections"] = merged_projections
+
+    merged["num_moment"] = new_result.get("num_moment", existing_result.get("num_moment"))
+    merged["num_probes"] = new_result.get("num_probes", existing_result.get("num_probes"))
+    merged["used_fast_kpm"] = new_result.get("used_fast_kpm", existing_result.get("used_fast_kpm"))
+    merged["used_hopfield_kpm"] = new_result.get(
+        "used_hopfield_kpm", existing_result.get("used_hopfield_kpm")
+    )
+    merged["probe_type"] = new_result.get("probe_type", existing_result.get("probe_type"))
+    merged["config"] = new_result.get("config", existing_result.get("config"))
+
+    existing_runtime = existing_result.get("runtime", {})
+    new_runtime = new_result.get("runtime", {})
+    merged["runtime"] = {
+        "init_runtime": float(existing_runtime.get("init_runtime", 0.0))
+        + float(new_runtime.get("init_runtime", 0.0)),
+        "kpm_runtime": float(existing_runtime.get("kpm_runtime", 0.0))
+        + float(new_runtime.get("kpm_runtime", 0.0)),
+        "total_runtime": float(existing_runtime.get("total_runtime", 0.0))
+        + float(new_runtime.get("total_runtime", 0.0)),
+    }
+
+    return merged
+
+
+def plan_outputs(input_path, out_dir, config, system):
+    tasks = config.get("tasks", {})
+    copied_input_path = out_dir / input_path.name
+
+    if copied_input_path.exists():
+        ensure_same_input_system(copied_input_path, config)
+
+    plan = {
+        "copy_input": True,
+        "write_system_pickle": bool(config.get("save_system_pickle", False)),
+        "write_hessian_pickle": bool(config.get("save_hessian_matrix", False)),
+        "run_symplectic": False,
+        "run_kpm": False,
+        "kpm_existing_result": None,
+        "kpm_cfg": None,
+        "completed_outputs": [],
+    }
+
+    system_path = out_dir / "system.pkl"
+    if plan["write_system_pickle"] and system_path.exists():
+        plan["write_system_pickle"] = False
+        plan["completed_outputs"].append(system_path)
+
+    hessian_path = out_dir / "hessian.pkl"
+    if plan["write_hessian_pickle"] and hessian_path.exists():
+        plan["write_hessian_pickle"] = False
+        plan["completed_outputs"].append(hessian_path)
+
+    symplectic_cfg = tasks.get("symplectic", {})
+    symplectic_path = out_dir / "symplectic.pkl"
+    if symplectic_cfg.get("enabled", False):
+        if symplectic_path.exists():
+            existing_result = load_pickle(symplectic_path)
+            existing_symplectic_cfg = existing_result.get("config")
+            current_symplectic_cfg = normalized_symplectic_config(symplectic_cfg)
+            if (
+                existing_symplectic_cfg is not None
+                and existing_symplectic_cfg != current_symplectic_cfg
+            ):
+                raise ValueError(
+                    f"Existing symplectic output in {symplectic_path} was generated with a different task configuration."
+                )
+            plan["completed_outputs"].append(symplectic_path)
+        else:
+            plan["run_symplectic"] = True
+
+    kpm_cfg = tasks.get("kpm", {})
+    if kpm_cfg.get("enabled", False):
+        kpm_path = out_dir / kpm_output_filename(kpm_cfg)
+        requested_projections = get_kpm_projections(system, kpm_cfg.get("projection", "both"))
+        missing_projections = list(requested_projections)
+        existing_result = None
+        current_kpm_cfg = dict(kpm_cfg)
+        current_kpm_cfg["hessian_kind"] = config.get("hessian", {}).get("kind", "matrix")
+
+        if kpm_path.exists():
+            existing_result = load_pickle(kpm_path)
+            existing_kpm_cfg = existing_result.get("config")
+            if (
+                existing_kpm_cfg is not None
+                and existing_kpm_cfg != normalized_kpm_config(current_kpm_cfg)
+            ):
+                raise ValueError(
+                    f"Existing KPM output in {kpm_path} was generated with a different task configuration."
+                )
+
+            completed_projections = set(existing_result.get("projections", {}))
+            missing_projections = [
+                projection
+                for projection in requested_projections
+                if projection not in completed_projections
+            ]
+
+            if not missing_projections:
+                plan["completed_outputs"].append(kpm_path)
+
+        if missing_projections:
+            plan["run_kpm"] = True
+            plan["kpm_existing_result"] = existing_result
+            plan["kpm_cfg"] = dict(kpm_cfg)
+            if len(missing_projections) == 1:
+                plan["kpm_cfg"]["projection"] = missing_projections[0]
+            elif set(missing_projections) == {"photon", "phonon"}:
+                plan["kpm_cfg"]["projection"] = "both"
+            else:
+                plan["kpm_cfg"]["projection"] = missing_projections[0]
+
+    return plan
 
 
 def main():
@@ -526,48 +724,65 @@ def main():
     out_dir = Path(config.get("output_dir", input_path.with_suffix("").name)).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    tasks = config.get("tasks", {})
-    output_paths = [out_dir / input_path.name]
-
-    if config.get("save_system_pickle", False):
-        output_paths.append(out_dir / "system.pkl")
-
-    if config.get("save_hessian_matrix", False):
-        output_paths.append(out_dir / "hessian.pkl")
-
-    if tasks.get("kpm", {}).get("enabled", False):
-        output_paths.append(out_dir / "kpm.pkl")
-
-    if tasks.get("symplectic", {}).get("enabled", False):
-        output_paths.append(out_dir / "symplectic.pkl")
-
-    if not args.force:
-        ensure_outputs_do_not_exist(output_paths)
-    shutil.copy2(input_path, out_dir / input_path.name)
-
     system = build_system(config)
-    hessian_kind = config.get("hessian", {}).get("kind", "matrix")
-    hessian = build_hessian(
-        system,
-        hessian_kind=hessian_kind,
-        nthreads=config.get("hessian", {}).get("nthreads"),
-    )
+    if args.force:
+        plan = {
+            "copy_input": True,
+            "write_system_pickle": bool(config.get("save_system_pickle", False)),
+            "write_hessian_pickle": bool(config.get("save_hessian_matrix", False)),
+            "run_kpm": bool(config.get("tasks", {}).get("kpm", {}).get("enabled", False)),
+            "run_symplectic": bool(config.get("tasks", {}).get("symplectic", {}).get("enabled", False)),
+            "kpm_existing_result": None,
+            "kpm_cfg": dict(config.get("tasks", {}).get("kpm", {})),
+            "completed_outputs": [],
+        }
+    else:
+        plan = plan_outputs(input_path, out_dir, config, system)
 
-    if config.get("save_system_pickle", False):
+    if plan["completed_outputs"]:
+        completed_str = ", ".join(str(path) for path in plan["completed_outputs"])
+        print(f"Skipping existing output file(s): {completed_str}")
+
+    if plan["copy_input"]:
+        shutil.copy2(input_path, out_dir / input_path.name)
+
+    if not (
+        plan["write_system_pickle"]
+        or plan["write_hessian_pickle"]
+        or plan["run_kpm"]
+        or plan["run_symplectic"]
+    ):
+        print("All requested outputs already exist.")
+        return
+
+    hessian_kind = config.get("hessian", {}).get("kind", "matrix")
+    hessian = None
+
+    if plan["write_hessian_pickle"] or plan["run_kpm"] or plan["run_symplectic"]:
+        hessian = build_hessian(
+            system,
+            hessian_kind=hessian_kind,
+            nthreads=config.get("hessian", {}).get("nthreads"),
+        )
+
+    if plan["write_system_pickle"]:
         write_pickle(out_dir / "system.pkl", system)
 
-    if config.get("save_hessian_matrix", False):
+    if plan["write_hessian_pickle"]:
         write_pickle(out_dir / "hessian.pkl", dense_hessian_matrix(hessian, system))
 
-    if tasks.get("kpm", {}).get("enabled", False):
-        kpm_cfg = dict(tasks["kpm"])
+    if plan["run_kpm"]:
+        kpm_cfg = dict(plan["kpm_cfg"])
         kpm_cfg["hessian_kind"] = hessian_kind
+        kpm_path = out_dir / kpm_output_filename(kpm_cfg)
         result = run_kpm(hessian, system, kpm_cfg)
-        write_pickle(out_dir / "kpm.pkl", result)
-        print("KPM written to", out_dir / "kpm.pkl")
+        if plan["kpm_existing_result"] is not None:
+            result = merge_kpm_results(plan["kpm_existing_result"], result)
+        write_pickle(kpm_path, result)
+        print("KPM written to", kpm_path)
 
-    if tasks.get("symplectic", {}).get("enabled", False):
-        result = run_symplectic(hessian, system, tasks["symplectic"])
+    if plan["run_symplectic"]:
+        result = run_symplectic(hessian, system, config["tasks"]["symplectic"])
         write_pickle(out_dir / "symplectic.pkl", result)
         print("Symplectic result written to", out_dir / "symplectic.pkl")
 

@@ -1,5 +1,5 @@
 {
-  "output_dir": "results/system3500/gamma1/phonon",
+  "output_dir": "results/system3500/gamma1/polariton",
   "save_system_pickle": true,
   "save_hessian_matrix": false,
   "phonon": {
@@ -20,7 +20,7 @@
     }
   },
   "cavity": {
-    "enabled": false,
+    "enabled": true,
     "generation": {
       "mode": "sequence_x",
       "N_cav": 1750,
@@ -38,7 +38,7 @@
       "enabled": true,
       "random_seed": 1,
       "num_moment": 2000,
-      "num_probes": 16,
+      "num_probes": 32,
       "projection": "both",
       "pad": 1.1,
       "fast_kpm": false
