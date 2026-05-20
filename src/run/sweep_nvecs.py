@@ -69,19 +69,31 @@ def parse_args():
 
 
 def build_output_path(out_root, out_path_arg, probe_type):
+    sweep_dir = out_root / "sweep"
+
     if out_path_arg is None:
-        return out_root / f"sweep/find_nvecs_{probe_type}.pkl"
+        return sweep_dir / f"find_nvecs_fast_{probe_type}.pkl"
 
     out_path = Path(out_path_arg).resolve()
-    return out_path.with_name(f"sweep/{out_path.stem}_{probe_type}{out_path.suffix}")
+    return out_path.parent / "sweep" / f"{out_path.stem}_{probe_type}{out_path.suffix}"
 
 
 def projection_metrics(result, reference):
     metrics = {}
 
     for projection, payload in result["projections"].items():
-        moment = np.asarray(payload["moment"], dtype=np.complex128)
-        ref_moment = np.asarray(reference["projections"][projection]["moment"], dtype=np.complex128)
+        if isinstance(payload, dict):
+            moment_data = payload["moment"]
+        else:
+            moment_data = payload.moment
+        moment = np.asarray(moment_data, dtype=np.complex128)
+
+        reference_payload = reference["projections"][projection]
+        if isinstance(reference_payload, dict):
+            ref_moment_data = reference_payload["moment"]
+        else:
+            ref_moment_data = reference_payload.moment
+        ref_moment = np.asarray(ref_moment_data, dtype=np.complex128)
 
         denom = max(np.linalg.norm(ref_moment), 1e-16)
         metrics[projection] = {
@@ -132,6 +144,7 @@ def main():
     probe_type = str(args.probe_type or kpm_cfg.get("probe_type", "hutchinson"))
     kpm_cfg["probe_type"] = probe_type
     out_path = build_output_path(out_root, args.out_path, probe_type)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
 
     if args.nvecs_list is not None:
         if any(nvecs <= 0 for nvecs in args.nvecs_list):

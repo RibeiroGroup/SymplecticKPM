@@ -138,7 +138,11 @@ def tune_cavity_freq_x_from_phonon_kpm(config):
     kpm_cfg["hessian_kind"] = "matrix"
     phonon_kpm = RUN.run_kpm(phonon_hessian, phonon_system, kpm_cfg)
 
-    phonon_emax_au = float(phonon_kpm["projections"]["all"]["Emax"])
+    phonon_projection = phonon_kpm["projections"]["all"]
+    if isinstance(phonon_projection, dict):
+        phonon_emax_au = float(phonon_projection["Emax"])
+    else:
+        phonon_emax_au = float(phonon_projection.Emax)
     phonon_emax_cm = float(CONST.to_cm(phonon_emax_au))
 
     n_cav = int(generation["N_cav"])

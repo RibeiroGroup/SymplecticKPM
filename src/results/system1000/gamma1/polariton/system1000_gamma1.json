@@ -7,7 +7,7 @@
     "dimension": [18892296.97338976, 18892296.97338976,   157435.80811158],
     "mass_unit": "dalton",
     "masses": 1,
-    "phonon_freq_cm": 1000.0,
+    "phonon_freq_cm": 500.0,
     "pin_freq_cm": 598.0,
     "pin_freq_variance_cm": 0.0,
     "random_seed": 1,
@@ -25,7 +25,7 @@
       "mode": "sequence_x",
       "N_cav": 500,
       "nz": 1,
-      "freq_x_cm": 5,
+      "freq_x_cm": 1.907878402833891,
       "freq_z_cm": 600.0
     }
   },
@@ -39,7 +39,7 @@
       "random_seed": 1,
       "num_moment": 2000,
       "num_probes": 32,
-      "projection": "photon",
+      "projection": "both",
       "pad": 1.1,
       "fast_kpm": false,
       "probe_type" : "hutchinson"

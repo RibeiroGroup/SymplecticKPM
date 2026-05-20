@@ -1,4 +1,5 @@
 import argparse
+import copy
 import json
 import pickle
 import shutil
@@ -49,6 +50,25 @@ def load_config(path):
     """
     with open(path, "r", encoding="utf-8") as handle:
         return json.load(handle)
+
+
+def get_phonon_random_seeds(config):
+    phonon_cfg = config.get("phonon", {})
+    raw_seed = phonon_cfg.get("random_seed", 1)
+
+    if np.isscalar(raw_seed):
+        return [int(raw_seed)]
+
+    seeds = [int(seed) for seed in raw_seed]
+    if not seeds:
+        raise ValueError("phonon.random_seed must not be empty.")
+    return seeds
+
+
+def config_for_phonon_seed(config, random_seed):
+    seed_config = copy.deepcopy(config)
+    seed_config.setdefault("phonon", {})["random_seed"] = int(random_seed)
+    return seed_config
 
 
 def ensure_array(spec, size, name):
@@ -451,12 +471,7 @@ def run_kpm(hessian, system, cfg):
             "init_runtime": init_runtime,
             "kpm_runtime": solve_runtime,
         }
-        result["projections"][projection] = {
-            "kpm_result": kpm_result,
-            "moment": np.asarray(kpm_result.moment),
-            "Emax": float(kpm.Emax),
-            "Hw_scalar": float(kpm.Hw_scalar),
-        }
+        result["projections"][projection] = kpm_result
 
     result["runtime"]["init_runtime"] = init_runtime
     result["runtime"]["kpm_runtime"] = solve_runtime
@@ -528,6 +543,12 @@ def load_pickle(path):
         return pickle.load(handle)
 
 
+def output_path_for_seed(path, random_seed, multi_seed):
+    if not multi_seed:
+        return path
+    return path.with_name(f"{path.stem}_{int(random_seed)}{path.suffix}")
+
+
 def normalized_physical_config(config):
     data = json.loads(json.dumps(config))
     for key in ("output_dir", "tasks", "save_system_pickle", "save_hessian_matrix", "hessian"):
@@ -541,6 +562,10 @@ def kpm_output_filename(cfg):
     if bool(cfg.get("approx_sqrtK", False)):
         return "kpm_lanczos.pkl"
     return "kpm.pkl"
+
+
+def symplectic_output_filename(cfg):
+    return "symplectic.pkl"
 
 
 def normalized_kpm_config(cfg):
@@ -626,12 +651,20 @@ def merge_kpm_results(existing_result, new_result):
     return merged
 
 
-def plan_outputs(input_path, out_dir, config, system):
+def plan_outputs(
+    input_path,
+    out_dir,
+    config,
+    system,
+    phonon_random_seed,
+    multi_seed,
+    input_config_for_consistency,
+):
     tasks = config.get("tasks", {})
     copied_input_path = out_dir / input_path.name
 
     if copied_input_path.exists():
-        ensure_same_input_system(copied_input_path, config)
+        ensure_same_input_system(copied_input_path, input_config_for_consistency)
 
     plan = {
         "copy_input": True,
@@ -644,18 +677,22 @@ def plan_outputs(input_path, out_dir, config, system):
         "completed_outputs": [],
     }
 
-    system_path = out_dir / "system.pkl"
+    system_path = output_path_for_seed(out_dir / "system.pkl", phonon_random_seed, multi_seed)
     if plan["write_system_pickle"] and system_path.exists():
         plan["write_system_pickle"] = False
         plan["completed_outputs"].append(system_path)
 
-    hessian_path = out_dir / "hessian.pkl"
+    hessian_path = output_path_for_seed(out_dir / "hessian.pkl", phonon_random_seed, multi_seed)
     if plan["write_hessian_pickle"] and hessian_path.exists():
         plan["write_hessian_pickle"] = False
         plan["completed_outputs"].append(hessian_path)
 
     symplectic_cfg = tasks.get("symplectic", {})
-    symplectic_path = out_dir / "symplectic.pkl"
+    symplectic_path = output_path_for_seed(
+        out_dir / symplectic_output_filename(symplectic_cfg),
+        phonon_random_seed,
+        multi_seed,
+    )
     if symplectic_cfg.get("enabled", False):
         if symplectic_path.exists():
             existing_result = load_pickle(symplectic_path)
@@ -674,7 +711,11 @@ def plan_outputs(input_path, out_dir, config, system):
 
     kpm_cfg = tasks.get("kpm", {})
     if kpm_cfg.get("enabled", False):
-        kpm_path = out_dir / kpm_output_filename(kpm_cfg)
+        kpm_path = output_path_for_seed(
+            out_dir / kpm_output_filename(kpm_cfg),
+            phonon_random_seed,
+            multi_seed,
+        )
         requested_projections = get_kpm_projections(system, kpm_cfg.get("projection", "both"))
         missing_projections = list(requested_projections)
         existing_result = None
@@ -716,16 +757,9 @@ def plan_outputs(input_path, out_dir, config, system):
     return plan
 
 
-def main():
-    args = parse_args()
-    input_path = Path(args.input).resolve()
-    config = load_config(input_path)
-
-    out_dir = Path(config.get("output_dir", input_path.with_suffix("").name)).resolve()
-    out_dir.mkdir(parents=True, exist_ok=True)
-
+def execute_single_seed(input_path, out_dir, config, input_config, random_seed, multi_seed, force):
     system = build_system(config)
-    if args.force:
+    if force:
         plan = {
             "copy_input": True,
             "write_system_pickle": bool(config.get("save_system_pickle", False)),
@@ -737,11 +771,19 @@ def main():
             "completed_outputs": [],
         }
     else:
-        plan = plan_outputs(input_path, out_dir, config, system)
+        plan = plan_outputs(
+            input_path,
+            out_dir,
+            config,
+            system,
+            random_seed,
+            multi_seed,
+            input_config,
+        )
 
     if plan["completed_outputs"]:
         completed_str = ", ".join(str(path) for path in plan["completed_outputs"])
-        print(f"Skipping existing output file(s): {completed_str}")
+        print(f"[seed={random_seed}] Skipping existing output file(s): {completed_str}")
 
     if plan["copy_input"]:
         shutil.copy2(input_path, out_dir / input_path.name)
@@ -752,7 +794,7 @@ def main():
         or plan["run_kpm"]
         or plan["run_symplectic"]
     ):
-        print("All requested outputs already exist.")
+        print(f"[seed={random_seed}] All requested outputs already exist.")
         return
 
     hessian_kind = config.get("hessian", {}).get("kind", "matrix")
@@ -766,25 +808,57 @@ def main():
         )
 
     if plan["write_system_pickle"]:
-        write_pickle(out_dir / "system.pkl", system)
+        system_path = output_path_for_seed(out_dir / "system.pkl", random_seed, multi_seed)
+        write_pickle(system_path, system)
+        print(f"[seed={random_seed}] System written to", system_path)
 
     if plan["write_hessian_pickle"]:
-        write_pickle(out_dir / "hessian.pkl", dense_hessian_matrix(hessian, system))
+        hessian_path = output_path_for_seed(out_dir / "hessian.pkl", random_seed, multi_seed)
+        write_pickle(hessian_path, dense_hessian_matrix(hessian, system))
+        print(f"[seed={random_seed}] Hessian written to", hessian_path)
 
     if plan["run_kpm"]:
         kpm_cfg = dict(plan["kpm_cfg"])
         kpm_cfg["hessian_kind"] = hessian_kind
-        kpm_path = out_dir / kpm_output_filename(kpm_cfg)
+        kpm_path = output_path_for_seed(out_dir / kpm_output_filename(kpm_cfg), random_seed, multi_seed)
         result = run_kpm(hessian, system, kpm_cfg)
         if plan["kpm_existing_result"] is not None:
             result = merge_kpm_results(plan["kpm_existing_result"], result)
         write_pickle(kpm_path, result)
-        print("KPM written to", kpm_path)
+        print(f"[seed={random_seed}] KPM written to", kpm_path)
 
     if plan["run_symplectic"]:
+        symplectic_path = output_path_for_seed(
+            out_dir / symplectic_output_filename(config["tasks"]["symplectic"]),
+            random_seed,
+            multi_seed,
+        )
         result = run_symplectic(hessian, system, config["tasks"]["symplectic"])
-        write_pickle(out_dir / "symplectic.pkl", result)
-        print("Symplectic result written to", out_dir / "symplectic.pkl")
+        write_pickle(symplectic_path, result)
+        print(f"[seed={random_seed}] Symplectic result written to", symplectic_path)
+
+
+def main():
+    args = parse_args()
+    input_path = Path(args.input).resolve()
+    config = load_config(input_path)
+
+    out_dir = Path(config.get("output_dir", input_path.with_suffix("").name)).resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    phonon_random_seeds = get_phonon_random_seeds(config)
+    multi_seed = len(phonon_random_seeds) > 1
+
+    for random_seed in phonon_random_seeds:
+        seed_config = config_for_phonon_seed(config, random_seed)
+        execute_single_seed(
+            input_path=input_path,
+            out_dir=out_dir,
+            config=seed_config,
+            input_config=config,
+            random_seed=random_seed,
+            multi_seed=multi_seed,
+            force=args.force,
+        )
 
 
 if __name__ == "__main__":
