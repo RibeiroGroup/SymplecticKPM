@@ -1,7 +1,5 @@
-import copy
 import numpy as np
-import itertools
-from dataclasses import dataclass
+from scipy.sparse.linalg import LinearOperator
 
 CONST_c = 137
 
@@ -24,7 +22,9 @@ class OpticalCavity:
     """
     def __init__(self, Lx, Ly, Lz, k_vector_int = None):
 
-        self.box_dim = np.array([Lx, Ly, Lz])
+        self.Lx = Lx
+        self.Ly = Ly
+        self.Lz = Lz
         self.V = Lx * Ly * Lz
 
         if k_vector_int is not None:
@@ -47,9 +47,9 @@ class OpticalCavity:
 
         k_vector = np.zeros(k_vector_int.shape)
 
-        k_vector[:,0] = k_vector_int[:,0] * 2 * np.pi / self.box_dim[0]
-        k_vector[:,1] = k_vector_int[:,1] * 2 * np.pi / self.box_dim[1]
-        k_vector[:,2] = k_vector_int[:,2] * 1 * np.pi / self.box_dim[2]
+        k_vector[:,0] = k_vector_int[:,0] * 2 * np.pi / self.Lx
+        k_vector[:,1] = k_vector_int[:,1] * 2 * np.pi / self.Ly
+        k_vector[:,2] = k_vector_int[:,2] * 1 * np.pi / self.Lz
 
         omega = CONST_c * np.sqrt(
             np.einsum('ki,ki->k', k_vector, k_vector) )
@@ -117,7 +117,7 @@ class OpticalCavity:
 
         return k_vector, omega
 
-    def eval_mode_function(self, R, k_indices = None):
+    def eval_mode_function(self, R):
         """
         Evaluate the mode function of the electromagnetic field at the given spatial position
             f_te(R) = exp(kappa . Rxy) * sin(kz * Rz) * eta
@@ -134,23 +134,13 @@ class OpticalCavity:
             the number of position
         """
 
-        if k_indices is None:
-            kappa_vec       = self.kappa_vec
-            kappa_unit      = self.kappa_unit
-            kappa           = self.kappa
-            eta             = self.eta
-            z_vec           = self.z_vec
-            kz              = self.kz
-            k_val           = self.k_val
-        else:
-            k_indices = np.asarray(k_indices)
-            kappa_vec       = self.kappa_vec[k_indices]
-            kappa_unit      = self.kappa_unit[k_indices]
-            kappa           = self.kappa[k_indices]
-            eta             = self.eta[k_indices]
-            z_vec           = self.z_vec[k_indices]
-            kz              = self.kz[k_indices]
-            k_val           = self.k_val[k_indices]
+        kappa_vec       = self.kappa_vec
+        kappa_unit      = self.kappa_unit
+        kappa           = self.kappa
+        eta             = self.eta
+        z_vec           = self.z_vec
+        kz              = self.kz
+        k_val           = self.k_val
 
         expkz = np.exp(1j * np.einsum("kj,mj->km",kappa_vec,R))
 
@@ -183,44 +173,75 @@ class OpticalCavity:
 
         return f_te, f_tm
 
-    def generate_hessian(self, return_operator):
+    def get_hessian(self, form):
 
-        return generate_hessian(self, return_operator)
+        frequencies = np.tile(self.omega, 2)
+        if form == 'matrix':
+            return generate_hessian_matrix(frequencies=frequencies)
+        elif form == 'operator':
+            return OpticalCavityHessian(frequencies=frequencies)
+        raise ValueError(f"Unsupported Hessian form: {form}")
 
-@dataclass
-class HessianOperator:
+def generate_hessian_matrix(frequencies):
 
-    frequencies :   np.ndarray 
-    N_photon :      int
+    N_half = len(frequencies)
 
-    def vecdot(self, vec):
-        """
-        Accept vec with shape:
-        - (2 * N_photon,)
-        - (n_vectors, 2 * N_photon)
-        """
-        vec = np.asarray(vec)
-        expected_dim = 2 * self.N_photon
+    hessian = np.zeros((2 * N_half, 2 * N_half))
+    diagonal = np.hstack([frequencies ** 2, np.ones(N_half)])
 
-        if vec.ndim not in (1, 2):
-            raise ValueError("vec must be 1D or 2D")
-        if vec.shape[-1] != expected_dim:
-            raise ValueError(f"last dimension of vec must be {expected_dim}")
+    np.fill_diagonal(hessian, diagonal)
 
-        hess = np.hstack([
-            self.frequencies ** 2, 
-            np.ones(self.N_photon)
-            ])
-        return hess * vec
+    return hessian
 
-def generate_hessian(optical_cavity : OpticalCavity, return_operator = False):
-    wC = np.tile(optical_cavity.omega, 2)
-    N_photon = len(optical_cavity.k_vector_int) * 2
-    if return_operator:
-        return HessianOperator(frequencies = wC, N_photon = N_photon)
-    else:
-        photon_hessian = np.block([
-            [np.diag(wC**2), np.zeros((N_photon, N_photon))],
-            [np.zeros((N_photon, N_photon)), np.eye(N_photon)]
-        ])
-        return photon_hessian
+class OpticalCavityHessian(LinearOperator):
+    def __init__(
+            self,
+            frequencies : np.ndarray,
+            dtype = np.complex128
+            ):
+
+        self.frequencies = np.asarray(frequencies, dtype=np.float64)
+        self.N_half = len(self.frequencies)
+        self.dtype = dtype
+
+        super().__init__(
+            shape = (2 * self.N_half, 2 * self.N_half),
+            dtype = dtype
+            )
+
+    def _matvec(self, x):
+
+        x = np.asarray(x)
+
+        q = x[: self.N_half]
+        p = x[self.N_half :]
+
+        result = np.zeros(x.shape, dtype=self.dtype)
+        result_q = result[: self.N_half]
+        result_p = result[self.N_half :]
+
+        result_q += self.frequencies ** 2 * q
+        result_p += p
+
+        return result
+
+    def _matmat(self, X):
+        X = np.asarray(X)
+
+        q = X[: self.N_half, :]
+        p = X[self.N_half :, :]
+
+        result = np.zeros(X.shape, dtype=self.dtype)
+        result_q = result[: self.N_half, :]
+        result_p = result[self.N_half :, :]
+
+        result_q += (self.frequencies ** 2)[:, None] * q
+        result_p += p
+
+        return result
+
+    def _rmatvec(self, x):
+        return self._matvec(x)
+
+    def _rmatmat(self, X):
+        return self._matmat(X)

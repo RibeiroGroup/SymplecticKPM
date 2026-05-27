@@ -127,7 +127,7 @@ class PolaritonHessianOperator:
 
         return w2, w4
 
-    def _vecdot_topmost_row_blocks(self, vec2, vec4, nvec):
+    def _vecdot_topmost_row_blocks(self, vec2, vec4):
         """
         Evaluate the off-diagonal field-to-matter blocks.
         """

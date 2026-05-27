@@ -1,4 +1,4 @@
-"""
+r"""
 Class for representing Dyson's disordered linear phonon chain with Hamiltonian
 
 H = \sum_{i=1}^{N} p_i^2 / (2 m_i)
@@ -29,18 +29,13 @@ H_q =
 [  0                ...             0             -K_{N-1}       K_{N-1}+k_N     ]
 """
 
-import os, sys
 import copy
-from dataclasses import dataclass
 
 import numpy as np
-import numba as nb
 
-from core.utils import symplectic_power_iteration
+from scipy.sparse.linalg import LinearOperator
 
-def random_vector_on_unit_sphere(N, seed = 1):
-
-    rng = np.random.default_rng(seed = seed) 
+def _random_vector_on_unit_sphere(rng, N):
 
     random_vec = []
 
@@ -57,13 +52,30 @@ def random_vector_on_unit_sphere(N, seed = 1):
 
     return np.vstack(random_vec)
 
-class DysonLinearPhonon:
+def _sampling_spring_constants_from_gamma(rng, alpha, theta, n_bonds):
+
+    return rng.gamma(shape=alpha, scale=theta, size=n_bonds)
+
+class LinearPhononChain:
     """
-    Class for Dyson linear disordered phonon chain
+    Class for a Dyson linear disordered phonon chain.
+
     Args:
-        + dimension (tuple of three floats): dimensions of the box that contain the phonon
-            chain along the x,y, and z direction
-        + 
+        dimension (tuple of three floats): Dimensions of the simulation box along
+            the x, y, and z directions.
+        N (int): Number of atoms in the linear phonon chain.
+        a (float): Spacing between neighboring atoms in the chain.
+        spring_constants (float, np.ndarray, or dict): Nearest-neighbor spring
+            constants. A float is broadcast to every bond, an array must have
+            length N - 1, and a dict must provide gamma-distribution parameters
+            "alpha" and "theta".
+        masses (float or np.ndarray): Atomic masses. A float is broadcast to all
+            atoms; an array must have length N.
+        random_seed (int): Seed used for spring sampling and dipole orientations.
+        pinning (float or np.ndarray): On-site pinning constants. A float is
+            broadcast to all atoms; an array must have length N.
+        orientation (np.ndarray): Length-3 vector giving the chain direction in
+            the simulation box. The vector is normalized internally.
     """
     def __init__(
         self, 
@@ -73,28 +85,36 @@ class DysonLinearPhonon:
         spring_constants,
         masses,
         random_seed,
-        pinning = None,
-        orientation = np.array([1,0,0]),
-        dipole_orientation = None
+        pinning = 0.0,
+        orientation = np.array([1,0,0])
     ):
 
-        assert isinstance(spring_constants, np.ndarray)  
-        assert len(spring_constants) == N - 1
-        assert np.all(spring_constants >= 0)
-
-        assert isinstance(masses, np.ndarray) 
-        assert len(masses) == N
-        assert np.all(masses > 0)
-
-        if pinning is None:
-            pinning = np.zeros(N, dtype = np.float64)
-
-        assert isinstance(pinning, np.ndarray)
-        assert len(pinning) == N
-        assert np.all(pinning >= 0)
-
         assert N > 1, "DysonLinearPhonon requires N > 1"
-    
+        self.N = N
+
+        rng = np.random.default_rng(seed = random_seed) 
+
+        if np.isscalar(spring_constants):
+            spring_constants = np.ones(N - 1) * spring_constants
+        elif isinstance(spring_constants, dict):
+            assert "theta" in spring_constants and "alpha" in spring_constants
+            spring_constants = _sampling_spring_constants_from_gamma(
+                rng = rng,
+                alpha = spring_constants['alpha'],
+                theta = spring_constants['theta'],
+                n_bonds = N - 1
+            )
+        else:
+            spring_constants = np.asarray(spring_constants, dtype=np.float64)
+        assert len(spring_constants) == N - 1 and np.all(spring_constants >= 0)
+        self.spring_constants = spring_constants
+
+        self.masses = masses * np.ones(N) if np.isscalar(masses) else np.asarray(masses, dtype=np.float64)
+        assert isinstance(self.masses, np.ndarray) and len(self.masses) == N and np.all(self.masses > 0)
+
+        self.pinning = pinning * np.ones(N) if np.isscalar(pinning) else np.asarray(pinning, dtype=np.float64)
+        assert isinstance(self.pinning, np.ndarray) and len(self.pinning) == N and np.all(self.pinning >= 0)
+
         orientation = np.asarray(orientation, dtype=np.float64)
         if orientation.shape != (3,):
             raise ValueError("orientation must be a length-3 vector")
@@ -103,82 +123,73 @@ class DysonLinearPhonon:
             raise ValueError("orientation must be non-zero")
         orientation = orientation / orientation_norm
 
-        Lx, Ly, Lz = dimension
-        self.Lx, self.Ly, self.Lz = Lx, Ly, Lz
+        assert len(dimension) == 3
+        self.Lx, self.Ly, self.Lz = dimension
 
         # center the phonon cube at the center of the space
-        center = np.array([Lx, Ly, Lz]) / 2 
+        center = np.array([self.Lx, self.Ly, self.Lz]) / 2 
         # determine the initial grid point with indices (0, 0, 0)
         coord = center - orientation * N/2 * a
         
         # enumerate all possible indices
         self.sites_idx = np.arange(N)
 
-        self.N = N
-
         site_offsets = np.array(copy.deepcopy(self.sites_idx), dtype=np.float64)[:, None] * a
         self.sites = coord[None, :] + site_offsets * orientation[None, :]
-        if np.any(self.sites < 0) or np.any(self.sites[:, 0] > Lx) or np.any(self.sites[:, 1] > Ly) or np.any(self.sites[:, 2] > Lz):
+        if np.any(self.sites < 0) or np.any(self.sites[:, 0] > self.Lx) \
+            or np.any(self.sites[:, 1] > self.Ly) or np.any(self.sites[:, 2] > self.Lz):
+
+            """
+            Verify that all the atoms in the phonon chain is inside the simulations box.
+            """
+
             raise ValueError(
                 "DysonLinearPhonon sites must remain inside the box defined by "
                 f"dimension={dimension}; got site coordinate range "
                 f"min={self.sites.min(axis=0)}, max={self.sites.max(axis=0)}"
             )
+        
         self.orientation = orientation
 
-        if dipole_orientation is None:
-            self.u = random_vector_on_unit_sphere(len(self.sites), seed = random_seed)
-        else:
-            rng = np.random.default_rng(seed = random_seed)
-            self.u = np.zeros((N,3))
-            if dipole_orientation == 'x':
-                self.u[:,0] = rng.uniform(low = -1, high = 1, size = N)
-            elif dipole_orientation == 'y':
-                self.u[:,1] = rng.uniform(low = -1, high = 1, size = N)
-            elif dipole_orientation == 'z':
-                self.u[:,2] = rng.uniform(low = -1, high = 1, size = N)
-            else:
-                raise Exception("Does not recognize dipole_orientation ", dipole_orientation)
-
-        self.masses = masses
-        self.spring_constants = spring_constants
-        self.pinning = pinning
-
+        self.u = _random_vector_on_unit_sphere(
+            rng = rng,
+            N = len(self.sites)
+            )
+        
     def __len__(self):
         return len(self.sites)
 
-    def _J(self, vec):
-        """
-        Apply the matrix J with form
-        [  0   I ]
-        [ -I   0 ]
-        to vector. The input is assume to be an array of N vector with shape [N, self.K_dim]
-        """
-        half_dim = len(self)
-        return np.hstack([vec[:, half_dim:], -vec[:, :half_dim]])
-
-    def generate_hessian(self, return_operator = False):
-
-        return generate_hessian(self, return_operator = return_operator)
-
-def generate_hessian(phonon, return_operator):
-    if return_operator:
-        return HessianOperator(
-                spring_constants = phonon.spring_constants,
-                masses = phonon.masses,
-                pinning = phonon.pinning
+    def get_hessian(self, form):
+        if form == 'matrix':
+            return generate_hessian_matrix(
+                spring_constants = self.spring_constants,
+                masses = self.masses,
+                pinning = self.pinning
                 )
+        elif form == 'operator':
+            return LinearPhononChainHessian(
+                spring_constants = self.spring_constants,
+                masses = self.masses,
+                pinning = self.pinning,
+            )
+        raise ValueError(f"Unsupported Hessian form: {form}")
 
-    hessian = np.zeros((2 * phonon.N, 2 * phonon.N))
+def generate_hessian_matrix(spring_constants, masses, pinning):
 
-    K = phonon.spring_constants
-    k = phonon.pinning
+    assert len(pinning) == len(masses) and len(spring_constants) == len(masses) - 1
+
+    N_half = len(masses)
+
+    hessian = np.zeros((2 * N_half, 2 * N_half))
+
+    K = spring_constants
+    k = pinning
 
     diagonal = np.hstack([
             [K[0] + k[0]], 
             [K[i - 1] + K[i] + k[i] for i in range(1, len(K))],
             [K[-1] + k[-1]],
-            1 / phonon.masses,
+            1 / masses,
         ])
 
     np.fill_diagonal(hessian, diagonal)
@@ -190,46 +201,66 @@ def generate_hessian(phonon, return_operator):
 
     return hessian
 
-@dataclass
-class HessianOperator:
-    spring_constants : np.ndarray
-    masses          : np.ndarray
-    pinning         : np.ndarray
+class LinearPhononChainHessian(LinearOperator):
+    def __init__(
+            self, 
+            spring_constants : np.ndarray, 
+            pinning : np.ndarray, 
+            masses : np.ndarray,
+            dtype = np.complex128
+            ):
 
-    def __post_init__(self):
+        assert len(pinning) == len(masses) and len(spring_constants) == len(masses) - 1
 
-        assert len(self.spring_constants) == len(self.masses) - 1
-        assert len(self.pinning) == len(self.masses)
-        self.N = len(self.masses)
+        self.N_half = len(masses)
 
-    def _J(self, vec):
-        half_dim = self.N
-        return np.hstack([vec[:, half_dim:], -vec[:, :half_dim]])
+        self.pinning = pinning
+        self.masses = masses
+        self.spring_constants = spring_constants
+        self.dtype = dtype
 
-    def vecdot(self, vec):
-        vec = np.asarray(vec)
-
-        if vec.ndim != 2:
-            raise ValueError("vec must be a 2D batch array")
-        if vec.shape[1] != self.N * 2:
-            raise ValueError(
-                f"vec has unexpected width {vec.shape[1]} for operator dimension {2 * self.N}"
+        super().__init__(
+            shape = (2 * self.N_half, 2 * self.N_half), 
+            dtype = dtype
             )
+        
+    def _matvec(self, x):
 
-        q = vec[:, : self.N]
-        p = vec[:, self.N :]
+        x = np.asarray(x)
 
-        result = np.zeros(vec.shape, dtype=np.result_type(vec.dtype, np.float64))
-        result_q = result[:, : self.N]
-        result_p = result[:, self.N :]
+        q = x[: self.N_half]
+        p = x[self.N_half :]
 
-        result_q += self.pinning[None, :] * q
-        result_q[:, :-1] += self.spring_constants[None, :] * (q[:, :-1] - q[:, 1:])
-        result_q[:, 1:] += self.spring_constants[None, :] * (q[:, 1:] - q[:, :-1])
-        result_p += (1.0 / self.masses)[None, :] * p
+        result = np.zeros(x.shape, dtype=self.dtype)
+        result_q = result[: self.N_half]
+        result_p = result[self.N_half :]
+
+        result_q += self.pinning * q
+        result_q[:-1] += self.spring_constants * (q[:-1] - q[ 1:])
+        result_q[1 :] += self.spring_constants * (q[ 1:] - q[:-1])
+        result_p += (1.0 / self.masses) * p
 
         return result
+    
+    def _matmat(self, X):
+        X = np.asarray(X)
 
-    def compute_Emax(self):
-        vec = np.random.normal(size=(2 * self.N))
-        return symplectic_power_iteration(self, vec)
+        q = X[: self.N_half, :]
+        p = X[self.N_half :, :]
+
+        result = np.zeros(X.shape, dtype=self.dtype)
+        result_q = result[: self.N_half, :]
+        result_p = result[self.N_half :, :]
+
+        result_q += self.pinning[:, None] * q
+        result_q[:-1, :] += self.spring_constants[:, None] * (q[:-1, :] - q[ 1:, :])
+        result_q[1 :, :] += self.spring_constants[:, None] * (q[ 1:, :] - q[:-1, :])
+        result_p += (1.0 / self.masses)[:, None] * p
+
+        return result
+    
+    def _rmatvec(self, x):
+        return self._matvec(x)
+
+    def _rmatmat(self, X):
+        return self._matmat(X)

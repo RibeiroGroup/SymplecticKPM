@@ -26,7 +26,7 @@ class KpmResult:
 
 
 class BaseKPM:
-    def __init__(self, seed, nvecs, K_dim, probe_type='hutchinson'):
+    def __init__(self, seed, nvecs, K_dim):
         self.seed = seed
         self.nvecs = nvecs
         self.K_dim = K_dim
@@ -38,16 +38,6 @@ class BaseKPM:
 
         self.curr_moment = 0
         self.moment = []
-
-        assert probe_type in [
-            'hutchinson',
-            'orthogonal',
-            'hadamard',
-            'complex',
-            'discrete_complex',
-            'mub'
-            ]
-        self.probe_type = probe_type
 
         self.reset(seed=seed, nvecs=nvecs)
 
@@ -61,45 +51,13 @@ class BaseKPM:
         self.nvecs = nvecs // 2
 
         rng = np.random.default_rng(self.seed)
-        if self.probe_type == 'hutchinson':
-            alpha = _build_hutchinson_probe_vectors(
-                rng=rng,
-                nvecs=nvecs,
-                K_dim=self.K_dim
-            )
-        elif self.probe_type == 'orthogonal':
-            alpha = _build_orthogonal_probe_vectors(
-                rng=rng,
-                nvecs=nvecs,
-                K_dim=self.K_dim
-            )
-        elif self.probe_type == 'hadamard':
-            alpha = _build_hadamard_probe_vectors(
-                rng=rng,
-                nvecs=nvecs,
-                K_dim=self.K_dim
-            )
-        elif self.probe_type == 'complex':
-            alpha = _build_complex_probe_vectors(
-                rng=rng,
-                nvecs=nvecs,
-                K_dim=self.K_dim
-            )
-        elif self.probe_type == 'discrete_complex':
-            alpha = _build_discrete_complex_probe_vectors(
-                rng=rng,
-                nvecs=nvecs,
-                K_dim=self.K_dim
-            )
-        elif self.probe_type == 'mub':
-            alpha = _build_mub_probe_vectors(
-                rng=rng,
-                nvecs=nvecs,
-                K_dim=self.K_dim
-            )
-        else:
-            raise NotImplementedError
         
+        alpha = _build_hutchinson_probe_vectors(
+            rng=rng,
+            nvecs=nvecs,
+            K_dim=self.K_dim
+        )
+    
         self.alpha = np.vstack([alpha, _J(alpha, half_dim=self.K_dim // 2)])
         self.alpha = np.asarray(self.alpha, dtype=np.complex128)
 
@@ -128,8 +86,8 @@ class BaseKPM:
 
 
 class OriginalKPM(BaseKPM):
-    def __init__(self, seed, nvecs, K, K_dim, Pi, pad=1.01, probe_type='hutchinson'):
-        super().__init__(seed, nvecs, K_dim, probe_type=probe_type)
+    def __init__(self, seed, nvecs, K, K_dim, Pi, pad=1.01):
+        super().__init__(seed, nvecs, K_dim)
         self.pad = pad
 
         assert isinstance(K, np.ndarray) and K.shape == (K_dim, K_dim)

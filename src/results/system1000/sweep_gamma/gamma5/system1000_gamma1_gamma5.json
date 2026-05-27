@@ -11,8 +11,8 @@
     ],
     "mass_unit": "dalton",
     "masses": 1,
-    "phonon_freq_cm": 200.0,
-    "pin_freq_cm": 598.0,
+    "phonon_freq_cm": 447.21359549995793,
+    "pin_freq_cm": 600.0,
     "pin_freq_variance_cm": 0.0,
     "random_seed": 1,
     "orientation": "x",
@@ -27,7 +27,7 @@
     "enabled": true,
     "generation": {
       "mode": "sequence_x",
-      "N_cav": 500.0,
+      "N_cav": 1000.0,
       "nz": 1,
       "freq_x_cm": 1.907878402833891,
       "freq_z_cm": 600.0

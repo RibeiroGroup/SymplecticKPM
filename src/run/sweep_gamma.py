@@ -1,5 +1,6 @@
 import argparse
 import json
+import math
 import shutil
 import sys
 from copy import deepcopy
@@ -15,7 +16,7 @@ def parse_args():
     parser = argparse.ArgumentParser(
         description=(
             "Sweep phonon.disorder.gamma in a solve_from_input JSON template and set "
-            "phonon.phonon_freq_cm = phonon_freq_cm_template / gamma so the mean stays constant."
+            "phonon.phonon_freq_cm = phonon_freq_cm_template / sqrt(gamma) so the spring-constant mean stays constant."
         )
     )
     parser.add_argument("input", type=str, help="Path to a JSON input template.")
@@ -79,7 +80,7 @@ def build_case_config(template, gamma_value, out_root):
     disorder_cfg["gamma"] = float(gamma_value)
 
     base_phonon_freq_cm = float(template["phonon"]["phonon_freq_cm"])
-    phonon_cfg["phonon_freq_cm"] = base_phonon_freq_cm / float(gamma_value)
+    phonon_cfg["phonon_freq_cm"] = base_phonon_freq_cm / math.sqrt(float(gamma_value))
 
     tag = gamma_tag(gamma_value)
     case_out_dir = out_root / f"gamma{tag}"

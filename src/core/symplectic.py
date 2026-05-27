@@ -7,28 +7,54 @@ import matplotlib.pyplot as plt
 from scipy.linalg import sqrtm, block_diag, polar, schur,\
     inv as invm, eig
 
-def getJ(hessian):
+from scipy.sparse.linalg import LinearOperator
+
+class symplecticJ(LinearOperator):
     """
-    Get the J matrix which is:
-    | 0  I|
-    |-I  0|
+    Operator for apply the symplectic J matrix.
+    Not that either N or N_half has to be provided. Not both at the same time.
     Args:
-    + hessian (np.array): hessian matrix, though, only the shape of
-        the matrix is used
-    Returns:
-    + J (np.array): with the same shape as the Hessian
+        N (int or None): the size of the matrix
+        N_half (int or None): half the size of the matrix. Often corresponding
+            to the number of positions (or momenta) of a pseudo-Hessian matrix.
+        dtype : data type.
     """
+    def __init__(
+            self, 
+            N = None, 
+            N_half = None, 
+            dtype = np.complex128
+            ):
+        
+        if N is None and N_half is not None:
+            assert isinstance(N_half, int)
+            N = 2 * N_half
+        elif N is not None and N_half is None:
+            assert isinstance(N, int)
+            N_half = N // 2
+        else:
+            raise Exception("Either N or N_half is not None. They can be not be both None or not None.")
+        
+        self.N_half = N_half
+        super().__init__(dtype = dtype, shape = (N, N))
 
-    assert len(hessian.shape)==2 and hessian.shape[0]==hessian.shape[1]
-    assert hessian.shape[0] % 2 == 0
+    def _matvec(self, x):
+        return_vec = np.hstack(
+            [x[self.N_half :], -x[: self.N_half]]
+        )
+        return return_vec
+    
+    def _rmatvec(self, x):
+        return -self._matvec(x)
 
-    N = int(hessian.shape[0] / 2)
-
-    J = np.zeros((2 * N, 2 * N))
-    J[0:N, N:] = np.eye(N)
-    J[N:, 0:N] = -np.eye(N)
-
-    return J
+    def _matmat(self, X):
+        mat = np.vstack([
+            X[self.N_half : , :], -X[: self.N_half, :]
+        ])
+        return mat
+    
+    def _rmatmat(self, X):
+        return -self._matmat(X)
 
 def getJH(hessian):
     n = int(hessian.shape[0] / 2)
