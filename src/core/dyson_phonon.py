@@ -159,22 +159,24 @@ class LinearPhononChain:
     def __len__(self):
         return len(self.sites)
 
-    def get_hessian(self, form):
+    def get_hessian(self, form, dtype = np.complex64):
         if form == 'matrix':
             return generate_hessian_matrix(
                 spring_constants = self.spring_constants,
                 masses = self.masses,
-                pinning = self.pinning
+                pinning = self.pinning,
+                dtype = dtype
                 )
         elif form == 'operator':
             return LinearPhononChainHessian(
                 spring_constants = self.spring_constants,
                 masses = self.masses,
                 pinning = self.pinning,
+                dtype = dtype
             )
         raise ValueError(f"Unsupported Hessian form: {form}")
 
-def generate_hessian_matrix(spring_constants, masses, pinning):
+def generate_hessian_matrix(spring_constants, masses, pinning, dtype = np.complex64):
 
     assert len(pinning) == len(masses) and len(spring_constants) == len(masses) - 1
 
@@ -199,7 +201,7 @@ def generate_hessian_matrix(spring_constants, masses, pinning):
         hessian[i,i-1] = -K[i-1]
         hessian[i-1,i] = -K[i-1]
 
-    return hessian
+    return np.asarray(hessian, dtype = dtype)
 
 class LinearPhononChainHessian(LinearOperator):
     def __init__(
@@ -207,7 +209,7 @@ class LinearPhononChainHessian(LinearOperator):
             spring_constants : np.ndarray, 
             pinning : np.ndarray, 
             masses : np.ndarray,
-            dtype = np.complex128
+            dtype = np.complex64
             ):
 
         assert len(pinning) == len(masses) and len(spring_constants) == len(masses) - 1

@@ -17,10 +17,10 @@ sys.path.insert(0, str(REPO_ROOT))
 
 import core.constant as CONST
 
-import core.hopfield_kpm as HKPM
+import src.core.hopfield_kpm__ as HKPM
 
 import core.polariton_hessian_matrix as POL
-import core.polariton_hessian_operator as PHO
+import src.core.polariton_hessian as PHO
 
 import core.symplectic as SYM
 

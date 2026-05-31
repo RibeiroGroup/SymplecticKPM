@@ -1,12 +1,44 @@
 import numpy as np
 from scipy.sparse.linalg import LinearOperator
 
+import scipy.constants as CONST
+
+# Hartree energy
+Eh,_,_ = CONST.physical_constants['Hartree energy']
+m_au,_,_ = CONST.physical_constants['atomic mass constant']
+a0,_,_ = CONST.physical_constants['Bohr radius']
+
+# Boltzmann constant in a.u.: Eh/K
+Kb = CONST.k / Eh
 CONST_c = 137
 
 def repeat_x3(array):
     array = np.tile(
         array[:,np.newaxis], (1,3))
     return array
+
+def calculate_cavity_length(cavity_freq):
+    return np.pi / (convert_wavenumber(cavity_freq) / CONST_c)
+
+def convert_wavenumber(array):
+    """
+    Convert wavenumber in cm^-1 to frequency in (time a.u.)^-1
+    Args:
+    + array (np.array or list): array of wavenumbers
+    """
+    array = np.array(array)
+    freq =  (CONST.c * 10**2) * array * CONST.h / Eh
+    return freq
+
+def to_cm(array):
+    """
+    Convert wavenumber back to  cm^-1 from (time a.u.)^-1
+    Args:
+    + array (np.array or list): array of wavenumbers
+    """
+    array = np.array(array)
+    freq =  array / ((CONST.c * 10**2) * CONST.h / Eh)
+    return freq
 
 class OpticalCavity:
     """
@@ -173,16 +205,16 @@ class OpticalCavity:
 
         return f_te, f_tm
 
-    def get_hessian(self, form):
+    def get_hessian(self, form, dtype = np.complex64):
 
         frequencies = np.tile(self.omega, 2)
         if form == 'matrix':
-            return generate_hessian_matrix(frequencies=frequencies)
+            return generate_hessian_matrix(frequencies=frequencies, dtype = dtype)
         elif form == 'operator':
-            return OpticalCavityHessian(frequencies=frequencies)
+            return OpticalCavityHessian(frequencies=frequencies, dtype = dtype)
         raise ValueError(f"Unsupported Hessian form: {form}")
 
-def generate_hessian_matrix(frequencies):
+def generate_hessian_matrix(frequencies, dtype = np.complex64):
 
     N_half = len(frequencies)
 
@@ -191,13 +223,13 @@ def generate_hessian_matrix(frequencies):
 
     np.fill_diagonal(hessian, diagonal)
 
-    return hessian
+    return np.asarray(hessian, dtype = dtype)
 
 class OpticalCavityHessian(LinearOperator):
     def __init__(
             self,
             frequencies : np.ndarray,
-            dtype = np.complex128
+            dtype = np.complex64
             ):
 
         self.frequencies = np.asarray(frequencies, dtype=np.float64)

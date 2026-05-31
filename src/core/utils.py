@@ -15,25 +15,6 @@ a0,_,_ = CONST.physical_constants['Bohr radius']
 Kb = CONST.k / Eh
 c = 137
 
-def convert_wavenumber(array):
-    """
-    Convert wavenumber in cm^-1 to frequency in (time a.u.)^-1
-    Args:
-    + array (np.array or list): array of wavenumbers
-    """
-    array = np.array(array)
-    freq =  (CONST.c * 10**2) * array * CONST.h / Eh
-    return freq
-
-def to_cm(array):
-    """
-    Convert wavenumber back to  cm^-1 from (time a.u.)^-1
-    Args:
-    + array (np.array or list): array of wavenumbers
-    """
-    array = np.array(array)
-    freq =  array / ((CONST.c * 10**2) * CONST.h / Eh)
-    return freq
 
 def convert_mass(array):
     """
@@ -60,8 +41,7 @@ def convert_dipole(array):
     dipole /= (1e2  * CONST.e * a0)
 
     return dipole
-def calculate_cavity_length(cavity_freq):
-    return np.pi / (convert_wavenumber(cavity_freq) / c)
+
 
 def generate_all_kvector(cavity, max_frequency, min_frequency = 0):
 
@@ -113,51 +93,6 @@ def _apply_batched(operator, vec):
 def _symplectic_J(vec):
     half_dim = vec.shape[1] // 2
     return np.hstack([vec[:, half_dim:], -vec[:, :half_dim]])
-
-def symplectic_power_iteration(operator, vec, J = None, max_iter = 100, tol = 1e-5):
-    """
-    Power iteration for the largest symplectic eigenvalue.
-
-    Args:
-    + operator: either an object with `vecdot`, or a callable that acts on a
-      batch of row vectors
-    + vec (np.ndarray): initial vector
-    + J: optional callable that applies the symplectic matrix J
-    """
-    vec = np.asarray(vec)
-    assert vec.ndim == 1 and vec.shape[0] % 2 == 0
-
-    if hasattr(operator, "vecdot"):
-        K = operator.vecdot
-    else:
-        K = operator
-
-    if J is None:
-        if hasattr(operator, "_J"):
-            J = operator._J
-        else:
-            J = _symplectic_J
-
-    b_curr = vec[np.newaxis, :]
-    lamb_prev = np.inf
-
-    for _ in range(max_iter):
-        Ab = -_apply_batched(J, _apply_batched(K, _apply_batched(J, _apply_batched(K, b_curr))))
-        norm = np.linalg.norm(Ab[0])
-        if np.isclose(norm, 0.0):
-            raise ValueError("power iteration encountered a zero-norm vector.")
-
-        b_next = Ab / norm
-        lamb_sq = np.real_if_close(b_next[0].T @ Ab[0] / np.linalg.norm(b_next[0]))
-        lamb = np.sqrt(lamb_sq)
-
-        if abs(lamb - lamb_prev) <= tol:
-            return float(lamb)
-
-        b_curr = b_next
-        lamb_prev = lamb
-
-    return float(lamb_prev)
 
 def power_iteration(operator, vec, max_iter = 1000, tol = 1e-10):
     """

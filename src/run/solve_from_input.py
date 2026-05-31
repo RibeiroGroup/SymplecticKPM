@@ -13,7 +13,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
 import core.constant as CONST
-from core.hopfield_kpm import OriginalKPM, DenseFastKPM
+from src.core.hopfield_kpm__ import OriginalKPM, DenseFastKPM
 from core.hopfield_kpm_ import HopfieldKPM, construct_approximator as construct_hopfield_approximator
 from core.matrix_func_approx import LanczosApproxSqrtMatrix
 import core.polariton_hessian_matrix as POL
@@ -299,7 +299,7 @@ def build_hessian(system, hessian_kind, nthreads=None):
         )
 
     if hessian_kind == "operator":
-        import core.polariton_hessian_operator as PHO
+        import src.core.polariton_hessian as PHO
 
         return PHO.PolaritonHessianOperator(
             matter=phonon,
@@ -338,14 +338,14 @@ def dense_hessian_matrix(hessian, system):
 def build_projector(system, dim, projection, use_operator):
     if projection == "all":
         if use_operator:
-            import core.polariton_hessian_operator as PHO
+            import src.core.polariton_hessian as PHO
 
             return PHO.UnityProjector()
         return np.eye(dim, dtype=np.float64)
 
     if system["phonon_only"]:
         if use_operator:
-            import core.polariton_hessian_operator as PHO
+            import src.core.polariton_hessian as PHO
 
             return PHO.UnityProjector()
         return np.eye(dim, dtype=np.float64)
@@ -354,7 +354,7 @@ def build_projector(system, dim, projection, use_operator):
     n_photon = system["field"].N_photon
 
     if use_operator:
-        import core.polariton_hessian_operator as PHO
+        import src.core.polariton_hessian as PHO
 
         if projection == "photon":
             indices = np.arange(n_matter, n_matter + n_photon)

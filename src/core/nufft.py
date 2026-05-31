@@ -72,6 +72,9 @@ class NUFFT:
         strengths_point: complex array (N,)
         Returns sin_modes, cos_modes (both complex arrays length K)
         """
+
+        """
+        # deprecated for loop
         if strengths_point.ndim == 2:
             sin_list = []
             cos_list = []
@@ -80,6 +83,16 @@ class NUFFT:
                 sin_list.append(sin_row)
                 cos_list.append(cos_row)
             return np.vstack(sin_list), np.vstack(cos_list)
+        """
+
+        M = len(self.x)
+        if len(strengths_point.shape) == 2:
+            assert strengths_point.shape[1] == M
+        elif len(strengths_point.shape) == 1:
+            assert len(strengths_point) == M
+        else:
+            raise Exception
+        strengths_point = np.ascontiguousarray(strengths_point, dtype=np.complex128)
 
         # F(+nz): Σ_n c_n exp(i(nx x_n + ny y_n + nz z_n))
         kwargs = {
@@ -107,6 +120,7 @@ class NUFFT:
         coeff_modes: complex array (K,) living on (nx,ny,nz).
         Returns sin_points, cos_points (complex arrays length N)
         """
+        """
         if coeff_modes.ndim == 2:
             sin_list = []
             cos_list = []
@@ -115,6 +129,16 @@ class NUFFT:
                 sin_list.append(sin_row)
                 cos_list.append(cos_row)
             return np.vstack(sin_list), np.vstack(cos_list)
+        """
+        
+        N = len(self.nx)
+        if len(coeff_modes.shape) == 2:
+            assert coeff_modes.shape[1] == N
+        elif len(coeff_modes.shape) == 1:
+            assert len(coeff_modes) == N
+        else:
+            raise Exception
+        coeff_modes = np.ascontiguousarray(coeff_modes, dtype=np.complex128)
 
         # Swap roles: treat modes as "sources" at (nx,ny,±nz) and evaluate at target "freq" = (x,y,z).
         kwargs = {"nthreads": self.nthreads} if self.nthreads is not None else {}

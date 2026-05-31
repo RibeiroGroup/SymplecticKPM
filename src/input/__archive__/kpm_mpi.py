@@ -11,10 +11,10 @@ from mpi4py import MPI
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
-import core.hopfield_kpm as KPM
+import src.core.hopfield_kpm__ as KPM
 import core.phonon_coupling as POL
 import core.polariton_hessian_matrix as POLM
-import core.polariton_hessian_operator as PHO
+import src.core.polariton_hessian as PHO
 import run.utils as run_utils
 
 

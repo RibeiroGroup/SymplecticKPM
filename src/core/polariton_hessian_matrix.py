@@ -13,6 +13,30 @@ This matrix will have shape of 2N x 2N with N is the total number of photon and 
 
 """
 
+def _as_real_matrix(matrix, name):
+    matrix = np.asarray(matrix)
+    if np.iscomplexobj(matrix):
+        if not np.allclose(matrix.imag, 0.0):
+            raise ValueError(f"{name} Hessian matrix must be real-valued")
+        matrix = matrix.real
+    return np.asarray(matrix, dtype=np.float64)
+
+def _as_matrix_hessian(system, name):
+    if hasattr(system, "get_hessian"):
+        try:
+            return _as_real_matrix(
+                system.get_hessian(form="matrix", dtype=np.float64),
+                name,
+            )
+        except TypeError:
+            return _as_real_matrix(system.get_hessian(form="matrix"), name)
+    if hasattr(system, "generate_hessian"):
+        return _as_real_matrix(system.generate_hessian(return_operator=False), name)
+    raise AttributeError(
+        f"{name} object must provide get_hessian(form='matrix') "
+        "or generate_hessian(return_operator=False)"
+    )
+
 @dataclass
 class PolaritonHessianMatrix:
     N_matter :          int         
@@ -24,6 +48,10 @@ class PolaritonHessianMatrix:
     qq_block :          np.ndarray # previously known as q_phi_block
     ordering :          str = "QP"
     subsystem_order :   str = "matter_light"
+
+    @property
+    def N(self):
+        return self.N_matter + self.N_photon
 
     @property
     def diagonal(self):
@@ -71,25 +99,20 @@ class PolaritonHessianMatrix:
             self.subsystem_order if subsystem_order is None else subsystem_order.lower()
         )
 
-        n = self.N_matter + self.N_photon
+        n = self.N
+        if ordering not in {"QP", "PQ"}:
+            raise ValueError(f"Unsupported ordering '{ordering}'. Expected 'QP' or 'PQ'.")
+
         if subsystem_order == "matter_light":
-            q_slices = {
-                "qm_slice" : slice(0, self.N_matter),
-                "qf_slice" : slice(self.N_matter, n),
-            }
-            p_slices = {
-                "pm_slice" : slice(n, n + self.N_matter),
-                "pf_slice" : slice(n + self.N_matter, 2 * n),
-            }
+            matter_first = slice(0, self.N_matter)
+            field_first = slice(self.N_matter, n)
+            matter_second = slice(n, n + self.N_matter)
+            field_second = slice(n + self.N_matter, 2 * n)
         elif subsystem_order == "light_matter":
-            q_slices = {
-                "qf_slice" : slice(0, self.N_photon),
-                "qm_slice" : slice(self.N_photon, n),
-            }
-            p_slices = {
-                "pf_slice" : slice(n, n + self.N_photon),
-                "pm_slice" : slice(n + self.N_photon, 2 * n),
-            }
+            field_first = slice(0, self.N_photon)
+            matter_first = slice(self.N_photon, n)
+            field_second = slice(n, n + self.N_photon)
+            matter_second = slice(n + self.N_photon, 2 * n)
         else:
             raise ValueError(
                 "Unsupported subsystem_order "
@@ -97,20 +120,25 @@ class PolaritonHessianMatrix:
             )
 
         if ordering == "QP":
-            return {**q_slices, **p_slices}
+            return {
+                "qm_slice" : matter_first,
+                "qf_slice" : field_first,
+                "pm_slice" : matter_second,
+                "pf_slice" : field_second,
+            }
         if ordering == "PQ":
             return {
-                "pm_slice" : p_slices["pm_slice"],
-                "pf_slice" : p_slices["pf_slice"],
-                "qm_slice" : q_slices["qm_slice"],
-                "qf_slice" : q_slices["qf_slice"],
+                "pm_slice" : matter_first,
+                "pf_slice" : field_first,
+                "qm_slice" : matter_second,
+                "qf_slice" : field_second,
             }
 
         raise ValueError(f"Unsupported ordering '{ordering}'. Expected 'QP' or 'PQ'.")
 
     def __call__(self, ordering = None, subsystem_order = None, omit_dse = False):
 
-        n = self.N_matter + self.N_photon
+        n = self.N
         Hess = np.zeros((2 * n, 2 * n), dtype = np.float64)
 
         self.slices = self._get_slices(
@@ -147,10 +175,10 @@ class PolaritonHessianMatrix:
         return Hess
 
     def half_size(self):
-        return self.N_matter + self.N_photon
+        return self.N
 
     def full_size(self):
-        return (self.N_matter + self.N_photon) * 2
+        return self.N * 2
 
 def construct_hessian_matrix(
     matter, field, Omega_R, ordering = "QP", subsystem_order = "matter_light"
@@ -161,8 +189,8 @@ def construct_hessian_matrix(
 
     wC = np.tile(field.omega, 2)
 
-    matter_hessian = matter.generate_hessian(return_operator = False)
-    field_hessian = field.generate_hessian(return_operator = False)
+    matter_hessian = _as_matrix_hessian(matter, "matter")
+    field_hessian = _as_matrix_hessian(field, "field")
 
     #===== CALCULATING f_kl(R) - SPATIAL PROFILE OF THE FIELD =====
     R = matter.sites
@@ -217,24 +245,21 @@ def get_projector(
     ordering = ordering.upper()
     subsystem_order = subsystem_order.lower()
 
+    if ordering not in {"QP", "PQ"}:
+        raise ValueError(
+            f"Unsupported ordering '{ordering}'. Expected 'QP' or 'PQ'."
+        )
+
     if subsystem_order == "matter_light":
-        q_slices = {
-            "qm_slice" : slice(0, N_matter),
-            "qf_slice" : slice(N_matter, n),
-        }
-        p_slices = {
-            "pm_slice" : slice(n, n + N_matter),
-            "pf_slice" : slice(n + N_matter, 2 * n),
-        }
+        matter_first = slice(0, N_matter)
+        field_first = slice(N_matter, n)
+        matter_second = slice(n, n + N_matter)
+        field_second = slice(n + N_matter, 2 * n)
     elif subsystem_order == "light_matter":
-        q_slices = {
-            "qf_slice" : slice(0, N_photon),
-            "qm_slice" : slice(N_photon, n),
-        }
-        p_slices = {
-            "pf_slice" : slice(n, n + N_photon),
-            "pm_slice" : slice(n + N_photon, 2 * n),
-        }
+        field_first = slice(0, N_photon)
+        matter_first = slice(N_photon, n)
+        field_second = slice(n, n + N_photon)
+        matter_second = slice(n + N_photon, 2 * n)
     else:
         raise ValueError(
             "Unsupported subsystem_order "
@@ -242,19 +267,15 @@ def get_projector(
         )
 
     if ordering == "QP":
-        qm_slice = q_slices["qm_slice"]
-        qf_slice = q_slices["qf_slice"]
-        pm_slice = p_slices["pm_slice"]
-        pf_slice = p_slices["pf_slice"]
+        qm_slice = matter_first
+        qf_slice = field_first
+        pm_slice = matter_second
+        pf_slice = field_second
     elif ordering == "PQ":
-        qm_slice = q_slices["qm_slice"]
-        qf_slice = q_slices["qf_slice"]
-        pm_slice = p_slices["pm_slice"]
-        pf_slice = p_slices["pf_slice"]
-    else:
-        raise ValueError(
-            f"Unsupported ordering '{ordering}'. Expected 'QP' or 'PQ'."
-        )
+        pm_slice = matter_first
+        pf_slice = field_first
+        qm_slice = matter_second
+        qf_slice = field_second
 
     hessian = np.zeros((2 * n, 2 * n))
     diagonal = np.zeros(2 * n)
