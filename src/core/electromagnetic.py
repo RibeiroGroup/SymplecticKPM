@@ -62,6 +62,9 @@ class OpticalCavity:
         if k_vector_int is not None:
             _ = self.calculate_kvector(k_vector_int, update = True)
 
+    def __len__(self):
+        return self.N_photon
+
     def update_N_photon(self, k_vector_int):
 
         self.N_photon = len(k_vector_int) * 2
@@ -244,17 +247,23 @@ class OpticalCavityHessian(LinearOperator):
     def _matvec(self, x):
 
         x = np.asarray(x)
+        input_was_column = x.ndim == 2 and x.shape[1] == 1
+        if input_was_column:
+            x = x[:, 0]
+        elif x.ndim != 1:
+            raise ValueError(
+                "OpticalCavityHessian._matvec expects a one-dimensional vector "
+                f"or a single-column vector, got shape {x.shape}."
+            )
+        if x.shape[0] != self.shape[1]:
+            raise ValueError(
+                "OpticalCavityHessian._matvec received a vector with incompatible "
+                f"length {x.shape[0]}; expected {self.shape[1]}."
+            )
 
-        q = x[: self.N_half]
-        p = x[self.N_half :]
-
-        result = np.zeros(x.shape, dtype=self.dtype)
-        result_q = result[: self.N_half]
-        result_p = result[self.N_half :]
-
-        result_q += self.frequencies ** 2 * q
-        result_p += p
-
+        result = self._matmat(x[:, None])[:, 0]
+        if input_was_column:
+            return result[:, None]
         return result
 
     def _matmat(self, X):

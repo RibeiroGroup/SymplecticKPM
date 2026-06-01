@@ -13,16 +13,17 @@ class LanczosApproxSqrtMatrix(LinearOperator):
     """
     Lanczos algorithm for approximating the action of a matrix function, e.g. 
     approximating y = sqrt(M)x without having to explicitly forming sqrt(M).
-    Using the algorithm from this paper "https://arxiv.org/pdf/1708.07788"
+    This is the implementation of the algorithm from this paper: 
+    "https://arxiv.org/pdf/1708.07788"
+    
     Args:
         
     """
     def __init__(
             self,
             operator,
-            operator_dim,
             lanczos_deg,
-            dtype = np.complex128
+            dtype = np.complex64
             ):
         
         assert isinstance(operator, LinearOperator) or \
@@ -32,11 +33,11 @@ class LanczosApproxSqrtMatrix(LinearOperator):
         
         self.lanczos_deg = lanczos_deg
 
-        self.operator_dim = operator_dim   
+        self.operator_dim = operator.shape[0]   
 
         self.dtype = dtype
 
-        super().__init__(shape = (operator_dim, operator_dim), dtype = dtype)
+        super().__init__(shape = (self.operator_dim, self.operator_dim), dtype = dtype)
 
     def _batch_lanczos_process(self, vec, lanczos_deg):
         """

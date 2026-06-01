@@ -61,7 +61,7 @@ class BasePolaritonHessian(LinearOperator):
         Helper method for calculating the diagonal contribution.
         """
         matter_vec = np.vstack([vec1, vec3])
-        matter_w = self._matter_hessian @ matter_vec
+        matter_w = self._matter_hessian.matmat(matter_vec)
 
         w = np.zeros((2 * self.N, vec1.shape[1]), dtype=vec1.dtype)
 
@@ -70,7 +70,7 @@ class BasePolaritonHessian(LinearOperator):
         w[self.N:self.N + self.N1, :] = matter_w[self.N1:, :]
 
         field_vec = np.vstack([vec2, vec4])
-        field_w = self._field_hessian @ field_vec
+        field_w = self._field_hessian.matmat(field_vec)
         w[self.N1:self.N, :] = field_w[:self.N2, :]
         w[self.N + self.N1:2 * self.N, :] = field_w[self.N2:, :]
 
@@ -102,6 +102,30 @@ class BasePolaritonHessian(LinearOperator):
         w[:self.N1 , :] += w1
 
         return w
+
+    def _matvec(self, x):
+        """
+        Evaluate the multiplication between the pseudo-Hessian matrix and one vector.
+        """
+        x = np.asarray(x)
+        input_was_column = x.ndim == 2 and x.shape[1] == 1
+        if input_was_column:
+            x = x[:, 0]
+        elif x.ndim != 1:
+            raise ValueError(
+                "BasePolaritonHessian._matvec expects a one-dimensional vector, "
+                f"or a single-column vector, got shape {x.shape}."
+            )
+        if x.shape[0] != self.shape[1]:
+            raise ValueError(
+                "BasePolaritonHessian._matvec received a vector with incompatible "
+                f"length {x.shape[0]}; expected {self.shape[1]}."
+            )
+
+        result = self._matmat(x[:, None])[:, 0]
+        if input_was_column:
+            return result[:, None]
+        return result
     
 class PolaritonHessianDense(BasePolaritonHessian):
     def __init__(
@@ -164,6 +188,7 @@ class PolaritonHessianNUFFT(BasePolaritonHessian):
             field, 
             coupling_strength, 
             dtype = np.complex64,
+            eps = 1e-6,
             nthreads=None
             ):
         
@@ -174,6 +199,7 @@ class PolaritonHessianNUFFT(BasePolaritonHessian):
             Ly=matter.Ly,
             Lz=matter.Lz,
             Omega_R=coupling_strength,
+            eps = eps,
             nthreads=nthreads,
         )
 
@@ -323,10 +349,12 @@ class IndicesProjector(UnityProjector):
 
     def _matmat(self, X):
         vec = np.asarray(X, dtype = self.dtype)
-        return vec * self.photon_indices[np.newaxis, :]
+        return vec * self.photon_indices[:, np.newaxis]
 
     def _matvec(self, x):
         x = np.asarray(x)
+        if x.ndim == 2 and x.shape[1] == 1:
+            return x * self.photon_indices[:, np.newaxis]
         return x * self.photon_indices
     
     def rmatmat(self, X):

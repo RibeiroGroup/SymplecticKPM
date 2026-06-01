@@ -56,6 +56,9 @@ def _sampling_spring_constants_from_gamma(rng, alpha, theta, n_bonds):
 
     return rng.gamma(shape=alpha, scale=theta, size=n_bonds)
 
+def convert_freq_to_spring_const(freq_au, mass = 1):
+    return mass * freq_au**2
+
 class LinearPhononChain:
     """
     Class for a Dyson linear disordered phonon chain.
@@ -229,19 +232,23 @@ class LinearPhononChainHessian(LinearOperator):
     def _matvec(self, x):
 
         x = np.asarray(x)
+        input_was_column = x.ndim == 2 and x.shape[1] == 1
+        if input_was_column:
+            x = x[:, 0]
+        elif x.ndim != 1:
+            raise ValueError(
+                "LinearPhononChainHessian._matvec expects a one-dimensional "
+                f"vector or a single-column vector, got shape {x.shape}."
+            )
+        if x.shape[0] != self.shape[1]:
+            raise ValueError(
+                "LinearPhononChainHessian._matvec received a vector with "
+                f"incompatible length {x.shape[0]}; expected {self.shape[1]}."
+            )
 
-        q = x[: self.N_half]
-        p = x[self.N_half :]
-
-        result = np.zeros(x.shape, dtype=self.dtype)
-        result_q = result[: self.N_half]
-        result_p = result[self.N_half :]
-
-        result_q += self.pinning * q
-        result_q[:-1] += self.spring_constants * (q[:-1] - q[ 1:])
-        result_q[1 :] += self.spring_constants * (q[ 1:] - q[:-1])
-        result_p += (1.0 / self.masses) * p
-
+        result = self._matmat(x[:, None])[:, 0]
+        if input_was_column:
+            return result[:, None]
         return result
     
     def _matmat(self, X):

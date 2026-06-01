@@ -23,7 +23,7 @@ class symplecticJ(LinearOperator):
             self, 
             N = None, 
             N_half = None, 
-            dtype = np.complex128
+            dtype = np.complex64
             ):
         
         if N is None and N_half is not None:
