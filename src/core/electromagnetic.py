@@ -20,6 +20,10 @@ def repeat_x3(array):
 def calculate_cavity_length(cavity_freq):
     return np.pi / (convert_wavenumber(cavity_freq) / CONST_c)
 
+def calculate_cavity_Lx(maximum_freq, base_freq, max_nx):
+    wx = np.sqrt(maximum_freq**2 - base_freq**2) / (2 * max_nx)
+    return calculate_cavity_length(wx)
+
 def convert_wavenumber(array):
     """
     Convert wavenumber in cm^-1 to frequency in (time a.u.)^-1

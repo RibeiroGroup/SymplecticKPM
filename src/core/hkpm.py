@@ -221,6 +221,10 @@ class BaseHKPM:
         moments : np.ndarray
             Moments for calculating the Photon/Vibrational Density of States.
             Shape (M)
+        runtime : dict
+            Runtime of the method. Is the dictionary of two keys: 
+            'init' : time to apply initial transformation to the probe vectors
+            'cheb' : time for performing the Chebyshev recurrence.
         """
 
         probes = generate_stochastic_probes(
@@ -231,9 +235,15 @@ class BaseHKPM:
         
         moments = np.zeros(M, dtype = self.dtype)
         
+        # time
         start = time.time()
+
         alpha = self._init_transform_probes(probes)
         print("Finish transforming probe, take ", time.time() - start, " s")
+
+        # time
+        init_time = time.time() - start
+        start = time.time()
 
         alpha_prev = self._init_step(alpha)
         moments[0] = self._trace(alpha, alpha_prev)
@@ -252,7 +262,12 @@ class BaseHKPM:
         self.moments = moments
         self.alpha_curr, self.alpha_prev = alpha_curr, alpha_prev
 
-        return moments.real
+        # time
+        cheb_time = time.time() - start
+
+        runtime = {'init' : init_time, 'cheb' : cheb_time}
+
+        return moments.real, runtime
 
 class OriginalHKPM(BaseHKPM):
     r"""
@@ -456,6 +471,7 @@ class LanczosHKPM(BaseHKPM):
             symplecticJ, 
             projector, 
             lanczos_deg = 100,
+            lanczos_tol = 1e-5,
             pad=1.1, 
             power_iteration_param={ "max_iter": 1000,"tol": 1e-5 }
             ):
@@ -475,6 +491,7 @@ class LanczosHKPM(BaseHKPM):
         self.rootK = LanczosApproxSqrtMatrix(
             operator = hessian,
             lanczos_deg = lanczos_deg,
+            tol = lanczos_tol,
             dtype = self.dtype
         )
 

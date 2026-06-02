@@ -13,16 +13,36 @@ class LanczosApproxSqrtMatrix(LinearOperator):
     """
     Lanczos algorithm for approximating the action of a matrix function, e.g. 
     approximating y = sqrt(M)x without having to explicitly forming sqrt(M).
+    
+    Parameters:
+    -----------
+    operator : np.ndarray or LinearOperator
+        The operator represent the matrix whose square root action is approximated
+    lanczos_deg : int 
+        The maximum number of Lanczos iterations
+    tol : float
+        Tolerance of deviation for which the Lanczos iteration are terminated.
+        The deviation is calculated by Root Mean Square Deviation between sqrt{K} @ X
+        calculated at the current iteration, and the previous sqrt{K} @ X from the last
+        tolerance check.
+    check_tol : int
+        Compute the tolerance for every N=check_tol iterations
+    dtype : 
+        Data type
+
+    Notes:
+    ------
     This is the implementation of the algorithm from this paper: 
     "https://arxiv.org/pdf/1708.07788"
     
-    Args:
         
     """
     def __init__(
             self,
             operator,
             lanczos_deg,
+            tol = 1e-5,
+            check_tol = 10,
             dtype = np.complex64
             ):
         
@@ -34,6 +54,13 @@ class LanczosApproxSqrtMatrix(LinearOperator):
         self.lanczos_deg = lanczos_deg
 
         self.operator_dim = operator.shape[0]   
+
+        if not isinstance(check_tol, int) or check_tol <= 0:
+            raise ValueError("check_tol must be a positive integer")
+
+        self.tol = tol
+
+        self.check_tol = check_tol
 
         self.dtype = dtype
 
@@ -84,6 +111,10 @@ class LanczosApproxSqrtMatrix(LinearOperator):
             refill_array[:, active_indices] = values
             return refill_array
 
+        ###########################
+        prev_matmat = None
+        ############################
+
         for i in range(lanczos_deg):
 
             # variable with trailing dash mean array with no drop out element.
@@ -124,6 +155,31 @@ class LanczosApproxSqrtMatrix(LinearOperator):
             allq_list[i + 1, :, :] = q_next
 
             q_curr, q_prev, beta_curr = q_next, q_curr, beta_next
+
+            ###############################################################
+            ### Calculating the change in each Lanczos update
+            ###############################################################
+
+            if i % self.check_tol == 0:
+                curr_matmat = self._compute_matmat_from_lanczos(
+                        X = vec, 
+                        alpha_list = alpha_list[:i + 1],
+                        beta_list = beta_list[:i + 1],
+                        allq_list = allq_list[:i + 2],
+                        vec_norm = vec_norm
+                    )
+                
+                if prev_matmat is None:
+                    prev_matmat = curr_matmat
+                    continue
+                
+                rmsd = np.sqrt(np.mean(np.abs(curr_matmat - prev_matmat)**2))
+                print(f"Lanczos iteration # {i}, RMSD = ", rmsd)
+
+                if rmsd < self.tol:
+                    break
+
+                prev_matmat = curr_matmat
 
         return alpha_list, beta_list, allq_list, vec_norm
 
@@ -166,11 +222,9 @@ class LanczosApproxSqrtMatrix(LinearOperator):
 
         return output 
 
-    def _matmat(self, X):
-
+    def _compute_matmat_from_lanczos(self, X, alpha_list, beta_list, allq_list, vec_norm):
+        
         output = np.zeros(X.shape, dtype = np.complex128)
-
-        alpha_list, beta_list, allq_list, vec_norm = self._batch_lanczos_process(X, self.lanczos_deg)
 
         for i in range(X.shape[1]):
             alpha_count = np.sum(~np.isnan(alpha_list[:, i]))
@@ -184,6 +238,13 @@ class LanczosApproxSqrtMatrix(LinearOperator):
             output[:, i] = self._compute_single_output(alpha, beta, allq, vec_norm[i])
 
         return output
+
+    def _matmat(self, X):
+
+        lanczos_result = self._batch_lanczos_process(X, self.lanczos_deg)
+        alpha_list, beta_list, allq_list, vec_norm = lanczos_result
+
+        return self._compute_matmat_from_lanczos(X, alpha_list, beta_list, allq_list, vec_norm)
 
     def _matvec(self, x):
         return self._matmat(np.asarray(x)[:, None])[:, 0]
