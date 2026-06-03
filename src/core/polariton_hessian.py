@@ -23,12 +23,18 @@ from core.nufft import NUFFT
 from scipy.sparse.linalg import LinearOperator
 
 def calculate_rabi_splitting(coupling_strength_au, phonon):
+
     coupling_strength = float(coupling_strength_au)
     mean_mass = float(np.mean(np.asarray(phonon.masses, dtype=np.float64)))
     omega_r = float(coupling_strength * np.sqrt(mean_mass) / np.sqrt(phonon.N))
+
     return omega_r
 
 class BasePolaritonHessian(LinearOperator):
+    """
+    Polariton Hessian operator. It has matrix-vector/matrix multiplication
+    inherited form scipy.sparse.linalg.LinearOperator.
+    """
     def __init__(
             self, 
             matter, 
@@ -49,6 +55,9 @@ class BasePolaritonHessian(LinearOperator):
         self.N1 = len(self.matter.sites)
         self.N2 = self.field.N_photon
         self.N = self.N1 + self.N2
+
+        self.matter_half_indices = np.arange(0, self.N1)
+        self.photon_half_indices = np.arange(self.N1, self.N)
 
         self.wC = self.field.omega
         self.wC2 = np.tile(self.wC, 2)
@@ -320,16 +329,37 @@ class UnityProjector(LinearOperator):
         return X
 
 class IndicesProjector(UnityProjector):
-    def __init__(self, operator_dim, indices, dtype = np.complex128):
+    def __init__(
+            self, 
+            operator = None,
+            operator_dim = None, 
+            indices = None, 
+            projection = None,
+            dtype = np.complex128):
         """
-        Class for the Photon projector matrix
-        Args:
-            + photon_indices (list): list of indices of photon operator 
-                e.g. [4,5,6,7,8]. If the maximum of the photon_indices 
-                less than half K_dim
+        
         """
 
         super().__init__(operator_dim=operator_dim, dtype=dtype)
+
+        if operator is not None and operator_dim is not None and indices is not None:
+            raise Exception('IndicesProjector does not expected all three arguments to be provided!')
+        
+        elif operator is not None:
+            assert isinstance(operator, BasePolaritonHessian)
+            operator_dim = operator.shape[0]
+            if projection == 'photon':
+                indices = operator.photon_half_indices
+            elif projection == 'matter':
+                indices = operator.matter_half_indices
+            else:
+                raise Exception("'projection' is expected to be either 'photon' or 'matter'")
+
+        elif operator_dim is not None and indices is not None:
+            pass
+
+        else:
+            raise Exception
 
         self.photon_indices = np.zeros(operator_dim, dtype = bool)
 

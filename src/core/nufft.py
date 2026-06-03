@@ -1,7 +1,10 @@
 import os
 import numpy as np
 
-import finufft
+try:
+    import finufft
+except ImportError:
+    finufft = None
 
 class NUFFT:
     """

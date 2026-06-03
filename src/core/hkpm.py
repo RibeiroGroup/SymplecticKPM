@@ -1,6 +1,16 @@
 import sys
-import time, tqdm
+import time
 from pathlib import Path
+
+try:
+    import tqdm
+except ImportError:
+    class _TqdmFallback:
+        @staticmethod
+        def tqdm(iterable, *args, **kwargs):
+            return iterable
+
+    tqdm = _TqdmFallback()
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
@@ -104,12 +114,13 @@ class BaseHKPM:
     """
     def __init__(
             self, 
-            hessian,
-            symplecticJ,
-            projector,
+            hessian : np.ndarray | LinearOperator,
+            symplecticJ : LinearOperator,
+            projector : LinearOperator | list,
+            pad : float = 1.1,
+            power_iteration_param : dict = {"max_iter" : 1000, "tol" : 1e-5},
+            projector_notes = None,
             dtype = np.complex64,
-            pad = 1.1,
-            power_iteration_param = {"max_iter" : 1000, "tol" : 1e-5}
             ):
         
         assert (isinstance(hessian, np.ndarray) or isinstance(hessian, LinearOperator))\
@@ -121,9 +132,24 @@ class BaseHKPM:
             symplecticJ.shape == (self.hessian_shape, self.hessian_shape)
         self.J = symplecticJ
         
+        if isinstance(projector, list):
+            for Pi in projector:
+                assert isinstance(Pi, LinearOperator) \
+                    and Pi.shape == (self.hessian_shape, self.hessian_shape)
+
+            self.num_projectors = len(projector)
+
+            if len(projector) == 1:
+                projector = projector[0]
+
+        elif isinstance(projector, LinearOperator):
+            assert projector.shape == (self.hessian_shape, self.hessian_shape)
+            self.num_projectors = 1
+        else:
+            raise Exception("Expected projector to be either LinearOperator or list.")
+                
         self.Pi = projector
-        assert isinstance(projector, LinearOperator) \
-            and projector.shape == (self.hessian_shape, self.hessian_shape)
+        self.projector_notes = projector_notes
 
         self.pad = pad
         
@@ -154,7 +180,11 @@ class BaseHKPM:
         trace: float
             Estimated trace
         """
-        return np.mean(np.einsum('ij,ij->j', vec1, vec2))
+        assert len(vec2.shape) == 2
+        if len(vec1.shape) == 3:
+            return np.mean(np.einsum('mij,ij->mj', vec1, vec2), axis = 1)
+        elif len(vec1.shape) == 2:
+            return np.mean(np.einsum('ij,ij->j', vec1, vec2))
     
     def _init_transform_probes(self, X):
         """
@@ -202,30 +232,11 @@ class BaseHKPM:
         NotImplementedError
         """
         raise NotImplementedError
+    
+    def _rstep(self, X):
+        raise NotImplementedError
 
-    def compute_moment(self, M, nvecs, seed = 1):
-        """
-        Computing the moment of the KPM.
-
-        Parameters:
-        -----------
-        M : int
-            Number of Chebyshev mometns
-        nvecs : int
-            Number of stochastic probe vectors
-        seed : int
-            Random seed.
-
-        Returns:
-        --------
-        moments : np.ndarray
-            Moments for calculating the Photon/Vibrational Density of States.
-            Shape (M)
-        runtime : dict
-            Runtime of the method. Is the dictionary of two keys: 
-            'init' : time to apply initial transformation to the probe vectors
-            'cheb' : time for performing the Chebyshev recurrence.
-        """
+    def _compute_moment_scheme_1(self, M, nvecs, seed = 1):
 
         probes = generate_stochastic_probes(
             hessian_shape=self.hessian_shape,
@@ -268,8 +279,87 @@ class BaseHKPM:
         runtime = {'init' : init_time, 'cheb' : cheb_time}
 
         return moments.real, runtime
+    
+    def _compute_moment_scheme_2(self, M, nvecs, seed = 1):
+        
+        probes = generate_stochastic_probes(
+            hessian_shape=self.hessian_shape,
+            nvecs=nvecs,
+            seed=seed
+            )
+        
+        if self.num_projectors > 1:
+            moments = np.zeros((M, self.num_projectors), dtype = self.dtype)
+        else:
+            moments = np.zeros(M, dtype = self.dtype)
+        
+        # time
+        start = time.time()
 
-class OriginalHKPM(BaseHKPM):
+        transformed_probes = self._init_transform_probes(probes)
+        print("Finish transforming probe, take ", time.time() - start, " s")
+
+        # time
+        init_time = time.time() - start
+        start = time.time()
+
+        # yield array of shape either (N_proj X hess_size x nvecs) or hess_size x nvecs
+        beta = -self._init_step(transformed_probes) 
+
+        alpha_prev = transformed_probes
+        moments[0] = self._trace(beta, alpha_prev)
+
+        if M > 1:
+            alpha_curr = self._rstep(alpha_prev)
+            moments[1] = self._trace(beta, alpha_curr)
+
+        for i in tqdm.tqdm(range(2, M)):
+            alpha_next = 2 * self._rstep(alpha_curr) - alpha_prev
+
+            alpha_curr, alpha_prev = alpha_next, alpha_curr
+
+            moments[i] = self._trace(beta, alpha_next)
+
+        self.alpha_curr, self.alpha_prev = alpha_curr, alpha_prev
+
+        # time
+        cheb_time = time.time() - start
+
+        runtime = {'init' : init_time, 'cheb' : cheb_time}
+
+        return moments.real, runtime
+    
+    def compute_moment(self, M, nvecs, seed = 1, scheme = 1):
+        """
+        Computing the moment of the KPM.
+
+        Parameters:
+        -----------
+        M : int
+            Number of Chebyshev moments
+        nvecs : int
+            Number of stochastic probe vectors
+        seed : int
+            Random seed.
+
+        Returns:
+        --------
+        moments : np.ndarray
+            Moments for calculating the Photon/Vibrational Density of States.
+            Shape (M)
+        runtime : dict
+            Runtime of the method. Is the dictionary of two keys: 
+            'init' : time to apply initial transformation to the probe vectors
+            'cheb' : time for performing the Chebyshev recurrence.
+        """
+        if scheme == 1:
+            if isinstance(self.Pi, list):
+                raise Exception("Please use scheme 2 for multiple projector.")
+            return self._compute_moment_scheme_1(M, nvecs, seed)
+        elif scheme == 2:
+            return self._compute_moment_scheme_2(M, nvecs, seed)
+
+class NaiveHKPM(BaseHKPM):
     r"""
     Original implementation of the Hopfield Kernel Polynomial Method (HKPM).
 
@@ -395,7 +485,14 @@ class OriginalHKPM(BaseHKPM):
         
         print("Finish calculating root of Hessian, take: ", time.time() - start, "s")
         
-        self.Nw = 1j * (self.rootK @ (self.Pi @ (self.J @ (self.Pi @ self.rootK))))
+        if isinstance(self.Pi, list):
+            self.Nw = []
+            for Pi in self.Pi:
+                Nw = 1j * (self.rootK @ (Pi @ (self.J @ (Pi @ self.rootK))))
+                self.Nw.append(Nw)
+        else:
+            self.Nw = 1j * (self.rootK @ (self.Pi @ (self.J @ (self.Pi @ self.rootK))))
+
         self.Hw = 1j * (self.rootK @ (self.J @ self.rootK))
         self.Hw *= self.Hw_scalar
 
@@ -403,13 +500,28 @@ class OriginalHKPM(BaseHKPM):
         return X
 
     def _init_step(self, X):
-        return self.Nw @ X
+        if isinstance(self.Nw, np.ndarray):
+            return self.Nw @ X
+        elif isinstance(self.Nw, list):
+            result = np.zeros(
+                (self.num_projectors, X.shape[0], X.shape[1]),
+                dtype = self.dtype
+                )
+            for i, Nw in enumerate(self.Nw):
+                result[i,:,:] = Nw @ X
+            return result
 
     def _step(self, X):
         """
         Apply matrix Hw @ X = 1j * sqrt(K) @ J @ sqrt(K) @ X
         """
         return self.Hw @ X
+    
+    def _rstep(self, X):
+        """
+        Apply matrix Hw @ X = 1j * sqrt(K) @ J @ sqrt(K) @ X
+        """
+        return self._step(X)
 
 class LanczosHKPM(BaseHKPM): 
     """
@@ -499,27 +611,59 @@ class LanczosHKPM(BaseHKPM):
         return self.rootK @ X
     
     def _init_step(self, X):
-        return 1j * (self.Pi @ (self.J @ (self.Pi @ X)))
+
+        if isinstance(self.Pi, list):
+            result = np.zeros(
+                (self.num_projectors, X.shape[0], X.shape[1]),
+                dtype = self.dtype
+                )
+            for i, Pi in enumerate(self.Pi):
+                result[i, :, :] = 1j * (Pi @ (self.J @ (Pi @ X)))
+            return result
+        
+        elif isinstance(self.Pi, LinearOperator):
+            return 1j * (self.Pi @ (self.J @ (self.Pi @ X)))
     
     def _step(self, X):
         return (1j * self.Hw_scalar) * (self.J @ (self.K @ X))
+    
+    def _rstep(self, X):
+        return (1j * self.Hw_scalar) * (self.K @ (self.J @ X))
 
 def construct_approximator( 
-        kpm : BaseHKPM,
+        kpm : BaseHKPM | dict,
         max_moment = None,
         grid_size = 2000,
         eps_min = 0.000001,
         eps_max = 0.999999
         ):
+    """
+    Construct the approximated function from Chebyshev moments calculated 
+    from HKPM method. 
+
+    Parameters:
+    -----------
+    """
     
-    moment = kpm.moments
+    if isinstance(kpm, BaseHKPM):
+        moments = kpm.moments
+        Hw_scalar = kpm.Hw_scalar
+    elif isinstance(kpm, dict):
+        try:
+            moments = kpm['moments']
+            Hw_scalar = kpm['Hw_scalar']
+        except KeyError:
+            raise KeyError(
+                "Expect dict for kpm argument to have keys for 'moments' and 'Hw_scalar'"
+                )
+    else:
+        raise Exception()
+
     if max_moment is not None:
         assert isinstance(max_moment, int)
-        moment = moment[:max_moment]
+        moments = moments[:max_moment]
 
-    Hw_scalar = kpm.Hw_scalar
-
-    M = len(moment)
+    M = len(moments)
 
     g = jackson_kernel(M)
     eps = np.linspace(eps_min, eps_max, grid_size)
@@ -532,7 +676,7 @@ def construct_approximator(
         T[m, :] = 2 * eps * T[m - 1, :] - T[m - 2, :]
 
     denom_w = np.pi * np.sqrt(1.0 - eps**2)
-    f_eps = (g[0] * moment[0] + 2.0 * np.sum((g[1:, None] * moment[1:, None]) * T[1:, :], axis=0)) / denom_w
+    f_eps = (g[0] * moments[0] + 2.0 * np.sum((g[1:, None] * moments[1:, None]) * T[1:, :], axis=0)) / denom_w
 
     E = eps / Hw_scalar
     rho_A = f_eps * Hw_scalar
@@ -548,6 +692,9 @@ def construct_approximator(
     
 
 def jackson_kernel(M: int) -> np.ndarray:
+    """
+    
+    """
     m = np.arange(M)
     N = M - 1
     g = ((N - m + 1) * np.cos(np.pi * m / (N + 1)) +
