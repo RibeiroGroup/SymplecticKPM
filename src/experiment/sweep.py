@@ -33,8 +33,8 @@ def parse_args():
     )
 
     parser.add_argument(
-        '--N-photon', nargs = 3, type = int, 
-        metavar = ('min', 'max', 'step'), required = True
+        '--N-photon', nargs = 2, type = int, 
+        metavar = ('max', 'step'), required = True
     )
 
     parser.add_argument(
@@ -170,7 +170,7 @@ if __name__ == '__main__':
     args = parse_args()
 
     N_phonon_min, N_phonon_max, N_phonon_step = args.N_phonon
-    N_photon_min, N_photon_max, N_photon_step = args.N_photon
+    N_photon_max, N_photon_step = args.N_photon
 
     kpm_result_compilation = {}
 

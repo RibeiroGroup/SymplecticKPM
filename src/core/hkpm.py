@@ -17,7 +17,7 @@ sys.path.insert(0, str(REPO_ROOT))
 
 import numpy as np
 
-from scipy.sparse.linalg import LinearOperator
+from scipy.sparse.linalg import LinearOperator, eigsh
 
 from core.matrix_func_approx import LanczosApproxSqrtMatrix
 
@@ -309,6 +309,7 @@ class BaseHKPM:
         alpha_prev = transformed_probes
         moments[0] = self._trace(beta, alpha_prev)
 
+        alpha_curr = None
         if M > 1:
             alpha_curr = self._rstep(alpha_prev)
             moments[1] = self._trace(beta, alpha_curr)
@@ -599,6 +600,13 @@ class LanczosHKPM(BaseHKPM):
         self.lanczos_deg = lanczos_deg
 
         self.K = hessian
+
+        smallest_eig = eigsh(hessian, which = 'SA', k = 1, return_eigenvectors=False)[0]
+
+        try: 
+            assert smallest_eig > 0
+        except AssertionError:
+            raise Exception("Smallest eigenvalues is non-positive. The provided Hessian is not positive-definite!")
 
         self.rootK = LanczosApproxSqrtMatrix(
             operator = hessian,
