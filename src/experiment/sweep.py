@@ -23,28 +23,33 @@ import core.dyson_phonon as MAT
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        """
+        description="""
         Run HKPM method over a grid of values of number of phonon and 
         number of photons. Naive or Lanczos implementation of the KPM 
         is run for each system, yielding runtime and moment/Hw_scalar data
         for reconstructing the approximated functions. The output data
-        is saved in experiment/sweep.py.
+        is saved to the path provided by --output.
         """
     )
 
     parser.add_argument(
-        '--N-photon', nargs = 2, type = int, 
-        metavar = ('max', 'step'), required = True
+        '--N', '-N', nargs = 3, type = int, 
+        metavar = ('min', 'max', 'step'), required = True,
+        help = "Sweep phonon counts over range(min, max, step). min must be > 1."
     )
 
     parser.add_argument(
-        '--N-phonon', nargs = 3, type = int, 
-        metavar = ('min', 'max', 'step'), required = True
+        '--N-photon', type = int, default = None, required = False
+    )
+
+    parser.add_argument(
+        '--phonon-photon-ratio', type = float, default = 1,
+        help = "Ratio field.N_photon / N_phonon. field.N_photon includes both TE and TM polarizations."
     )
 
     parser.add_argument(
         '--nufft-eps', type = float, default = 5,
-        help = "e for which nufft eps = 1^{-e}. Hence increase to increase accuracy and the runtime."
+        help = "e for which nufft eps = 10^{-e}. Hence increase to increase accuracy and the runtime."
     )
 
     parser.add_argument(
@@ -60,20 +65,39 @@ def parse_args():
     )
 
     args = parser.parse_args()
+    validate_args(parser, args)
 
     return args
 
-def get_system(N_photon, N_phonon):
+def validate_args(parser, args):
+    N_min, N_max, N_step = args.N
+
+    if N_min <= 1:
+        parser.error("--N min must be greater than 1.")
+    if N_step <= 0:
+        parser.error("--N step must be positive.")
+    if N_min >= N_max:
+        parser.error("--N min must be less than max.")
+    if args.phonon_photon_ratio <= 0:
+        parser.error("--phonon-photon-ratio must be positive.")
+    if args.nufft_eps <= 0:
+        parser.error("--nufft-eps must be positive.")
+
+def get_photon_mode_count(N_phonon, phonon_photon_ratio):
+    N_photon_target = N_phonon * phonon_photon_ratio
+    return max(1, int(N_photon_target / 2 + 0.5))
+
+def get_system(N_photon_modes, N_phonon):
 
     Lx = EM.calculate_cavity_Lx(
         maximum_freq = 2000, 
         base_freq = 600, 
-        max_nx = N_photon
+        max_nx = N_photon_modes
         )
     Lz = EM.calculate_cavity_length(600)
 
     field = EM.OpticalCavity(
-        Lx, Lx, Lz, k_vector_int = [[i, 0, 1] for i in range(N_photon)]
+        Lx, Lx, Lz, k_vector_int = [[i, 0, 1] for i in range(N_photon_modes)]
     )
 
     theta = MAT.convert_freq_to_spring_const(EM.convert_wavenumber(200), mass = 1)
@@ -99,7 +123,7 @@ def get_system(N_photon, N_phonon):
     
     return phonon, field, coupling_strength
 
-def hkpm(N_phonon, N_photon, field, phonon, coupling_strength, method, nufft_eps):
+def hkpm(N_phonon, field, phonon, coupling_strength, method, nufft_eps):
 
     assert method in ['naive', 'lanczos-dense', 'lanczos-nufft']
 
@@ -169,49 +193,66 @@ def hkpm(N_phonon, N_photon, field, phonon, coupling_strength, method, nufft_eps
 if __name__ == '__main__':
     args = parse_args()
 
-    N_phonon_min, N_phonon_max, N_phonon_step = args.N_phonon
-    N_photon_max, N_photon_step = args.N_photon
+    N_min, N_max, N_step = args.N
 
     kpm_result_compilation = {}
 
     runtime_compilation = {}
 
-    for N_phonon in np.arange(N_phonon_min, N_phonon_max, N_phonon_step):
-        for N_photon in np.arange(N_phonon, N_photon_max, N_photon_step):
-            N_phonon = int(N_phonon)
-            N_photon = int(N_photon)
+    system_compilation = {}
 
-            phonon, field, g = get_system(
-                N_phonon = N_phonon, 
-                N_photon = N_photon
-                )
-            
-            kpm_result_data = {}
-            runtime_data = {}
-            
-            for method in args.methods:
-                kpm_result, runtime = hkpm(
-                    N_phonon=N_phonon,
-                    N_photon=N_photon,
-                    phonon=phonon,
-                    field=field,
-                    coupling_strength=g,
-                    method = method,
-                    nufft_eps = args.nufft_eps
-                )
+    for N in np.arange(N_min, N_max, N_step):
+        N_phonon = int(N)
 
-                kpm_result_data.update({method : kpm_result})
-                runtime_data.update({method : runtime})
-            
-            kpm_result_compilation.update({(N_phonon, N_photon) : kpm_result_data})
-            runtime_compilation.update({(N_phonon, N_photon) : runtime_data})
+        if args.N_photon is None:
+            N_photon_modes = get_photon_mode_count(
+                N_phonon = N_phonon,
+                phonon_photon_ratio = args.phonon_photon_ratio
+                )
+        else:
+            N_photon_modes = args.N_photon // 2
+
+        phonon, field, g = get_system(
+            N_phonon = N_phonon, 
+            N_photon_modes = N_photon_modes
+            )
+        
+        kpm_result_data = {}
+        runtime_data = {}
+        
+        for method in args.methods:
+            kpm_result, runtime = hkpm(
+                N_phonon=N_phonon,
+                phonon=phonon,
+                field=field,
+                coupling_strength=g,
+                method = method,
+                nufft_eps = args.nufft_eps
+            )
+
+            kpm_result_data.update({method : kpm_result})
+            runtime_data.update({method : runtime})
+        
+        kpm_result_compilation.update({N : kpm_result_data})
+        runtime_compilation.update({N : runtime_data})
+        system_compilation.update({
+            N : {
+                'N_phonon': N_phonon,
+                'N_photon_target': N_phonon * args.phonon_photon_ratio,
+                'N_photon_modes': N_photon_modes,
+                'N_photon': field.N_photon,
+                'actual_phonon_photon_ratio': field.N_photon / N_phonon,
+            }
+        })
 
     payload = {
         'kpm_result': kpm_result_compilation,
         'runtime': runtime_compilation,
+        'system': system_compilation,
         'args': vars(args),
     }
 
+    args.output.parent.mkdir(parents=True, exist_ok=True)
     with open(args.output, 'wb') as handle:
         pickle.dump(payload, handle)
 
