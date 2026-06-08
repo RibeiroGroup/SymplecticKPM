@@ -1,7 +1,7 @@
 import numpy as np
 
 import core.molecule as MOL
-import core.electromagnetic as EM
+import src.core._electromagnetic as EM
 
 output_dict = {
     'B': "gaussian_output/benzenef.out",

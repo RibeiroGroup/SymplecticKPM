@@ -17,9 +17,9 @@ import core.hkpm as KPM
 
 import core.symplectic as SYM
 
-import core.electromagnetic as EM
+import src.core._electromagnetic as EM
 
-import core.dyson_phonon as MAT
+import src.core.phonon as MAT
 
 def parse_args():
     parser = argparse.ArgumentParser(

@@ -30,6 +30,13 @@ def to_cm(array):
 def calculate_cavity_length(cavity_freq):
     return np.pi / (convert_wavenumber(cavity_freq) / c)
 
+def calculate_cavity_Lx(maximum_freq, base_freq, max_nx):
+    wx = np.sqrt(maximum_freq**2 - base_freq**2) / (2 * max_nx)
+    return calculate_cavity_length(wx)
+
+def convert_freq_to_spring_const(freq_au, mass = 1):
+    return mass * freq_au**2
+
 def convert_mass(array):
     """
     Convert mass in Dalton to a.u.

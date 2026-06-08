@@ -56,10 +56,18 @@ def _sampling_spring_constants_from_gamma(rng, alpha, theta, n_bonds):
 
     return rng.gamma(shape=alpha, scale=theta, size=n_bonds)
 
-def convert_freq_to_spring_const(freq_au, mass = 1):
-    return mass * freq_au**2
+class BasePhonon:
+    def __init__(self, Lx, Ly, Lz,):
 
-class LinearPhononChain:
+        self.Lx, self.Ly, self.Lz = Lx, Ly, Lz
+        self.atom_positions = None
+
+    def __len__(self):
+        if self.atom_positions is None:
+            raise NotImplementedError
+        return len(self.atom_positions)
+
+class LinearPhononChain(BasePhonon):
     """
     Class for a Dyson linear disordered phonon chain.
 
@@ -82,24 +90,25 @@ class LinearPhononChain:
     """
     def __init__(
         self, 
-        dimension,
+        Lx, 
+        Ly, 
+        Lz,
         N, 
-        a,
+        orientation,
         spring_constants,
         masses,
         random_seed,
-        pinning = 0.0,
-        orientation = np.array([1,0,0])
+        coupling_scheme = 'uniform',
+        pinning = 0.0
     ):
+        
+        super().__init__(Lx, Ly, Lz)
 
         assert N > 1, "DysonLinearPhonon requires N > 1"
-        self.N = N
 
         rng = np.random.default_rng(seed = random_seed) 
 
-        if np.isscalar(spring_constants):
-            spring_constants = np.ones(N - 1) * spring_constants
-        elif isinstance(spring_constants, dict):
+        if isinstance(spring_constants, dict):
             assert "theta" in spring_constants and "alpha" in spring_constants
             spring_constants = _sampling_spring_constants_from_gamma(
                 rng = rng,
@@ -107,60 +116,43 @@ class LinearPhononChain:
                 theta = spring_constants['theta'],
                 n_bonds = N - 1
             )
-        else:
-            spring_constants = np.asarray(spring_constants, dtype=np.float64)
-        assert len(spring_constants) == N - 1 and np.all(spring_constants >= 0)
-        self.spring_constants = spring_constants
-
-        self.masses = masses * np.ones(N) if np.isscalar(masses) else np.asarray(masses, dtype=np.float64)
-        assert isinstance(self.masses, np.ndarray) and len(self.masses) == N and np.all(self.masses > 0)
-
-        self.pinning = pinning * np.ones(N) if np.isscalar(pinning) else np.asarray(pinning, dtype=np.float64)
-        assert isinstance(self.pinning, np.ndarray) and len(self.pinning) == N and np.all(self.pinning >= 0)
-
-        orientation = np.asarray(orientation, dtype=np.float64)
-        if orientation.shape != (3,):
-            raise ValueError("orientation must be a length-3 vector")
-        orientation_norm = np.linalg.norm(orientation)
-        if np.isclose(orientation_norm, 0.0):
-            raise ValueError("orientation must be non-zero")
-        orientation = orientation / orientation_norm
-
-        assert len(dimension) == 3
-        self.Lx, self.Ly, self.Lz = dimension
-
-        # center the phonon cube at the center of the space
-        center = np.array([self.Lx, self.Ly, self.Lz]) / 2 
-        # determine the initial grid point with indices (0, 0, 0)
-        coord = center - orientation * N/2 * a
+        
+        self.spring_constants = self._process_array_data(spring_constants, N - 1)
+        self.masses = self._process_array_data(masses, N)
+        self.pinning = self._process_array_data(pinning, N)
         
         # enumerate all possible indices
-        self.sites_idx = np.arange(N)
-
-        site_offsets = np.array(copy.deepcopy(self.sites_idx), dtype=np.float64)[:, None] * a
-        self.sites = coord[None, :] + site_offsets * orientation[None, :]
-        if np.any(self.sites < 0) or np.any(self.sites[:, 0] > self.Lx) \
-            or np.any(self.sites[:, 1] > self.Ly) or np.any(self.sites[:, 2] > self.Lz):
-
-            """
-            Verify that all the atoms in the phonon chain is inside the simulations box.
-            """
-
-            raise ValueError(
-                "DysonLinearPhonon sites must remain inside the box defined by "
-                f"dimension={dimension}; got site coordinate range "
-                f"min={self.sites.min(axis=0)}, max={self.sites.max(axis=0)}"
-            )
-        
         self.orientation = orientation
 
-        self.u = _random_vector_on_unit_sphere(
-            rng = rng,
-            N = len(self.sites)
-            )
+        varied_idx = {'x' : 0, 'y' : 1, 'z' : 2}[orientation]
+        L = {'x' : Lx, 'y' : Ly, 'z' : Lz}[orientation]
+
+        self.atom_positions = np.array([[Lx/2, Ly/2, Lz/2]])
+        self.atom_positions = np.tile(self.atom_positions, (N + 2,1))
+
+        position_array = np.linspace(0, L, N+2, endpoint = True)
+
+        self.atoms_spacing = L / (N + 1)
+        self.atom_indices = np.arange(0, N+2, 1)
+
+        self.atom_positions[:, varied_idx] = self.atom_indices * self.atoms_spacing
+
+        self.coupling_coef = np.zeros(N+2)
+        if coupling_scheme == 'uniform':
+            self.coupling_coef[1:-1] = rng.uniform(low = -1, high = 1, size = N)
+
+    def _process_array_data(self, data, data_len) -> np.ndarray:
+
+        if isinstance(data, float) or isinstance(data, int):
+            assert data >= 0
+            return np.tile(np.array([data]), data_len)
         
-    def __len__(self):
-        return len(self.sites)
+        elif isinstance(data, np.ndarray):
+            assert len(data) == data_len and np.all(data >= 0)
+            return np.asarray(data)
+        
+        elif isinstance(data, list):
+            self._process_array_data(np.asarray(data), data_len)
 
     def get_hessian(self, form, dtype = np.complex64):
         if form == 'matrix':
@@ -206,7 +198,11 @@ def generate_hessian_matrix(spring_constants, masses, pinning, dtype = np.comple
 
     return np.asarray(hessian, dtype = dtype)
 
-class LinearPhononChainHessian(LinearOperator):
+class BasePhononHessian(LinearOperator):
+    def __init__(self, dtype, shape):
+        super().__init__(dtype, shape)
+
+class LinearPhononChainHessian(BasePhononHessian):
     def __init__(
             self, 
             spring_constants : np.ndarray, 
