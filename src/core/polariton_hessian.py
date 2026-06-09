@@ -22,11 +22,11 @@ from core.nufft import NUFFT
 
 from scipy.sparse.linalg import LinearOperator
 
-def calculate_rabi_splitting(coupling_strength_au, phonon):
+def calculate_rabi_splitting(coupling_strength_au, N, masses):
 
     coupling_strength = float(coupling_strength_au)
-    mean_mass = float(np.mean(np.asarray(phonon.masses, dtype=np.float64)))
-    omega_r = float(coupling_strength * np.sqrt(mean_mass) / np.sqrt(phonon.N))
+    mean_mass = float(np.mean(np.asarray(masses, dtype=np.float64)))
+    omega_r = float(coupling_strength * np.sqrt(mean_mass) / np.sqrt(N))
 
     return omega_r
 

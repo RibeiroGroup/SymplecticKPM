@@ -61,11 +61,12 @@ class BasePhonon:
 
         self.Lx, self.Ly, self.Lz = Lx, Ly, Lz
         self.atom_positions = None
+        self.masses = None
 
     def __len__(self):
-        if self.atom_positions is None:
+        if self.masses is None:
             raise NotImplementedError
-        return len(self.atom_positions)
+        return len(self.masses)
 
 class LinearPhononChain(BasePhonon):
     """
@@ -98,7 +99,6 @@ class LinearPhononChain(BasePhonon):
         spring_constants,
         masses,
         random_seed,
-        coupling_scheme = 'uniform',
         pinning = 0.0
     ):
         
@@ -137,15 +137,14 @@ class LinearPhononChain(BasePhonon):
 
         self.atom_positions[:, varied_idx] = self.atom_indices * self.atoms_spacing
 
-        self.coupling_coef = np.zeros(N+2)
-        if coupling_scheme == 'uniform':
-            self.coupling_coef[1:-1] = rng.uniform(low = -1, high = 1, size = N)
+        self.u = np.zeros((N+2, 3))
+        self.u[1:-1, :] = _random_vector_on_unit_sphere(rng, N)
 
     def _process_array_data(self, data, data_len) -> np.ndarray:
 
         if isinstance(data, float) or isinstance(data, int):
             assert data >= 0
-            return np.tile(np.array([data]), data_len)
+            return np.asarray(np.tile(np.array([data]), data_len))
         
         elif isinstance(data, np.ndarray):
             assert len(data) == data_len and np.all(data >= 0)
@@ -153,6 +152,9 @@ class LinearPhononChain(BasePhonon):
         
         elif isinstance(data, list):
             self._process_array_data(np.asarray(data), data_len)
+
+        else:
+            raise Exception
 
     def get_hessian(self, form, dtype = np.complex64):
         if form == 'matrix':
