@@ -38,7 +38,7 @@ class Interaction:
 
     def get_matrices(self):
 
-        R = self.matter.atom_positions
+        R = self.matter.atom_positions()
         u = self.matter.u
 
         if self.exclude_edges:

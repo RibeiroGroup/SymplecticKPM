@@ -60,7 +60,6 @@ class BasePhonon:
     def __init__(self, Lx, Ly, Lz,):
 
         self.Lx, self.Ly, self.Lz = Lx, Ly, Lz
-        self.atom_positions = None
         self.masses = None
 
     def __len__(self):
@@ -70,7 +69,9 @@ class BasePhonon:
 
 class LinearPhononChain(BasePhonon):
     """
-    Class for a Dyson linear disordered phonon chain.
+    Class for a Dyson linear disordered phonon chain. The chain will lay along
+    the z-axis, meaning that all atoms will have the same x,y coordinates, and 
+    varied z.
 
     Args:
         dimension (tuple of three floats): Dimensions of the simulation box along
@@ -95,10 +96,11 @@ class LinearPhononChain(BasePhonon):
         Ly, 
         Lz,
         N, 
-        orientation,
         spring_constants,
         masses,
         random_seed,
+        padding = 0,
+        xy_position = None,
         pinning = 0.0
     ):
         
@@ -120,25 +122,30 @@ class LinearPhononChain(BasePhonon):
         self.spring_constants = self._process_array_data(spring_constants, N - 1)
         self.masses = self._process_array_data(masses, N)
         self.pinning = self._process_array_data(pinning, N)
-        
-        # enumerate all possible indices
-        self.orientation = orientation
 
-        varied_idx = {'x' : 0, 'y' : 1, 'z' : 2}[orientation]
-        L = {'x' : Lx, 'y' : Ly, 'z' : Lz}[orientation]
+        N_padded = N+2
 
-        self.atom_positions = np.array([[Lx/2, Ly/2, Lz/2]])
-        self.atom_positions = np.tile(self.atom_positions, (N + 2,1))
+        self.atom_indices = np.arange(0, N_padded, 1)
 
-        position_array = np.linspace(0, L, N+2, endpoint = True)
+        if xy_position is None:
+            self.Rxy = np.array([Lx / 2, Ly / 2])
+        else:
+            assert isinstance(xy_position, np.ndarray) and len(xy_position) == 2
+            self.Rxy = xy_position
 
-        self.atoms_spacing = L / (N + 1)
-        self.atom_indices = np.arange(0, N+2, 1)
+        self.atoms_spacing = (Lz - padding) / (N + 1)
 
-        self.atom_positions[:, varied_idx] = self.atom_indices * self.atoms_spacing
+        self.Rz = np.zeros(N_padded)
+        self.Rz[1:-1] = self.atom_indices[1:-1] * self.atoms_spacing
+        self.Rz[-1] = Lz
 
         self.u = np.zeros((N+2, 3))
         self.u[1:-1, :] = _random_vector_on_unit_sphere(rng, N)
+
+    def atom_positions(self):
+        Rxy = np.tile(self.Rxy[None, :],(len(self.Rz), 1))
+        Rz = self.Rz[:, None]
+        return np.hstack([Rxy, Rz])
 
     def _process_array_data(self, data, data_len) -> np.ndarray:
 
@@ -151,7 +158,7 @@ class LinearPhononChain(BasePhonon):
             return np.asarray(data)
         
         elif isinstance(data, list):
-            self._process_array_data(np.asarray(data), data_len)
+            return self._process_array_data(np.asarray(data), data_len)
 
         else:
             raise Exception
