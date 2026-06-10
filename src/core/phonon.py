@@ -35,13 +35,15 @@ import numpy as np
 
 from scipy.sparse.linalg import LinearOperator
 
-def _random_vector_on_unit_sphere(rng, N):
+def _random_vector_on_unit_sphere(rng, N, size = 3, pad_to = 3):
 
     random_vec = []
 
+    assert size >= 2
+
     while len(random_vec) < N:
 
-        test = rng.normal(size = 3)
+        test = rng.normal(size = size)
 
         norm = np.linalg.norm(test)
 
@@ -50,7 +52,11 @@ def _random_vector_on_unit_sphere(rng, N):
 
         random_vec.append(test / norm)
 
-    return np.vstack(random_vec)
+    random_vec = np.vstack(random_vec)
+    if pad_to > size:
+        random_vec = np.pad(random_vec,((0,0), (0,pad_to - size)), 'constant', constant_values=0)
+
+    return random_vec
 
 def _sampling_spring_constants_from_gamma(rng, alpha, theta, n_bonds):
 
@@ -99,6 +105,7 @@ class LinearPhononChain(BasePhonon):
         spring_constants,
         masses,
         random_seed,
+        xy_dipole = True,
         padding = 0,
         xy_position = None,
         pinning = 0.0
@@ -140,7 +147,11 @@ class LinearPhononChain(BasePhonon):
         self.Rz[-1] = Lz
 
         self.u = np.zeros((N+2, 3))
-        self.u[1:-1, :] = _random_vector_on_unit_sphere(rng, N)
+        
+        if xy_dipole:
+            self.u[1:-1, :] = _random_vector_on_unit_sphere(rng, N, size = 2, pad_to = 3)
+        else:
+            self.u[1:-1, :] = _random_vector_on_unit_sphere(rng, N, size = 3, pad_to = 3)
 
     def atom_positions(self):
         Rxy = np.tile(self.Rxy[None, :],(len(self.Rz), 1))
