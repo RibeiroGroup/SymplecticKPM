@@ -1,14 +1,10 @@
+import inspect
+
 import numpy as np
 
 from scipy.sparse.linalg import LinearOperator, aslinearoperator
 
-try:
-    from core import constant as CONST
-    from core.interaction import Interaction
-except ImportError:  # pragma: no cover - allows direct execution from src/core
-    import constant as CONST
-    from interaction import Interaction
-
+from core import constant as CONST
 
 def _as_real_matrix(matrix, name):
     # convert matrix to real matrix
@@ -38,9 +34,10 @@ def _as_hessian_matrix(system, name, dtype):
 def _as_hessian_operator(system, name, dtype):
     if hasattr(system, "get_hessian"):
         try:
-            return system.get_hessian(form="operator", dtype=dtype)
+            operator = system.get_hessian(form="operator", dtype=dtype)
         except TypeError:
-            return system.get_hessian(form="operator")
+            operator = system.get_hessian(form="operator")
+        return operator if isinstance(operator, LinearOperator) else aslinearoperator(operator)
 
     return aslinearoperator(_as_hessian_matrix(system, name, dtype))
 
@@ -74,56 +71,34 @@ def _physical_atom_data(phonon):
         "or N+2 atoms with one FFT padding atom at each end"
     )
 
+def get_interaction_matrices(
+        matter, 
+        field,
+        coupling_strength : float,
+        exclude_edges = True,
+        dtype = np.complex128,
+        ):
 
-def generate_hessian_matrix(phonon, field, coupling_strength, dtype=np.float64):
-    """
-    Build the dense pseudo-Hessian in [q_phonon, q_photon, p_phonon, p_photon]
-    ordering. Padded endpoint atoms, when present, are excluded from the
-    physical coupling blocks.
-    """
-    N_phonon = len(phonon)
-    N_photon = _n_photon(field)
-    N = N_phonon + N_photon
+    g = coupling_strength
 
-    phonon_hessian = _as_hessian_matrix(phonon, "phonon", dtype)
-    field_hessian = _as_hessian_matrix(field, "field", dtype)
+    if exclude_edges:
+        R, u, _, _ = _physical_atom_data(matter)
+    else:
+        R = np.asarray(matter.atom_positions())
+        u = np.asarray(matter.u)
 
-    if phonon_hessian.shape != (2 * N_phonon, 2 * N_phonon):
-        raise ValueError("phonon Hessian has an unexpected shape")
-    if field_hessian.shape != (2 * N_photon, 2 * N_photon):
-        raise ValueError("field Hessian has an unexpected shape")
+    fTE, fTM = field.eval_mode_function(R)
+    q_fTE = np.einsum('kni,ni->kn', fTE, u)
+    q_fTM = np.einsum('kni,ni->kn', fTM, u)
+    q_f = np.vstack([q_fTE, q_fTM])
 
-    I_q_phi, I_q_pi = Interaction(
-        matter=phonon,
-        field=field,
-        coupling_strength=coupling_strength,
-        exclude_edges=True,
-        dtype=dtype,
-    ).get_matrices()
+    wk = np.tile(field.k * CONST.c, 2)[:,None]
 
-    if I_q_phi.shape != (N_photon, N_phonon):
-        raise ValueError("I_q_phi has an unexpected shape")
-    if I_q_pi.shape != (N_photon, N_phonon):
-        raise ValueError("I_q_pi has an unexpected shape")
+    I_q_phi = np.imag(q_f) * wk * g
 
-    hessian = np.zeros((2 * N, 2 * N), dtype=dtype)
-    q_phonon = slice(0, N_phonon)
-    q_photon = slice(N_phonon, N)
-    p_phonon = slice(N, N + N_phonon)
-    p_photon = slice(N + N_phonon, 2 * N)
+    I_q_pi = np.real(q_f) * g
 
-    hessian[q_phonon, q_phonon] = phonon_hessian[:N_phonon, :N_phonon]
-    hessian[p_phonon, p_phonon] = phonon_hessian[N_phonon:, N_phonon:]
-    hessian[q_photon, q_photon] = field_hessian[:N_photon, :N_photon]
-    hessian[p_photon, p_photon] = field_hessian[N_photon:, N_photon:]
-
-    hessian[q_phonon, q_photon] = I_q_phi.T
-    hessian[q_photon, q_phonon] = I_q_phi
-    hessian[q_phonon, p_photon] = I_q_pi.T
-    hessian[p_photon, q_phonon] = I_q_pi
-
-    return hessian
-
+    return I_q_phi.astype(dtype, copy=False), I_q_pi.astype(dtype, copy=False)
 
 class BaseHessian(LinearOperator):
     def __init__(self, phonon, field, coupling_strength, dtype=np.complex128):
@@ -234,13 +209,13 @@ class HessianDenseCoupling(BaseHessian):
     def __init__(self, phonon, field, coupling_strength, dtype=np.complex128):
         super().__init__(phonon, field, coupling_strength, dtype=dtype)
 
-        self.I_q_phi, self.I_q_pi = Interaction(
+        self.I_q_phi, self.I_q_pi = get_interaction_matrices(
             matter=phonon,
             field=field,
             coupling_strength=coupling_strength,
             exclude_edges=True,
             dtype=dtype,
-        ).get_matrices()
+        )
 
         if self.I_q_phi.shape != (self.N_photon, self.N_phonon):
             raise ValueError("I_q_phi has an unexpected shape")
@@ -283,6 +258,8 @@ class HessianFFTCoupling(BaseHessian):
         self.U = np.asarray(u_padded)
         self._has_padding = len(R_padded) == len(R) + 2
         self.sum_method = sum_method
+        self._fft_sum_cache = {}
+        self._fft_sum_transpose_cache = {}
 
         super().__init__(phonon, field, coupling_strength, dtype=dtype)
 
@@ -298,55 +275,85 @@ class HessianFFTCoupling(BaseHessian):
             return values[1:-1, :]
         return values
 
+    @staticmethod
+    def _cache_keyword(helper):
+        parameters = inspect.signature(helper).parameters
+        if "precomputed_block" in parameters:
+            return "precomputed_block"
+        if "precomputed_data" in parameters:
+            return "precomputed_data"
+        return None
+
+    def _call_field_helper(self, helper, vector, block, cache):
+        kwargs = {"block": block, "method": self.sum_method}
+        cache_keyword = self._cache_keyword(helper)
+        if cache is not None and cache_keyword is not None:
+            kwargs[cache_keyword] = cache
+
+        values, cache = helper(
+            self.Rxy,
+            self.Rz,
+            self.U,
+            vector,
+            **kwargs,
+        )
+        return values, cache
+
+    def _call_projected_field_helper(self, helper, vector, block, cache, projection):
+        if np.iscomplexobj(vector):
+            nvecs = vector.shape[1]
+            values, cache = self._call_field_helper(
+                helper,
+                np.hstack([vector.real, vector.imag]),
+                block,
+                cache,
+            )
+            return (
+                projection(values[:, :nvecs])
+                + 1j * projection(values[:, nvecs:]),
+                cache,
+            )
+
+        values, cache = self._call_field_helper(helper, vector, block, cache)
+        return projection(values), cache
+
     def _phonon_to_photon(self, q_phonon):
         q_padded = self._pad_phonon_batch(q_phonon)
-        q_rows = []
-        p_rows = []
 
-        for col in range(q_padded.shape[1]):
-            phi = self.field._fft_sum_transpose(
-                self.Rxy,
-                self.Rz,
-                self.U,
-                q_padded[:, col],
-                block="phi",
-                method=self.sum_method,
-            )
-            pi = self.field._fft_sum_transpose(
-                self.Rxy,
-                self.Rz,
-                self.U,
-                q_padded[:, col],
-                block="pi",
-                method=self.sum_method,
-            )
-            q_rows.append(self.g * np.imag(phi))
-            p_rows.append(self.g * np.real(pi))
+        phi, self._fft_sum_transpose_cache["phi"] = self._call_projected_field_helper(
+            self.field._fft_sum_transpose,
+            q_padded,
+            "phi",
+            self._fft_sum_transpose_cache.get("phi"),
+            np.imag,
+        )
+        pi, self._fft_sum_transpose_cache["pi"] = self._call_projected_field_helper(
+            self.field._fft_sum_transpose,
+            q_padded,
+            "pi",
+            self._fft_sum_transpose_cache.get("pi"),
+            np.real,
+        )
 
-        return np.column_stack(q_rows), np.column_stack(p_rows)
+        return self.g * phi, self.g * pi
 
     def _photon_to_phonon(self, q_photon, p_photon):
-        rows = []
-        for col in range(q_photon.shape[1]):
-            phi = self.field._fft_sum(
-                self.Rxy,
-                self.Rz,
-                self.U,
-                q_photon[:, col],
-                block="phi",
-                method=self.sum_method,
-            )
-            pi = self.field._fft_sum(
-                self.Rxy,
-                self.Rz,
-                self.U,
-                p_photon[:, col],
-                block="pi",
-                method=self.sum_method,
-            )
-            rows.append(self.g * (np.imag(phi) + np.real(pi)))
+        phi, self._fft_sum_cache["phi"] = self._call_projected_field_helper(
+            self.field._fft_sum,
+            q_photon,
+            "phi",
+            self._fft_sum_cache.get("phi"),
+            np.imag,
+        )
+        pi, self._fft_sum_cache["pi"] = self._call_projected_field_helper(
+            self.field._fft_sum,
+            p_photon,
+            "pi",
+            self._fft_sum_cache.get("pi"),
+            np.real,
+        )
 
-        return self._unpad_phonon_batch(np.column_stack(rows))
+        return self._unpad_phonon_batch(self.g * (phi + pi))
 
 
 class HessianNUFFTCoupling(HessianFFTCoupling):
@@ -358,3 +365,52 @@ class HessianNUFFTCoupling(HessianFFTCoupling):
             dtype=dtype,
             sum_method="nufft",
         )
+
+def generate_hessian_matrix(phonon, field, coupling_strength, dtype=np.float64):
+    """
+    Build the dense pseudo-Hessian in [q_phonon, q_photon, p_phonon, p_photon]
+    ordering. Padded endpoint atoms, when present, are excluded from the
+    physical coupling blocks.
+    """
+    N_phonon = len(phonon)
+    N_photon = _n_photon(field)
+    N = N_phonon + N_photon
+
+    phonon_hessian = _as_hessian_matrix(phonon, "phonon", dtype)
+    field_hessian = _as_hessian_matrix(field, "field", dtype)
+
+    if phonon_hessian.shape != (2 * N_phonon, 2 * N_phonon):
+        raise ValueError("phonon Hessian has an unexpected shape")
+    if field_hessian.shape != (2 * N_photon, 2 * N_photon):
+        raise ValueError("field Hessian has an unexpected shape")
+
+    I_q_phi, I_q_pi = get_interaction_matrices(
+        matter=phonon,
+        field=field,
+        coupling_strength=coupling_strength,
+        exclude_edges=True,
+        dtype=dtype,
+    )
+
+    if I_q_phi.shape != (N_photon, N_phonon):
+        raise ValueError("I_q_phi has an unexpected shape")
+    if I_q_pi.shape != (N_photon, N_phonon):
+        raise ValueError("I_q_pi has an unexpected shape")
+
+    hessian = np.zeros((2 * N, 2 * N), dtype=dtype)
+    q_phonon = slice(0, N_phonon)
+    q_photon = slice(N_phonon, N)
+    p_phonon = slice(N, N + N_phonon)
+    p_photon = slice(N + N_phonon, 2 * N)
+
+    hessian[q_phonon, q_phonon] = phonon_hessian[:N_phonon, :N_phonon]
+    hessian[p_phonon, p_phonon] = phonon_hessian[N_phonon:, N_phonon:]
+    hessian[q_photon, q_photon] = field_hessian[:N_photon, :N_photon]
+    hessian[p_photon, p_photon] = field_hessian[N_photon:, N_photon:]
+
+    hessian[q_phonon, q_photon] = I_q_phi.T
+    hessian[q_photon, q_phonon] = I_q_phi
+    hessian[q_phonon, p_photon] = I_q_pi.T
+    hessian[p_photon, q_phonon] = I_q_pi
+
+    return hessian

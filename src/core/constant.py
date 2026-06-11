@@ -37,6 +37,14 @@ def calculate_cavity_Lx(maximum_freq, base_freq, max_nx):
 def convert_freq_to_spring_const(freq_au, mass = 1):
     return mass * freq_au**2
 
+def calculate_rabi_splitting(coupling_strength_au, N, masses):
+
+    coupling_strength = float(coupling_strength_au)
+    mean_mass = float(np.mean(np.asarray(masses, dtype=np.float64)))
+    omega_r = float(coupling_strength * np.sqrt(mean_mass) / np.sqrt(N))
+
+    return omega_r
+
 def convert_mass(array):
     """
     Convert mass in Dalton to a.u.

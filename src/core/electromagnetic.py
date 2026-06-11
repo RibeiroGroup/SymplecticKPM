@@ -21,7 +21,15 @@ class BaseField:
             nufft_nthreads = None
             ):
         """
-        Base class for 
+        Base class for electromagnetic field.
+
+        Parameters:
+        -----------
+        Lx : float
+            Dimension of the Cavity/Waveguide along the x direction. This
+            is usually the standing direction, where the mirrors are placed.
+        Ly : float
+            Dimension of the Cavity/WaveGuide along the y direction.
         """
 
         self.sum_method = self._normalize_sum_method(sum_method)
@@ -322,6 +330,15 @@ class BaseField:
         if method == "fft":
             return self._sum_over_modes_batch_fft(coefficients, z)
         return self._sum_over_modes_batch_nufft(coefficients, z)
+    
+    def _get_block_scale(self, k0, block):
+        if block == 'phi':
+            omega_scale = 137 * k0
+        elif block == 'pi':
+            omega_scale = np.ones_like(k0)
+        else:
+            raise Exception
+        return omega_scale
 
 class WaveGuide(BaseField):
     def __init__(
@@ -410,79 +427,152 @@ class WaveGuide(BaseField):
             axis = 2
             )
 
-    def _fft_sum(self, Rxy, Rz, U, vector, block, method=None):
-        
-        assert isinstance(Rxy, np.ndarray) and Rxy.ndim == 1 and len(Rxy) == 2
-        assert isinstance(Rz, np.ndarray) and Rz.ndim == 1
-        n_samples = len(Rz)
+    def _fft_sum_precompute(self, Rxy, block):
+        Rxy = np.asarray(Rxy, dtype=np.float64)
+        if Rxy.ndim != 1 or len(Rxy) != 2:
+            raise ValueError("Rxy must have shape (2,)")
 
-        assert isinstance(U, np.ndarray) and U.ndim == 2 and U.shape[1] == 3
-        assert U.shape[0] == n_samples
+        n_blocks = len(self.kxy)
+        n_kz = len(self.kz)
+        kx = self.kxy[:, 0, None]
+        ky = self.kxy[:, 1, None]
+        kz = self.kz[None, :]
+        kc = np.sqrt(kx**2 + ky**2)
+        k0 = np.sqrt(kc**2 + kz**2)
+        x = kx * Rxy[0]
+        y = ky * Rxy[1]
 
-        assert isinstance(vector, np.ndarray) and vector.ndim == 1 and len(vector) == len(self.k) * 2
-        vec1 = vector[:len(self.k)]
-        vec2 = vector[len(self.k):]
+        prefactor_te = self._mode_prefactor().reshape(n_blocks, n_kz)
+        prefactor_tm = 2 / self.V
+        omega_scale = self._get_block_scale(k0, block)
 
-        result = np.zeros(n_samples, dtype=complex)
+        factors = np.stack(
+            [
+                -omega_scale * prefactor_te * (ky / kc) * np.cos(x) * np.sin(y),
+                omega_scale * prefactor_te * (kx / kc) * np.sin(x) * np.cos(y),
+                1j
+                * omega_scale
+                * prefactor_tm
+                * (kz / k0)
+                * (kx / kc)
+                * np.cos(x)
+                * np.sin(y),
+                1j
+                * omega_scale
+                * prefactor_tm
+                * (kz / k0)
+                * (ky / kc)
+                * np.sin(x)
+                * np.cos(y),
+                omega_scale * prefactor_tm * (kc / k0) * np.sin(x) * np.sin(y),
+            ],
+            axis=0,
+        )
+
+        return {
+            "block": block,
+            "Rxy": Rxy.copy(),
+            "factors": np.ascontiguousarray(factors),
+        }
+
+    def _check_precomputed_sum_block(self, Rxy, block, precomputed_block):
+        Rxy = np.asarray(Rxy, dtype=np.float64)
+        if Rxy.ndim != 1 or len(Rxy) != 2:
+            raise ValueError("Rxy must have shape (2,)")
+
+        if precomputed_block is None:
+            precomputed_block = self._fft_sum_precompute(Rxy, block)
+        elif precomputed_block.get("block") != block:
+            raise ValueError("precomputed_block was generated for a different block")
+        elif not np.allclose(precomputed_block.get("Rxy"), Rxy):
+            raise ValueError("precomputed_block was generated for a different Rxy")
+
+        factors = precomputed_block["factors"]
+        expected_shape = (5, len(self.kxy), len(self.kz))
+        if factors.shape != expected_shape:
+            raise ValueError("precomputed_block has incompatible factor shape")
+        return precomputed_block
+
+    def _fft_sum(self, Rxy, Rz, U, vector, block, method=None, precomputed_block=None):
+        Rz = np.asarray(Rz, dtype=np.float64)
+        if Rz.ndim != 1:
+            raise ValueError("Rz must be one-dimensional")
+
+        U = np.asarray(U)
+        if U.ndim != 2 or U.shape != (len(Rz), 3):
+            raise ValueError("U must have shape (len(Rz), 3)")
+
+        vector = np.asarray(vector)
+        if vector.ndim != 2 or vector.shape[0] != 2 * len(self.k):
+            raise ValueError("vector must have shape (2 * len(self.k), nvecs)")
+
+        precomputed_block = self._check_precomputed_sum_block(
+            Rxy,
+            block,
+            precomputed_block,
+        )
+
+        vec_te = vector[:len(self.k), :]
+        vec_tm = vector[len(self.k):, :]
+        nvecs = vector.shape[1]
+        n_blocks = len(self.kxy)
         n_kz = len(self.kz)
 
-        for i, kxy in enumerate(self.kxy):
-            start = i * n_kz
-            end = start + n_kz
-            vec1_kz = vec1[start:end]
-            vec2_kz = vec2[start:end]
+        factors = precomputed_block["factors"]
+        vec_te_blocks = vec_te.reshape(n_blocks, n_kz, nvecs)
+        vec_tm_blocks = vec_tm.reshape(n_blocks, n_kz, nvecs)
+        vec_blocks = np.stack(
+            [
+                vec_te_blocks,
+                vec_te_blocks,
+                vec_tm_blocks,
+                vec_tm_blocks,
+                vec_tm_blocks,
+            ],
+            axis=0,
+        )
+        coeffs = np.ascontiguousarray(
+            (factors[:, :, :, None] * vec_blocks).transpose(0, 1, 3, 2)
+        ).reshape(5 * n_blocks * nvecs, n_kz)
 
-            foo = np.prod(np.where(kxy == 0, 1, 2))
-            prefactor_te = np.sqrt(foo / self.V)
-            prefactor_tm = 2 / self.V
+        mode_sums = self._sum_over_modes_batch(
+            coeffs,
+            Rz,
+            method=method,
+        ).reshape(5, n_blocks, nvecs, len(Rz))
 
-            kx = kxy[0]; ky = kxy[1]; kc = np.sqrt(kx**2 + ky**2)
-            k0 = np.sqrt(kc**2 + self.kz**2)
-            kxy_r = kxy * Rxy
+        component_sums = mode_sums.sum(axis=1)
+        result = (
+            U[:, 0, None] * component_sums[0].T
+            + U[:, 1, None] * component_sums[1].T
+            + U[:, 0, None] * component_sums[2].T
+            + U[:, 1, None] * component_sums[3].T
+            + U[:, 2, None] * component_sums[4].T
+        )
 
-            if block == 'phi':
-                omega_scale = 137 * k0
-            elif block == 'pi':
-                omega_scale = np.ones_like(k0)
-            else:
-                raise Exception
+        return result, precomputed_block
 
-            te_xy = prefactor_te * (
-                - U[:,0] * (ky/kc) * np.cos(kxy_r[0]) * np.sin(kxy_r[1])
-                + U[:,1] * (kx/kc) * np.sin(kxy_r[0]) * np.cos(kxy_r[1])
-            )
-            
-            tm_xy_base = prefactor_tm * (
-                U[:,0] * (kx/kc) * np.cos(kxy_r[0]) * np.sin(kxy_r[1])
-                + U[:,1] * (ky/kc) * np.sin(kxy_r[0]) * np.cos(kxy_r[1])
-            )
+    def _nufft_sum(self, Rxy, Rz, U, vector, block, precomputed_block=None):
+        return self._fft_sum(
+            Rxy,
+            Rz,
+            U,
+            vector,
+            block,
+            method="nufft",
+            precomputed_block=precomputed_block,
+        )
 
-            coefficients = [
-                omega_scale * vec1_kz,
-                1j * omega_scale * (self.kz/k0) * vec2_kz,
-            ]
-            multipliers = [te_xy, tm_xy_base]
-            if not (np.isclose(kx, 0) or np.isclose(ky, 0)):
-                tm_z_base = prefactor_tm * (
-                    U[:,2] * np.sin(kxy_r[0]) * np.sin(kxy_r[1])
-                )
-                coefficients.append(omega_scale * (kc/k0) * vec2_kz)
-                multipliers.append(tm_z_base)
-
-            mode_sums = self._sum_over_modes_batch(
-                np.vstack(coefficients),
-                Rz,
-                method=method,
-            )
-            for multiplier, mode_sum in zip(multipliers, mode_sums):
-                result += multiplier * mode_sum
-
-        return result
-
-    def _nufft_sum(self, Rxy, Rz, U, vector, block):
-        return self._fft_sum(Rxy, Rz, U, vector, block, method="nufft")
-
-    def _fft_sum_transpose(self, Rxy, Rz, U, vector, block, method=None):
+    def _fft_sum_transpose(
+            self,
+            Rxy,
+            Rz,
+            U,
+            vector,
+            block,
+            method=None,
+            precomputed_block=None,
+            ):
         """
         Evaluate the atom-to-mode contraction matching Interaction.get_matrices().
 
@@ -490,81 +580,68 @@ class WaveGuide(BaseField):
         g * imag(result) matches I_q_phi @ vector. For block='pi',
         g * real(result) matches I_q_pi @ vector.
         """
-        assert isinstance(Rxy, np.ndarray) and Rxy.ndim == 1 and len(Rxy) == 2
-        assert isinstance(Rz, np.ndarray) and Rz.ndim == 1
-        n_samples = len(Rz)
+        Rz = np.asarray(Rz, dtype=np.float64)
+        if Rz.ndim != 1:
+            raise ValueError("Rz must be one-dimensional")
 
-        assert isinstance(U, np.ndarray) and U.ndim == 2 and U.shape[1] == 3
-        assert U.shape[0] == n_samples
+        U = np.asarray(U)
+        if U.ndim != 2 or U.shape != (len(Rz), 3):
+            raise ValueError("U must have shape (len(Rz), 3)")
 
-        assert isinstance(vector, np.ndarray) and vector.ndim == 1 and len(vector) == n_samples
+        vector = np.asarray(vector)
+        if vector.ndim != 2 or vector.shape[0] != len(Rz):
+            raise ValueError("vector must have shape (len(Rz), nvecs)")
 
-        if block == 'phi':
-            omega_scale = 137 * self.k
-        elif block == 'pi':
-            omega_scale = np.ones_like(self.k)
-        else:
-            raise Exception
+        precomputed_block = self._check_precomputed_sum_block(
+            Rxy,
+            block,
+            precomputed_block,
+        )
 
-        result_te = np.zeros(len(self.k), dtype=complex)
-        result_tm = np.zeros(len(self.k), dtype=complex)
+        nvecs = vector.shape[1]
+        n_blocks = len(self.kxy)
         n_kz = len(self.kz)
+        factors = precomputed_block["factors"]
 
-        for i, kxy in enumerate(self.kxy):
-            start = i * n_kz
-            end = start + n_kz
+        atom_values = np.ascontiguousarray(
+            np.stack(
+                [
+                    vector * U[:, 0, None],
+                    vector * U[:, 1, None],
+                    vector * U[:, 0, None],
+                    vector * U[:, 1, None],
+                    vector * U[:, 2, None],
+                ],
+                axis=0,
+            ).transpose(0, 2, 1)
+        ).reshape(5 * nvecs, len(Rz))
 
-            foo = np.prod(np.where(kxy == 0, 1, 2))
-            prefactor_te = np.sqrt(foo / self.V)
-            prefactor_tm = 2 / self.V
+        atom_sums = self._sum_over_atoms_batch(
+            atom_values,
+            Rz,
+            method=method,
+        ).reshape(5, nvecs, n_kz)
 
-            kx = kxy[0]; ky = kxy[1]; kc = np.sqrt(kx**2 + ky**2)
-            k0 = np.sqrt(kc**2 + self.kz**2)
-            kxy_r = kxy * Rxy
+        result_components = factors[:, :, :, None] * atom_sums[:, None, :, :].transpose(0, 1, 3, 2)
+        result_te = result_components[:2].sum(axis=0)
+        result_tm = result_components[2:].sum(axis=0)
+        result = np.vstack([
+            result_te.reshape(len(self.k), nvecs),
+            result_tm.reshape(len(self.k), nvecs),
+        ])
 
-            te_xy = prefactor_te * (
-                - U[:,0] * (ky/kc) * np.cos(kxy_r[0]) * np.sin(kxy_r[1])
-                + U[:,1] * (kx/kc) * np.sin(kxy_r[0]) * np.cos(kxy_r[1])
-            )
+        return result, precomputed_block
 
-            tm_xy_base = prefactor_tm * (
-                U[:,0] * (kx/kc) * np.cos(kxy_r[0]) * np.sin(kxy_r[1])
-                + U[:,1] * (ky/kc) * np.sin(kxy_r[0]) * np.cos(kxy_r[1])
-            )
-
-            atom_values = [
-                vector * te_xy,
-                vector * tm_xy_base,
-            ]
-            if not (np.isclose(kx, 0) or np.isclose(ky, 0)):
-                tm_z_base = prefactor_tm * (
-                    U[:,2] * np.sin(kxy_r[0]) * np.sin(kxy_r[1])
-                )
-                atom_values.append(vector * tm_z_base)
-
-            atom_sums = self._sum_over_atoms_batch(
-                np.vstack(atom_values),
-                Rz,
-                method=method,
-            )
-            result_te[start:end] = omega_scale[start:end] * atom_sums[0]
-            result_tm[start:end] = (
-                omega_scale[start:end]
-                * (1j * self.kz / k0)
-                * atom_sums[1]
-            )
-
-            if len(atom_sums) == 3:
-                result_tm[start:end] += (
-                    omega_scale[start:end]
-                    * (kc / k0)
-                    * atom_sums[2]
-                )
-
-        return np.hstack([result_te, result_tm])
-
-    def _nufft_sum_transpose(self, Rxy, Rz, U, vector, block):
-        return self._fft_sum_transpose(Rxy, Rz, U, vector, block, method="nufft")
+    def _nufft_sum_transpose(self, Rxy, Rz, U, vector, block, precomputed_block=None):
+        return self._fft_sum_transpose(
+            Rxy,
+            Rz,
+            U,
+            vector,
+            block,
+            method="nufft",
+            precomputed_block=precomputed_block,
+        )
 
 
 class FabryPerotCavity(BaseField):
@@ -602,28 +679,6 @@ class FabryPerotCavity(BaseField):
 
         self.kappa = np.sqrt(self.k_vectors[:,1] ** 2 + self.k_vectors[:,2] ** 2)
         self._mode_prefactor_values = np.full(len(self.k), np.sqrt(1 / self.V), dtype=float)
-        self._kxy_block_data = []
-        for kxy in self.kxy:
-            kx = kxy[0]
-            ky = kxy[1]
-            kappa = np.sqrt(ky**2 + self.kz**2)
-            k0 = np.sqrt(kx**2 + kappa**2)
-            kappa_is_zero = np.isclose(kappa, 0.0)
-            kappa_safe = np.where(kappa_is_zero, 1.0, kappa)
-            kappa_unit_y = np.where(kappa_is_zero, 0.0, ky / kappa_safe)
-            kappa_unit_z = np.where(kappa_is_zero, 1.0, self.kz / kappa_safe)
-            self._kxy_block_data.append(
-                {
-                    "kx": kx,
-                    "ky": ky,
-                    "kappa": kappa,
-                    "k0": k0,
-                    "kappa_unit_y": kappa_unit_y,
-                    "kappa_unit_z": kappa_unit_z,
-                    "eta_y": kappa_unit_z,
-                    "eta_z": -kappa_unit_y,
-                }
-            )
 
     def _mode_prefactor(self):
         return self._mode_prefactor_values
@@ -701,155 +756,249 @@ class FabryPerotCavity(BaseField):
 
         return normal_term + parallel_term
 
-    def _fft_sum(self, Rxy, Rz, U, vector, block, method=None):
+    def _fft_sum_precompute(self, Rxy, block):
+        Rxy = np.asarray(Rxy, dtype=np.float64)
+        if Rxy.ndim != 1 or len(Rxy) != 2:
+            raise ValueError("Rxy must have shape (2,)")
 
-        assert isinstance(Rxy, np.ndarray) and Rxy.ndim == 1 and len(Rxy) == 2
-        assert isinstance(Rz, np.ndarray) and Rz.ndim == 1
-        n_samples = len(Rz)
-
-        assert isinstance(U, np.ndarray) and U.ndim == 2 and U.shape[1] == 3
-        assert U.shape[0] == n_samples
-
-        assert isinstance(vector, np.ndarray) and vector.ndim == 1 and len(vector) == len(self.k) * 2
-        vec1 = vector[:len(self.k)]
-        vec2 = vector[len(self.k):]
-
-        result = np.zeros(n_samples, dtype=complex)
         n_kz = len(self.kz)
-        prefactor = self._mode_prefactor()
+        kx = self.kxy[:, 0, None]
+        ky = self.kxy[:, 1, None]
+        kz = self.kz[None, :]
+        kappa = np.sqrt(ky**2 + kz**2)
+        k0 = np.sqrt(kx**2 + kappa**2)
+        kappa_is_zero = np.isclose(kappa, 0.0)
+        kappa_safe = np.where(kappa_is_zero, 1.0, kappa)
+        kappa_unit_y = np.where(kappa_is_zero, 0.0, ky / kappa_safe)
+        kappa_unit_z = np.where(kappa_is_zero, 1.0, kz / kappa_safe)
 
-        for i, block_data in enumerate(self._kxy_block_data):
-            start = i * n_kz
-            end = start + n_kz
-            vec1_kz = vec1[start:end]
-            vec2_kz = vec2[start:end]
+        prefactor = self._mode_prefactor().reshape(len(self.kxy), n_kz)
+        x = kx * Rxy[0]
+        y_phase = np.exp(1j * ky * Rxy[1])
+        mode_base = self._get_block_scale(k0, block) * prefactor * y_phase
 
-            kx = block_data["kx"]
-            ky = block_data["ky"]
-            kappa = block_data["kappa"]
-            k0 = block_data["k0"]
-            x = kx * Rxy[0]
-            y_phase = np.exp(1j * ky * Rxy[1])
+        kx_over_k0 = np.divide(
+            kx,
+            k0,
+            out=np.zeros_like(k0, dtype=float),
+            where=~np.isclose(k0, 0.0),
+        )
+        kappa_over_k0 = np.divide(
+            kappa,
+            k0,
+            out=np.zeros_like(k0, dtype=float),
+            where=~np.isclose(k0, 0.0),
+        )
 
-            if block == 'phi':
-                omega_scale = 137 * k0
-            elif block == 'pi':
-                omega_scale = np.ones_like(k0)
-            else:
-                raise Exception
+        factors = np.stack(
+            [
+                mode_base * np.sin(x) * kappa_unit_z,
+                -mode_base * np.sin(x) * kappa_unit_y,
+                mode_base * kappa_over_k0 * np.cos(x),
+                -1j * mode_base * kx_over_k0 * np.sin(x) * kappa_unit_y,
+                -1j * mode_base * kx_over_k0 * np.sin(x) * kappa_unit_z,
+            ],
+            axis=0,
+        )
 
-            kappa_unit_y = block_data["kappa_unit_y"]
-            kappa_unit_z = block_data["kappa_unit_z"]
-            eta_y = block_data["eta_y"]
-            eta_z = block_data["eta_z"]
-            mode_base = prefactor[start:end] * y_phase
+        return {
+            "block": block,
+            "Rxy": Rxy.copy(),
+            "factors": np.ascontiguousarray(factors),
+        }
 
-            mode_sums = self._sum_over_modes_batch(
-                np.vstack([
-                    omega_scale * vec2_kz * mode_base * (kappa / k0) * np.cos(x),
-                    omega_scale * mode_base * (
-                        vec1_kz * np.sin(x) * eta_y
-                        - 1j * vec2_kz * (kx / k0) * np.sin(x) * kappa_unit_y
-                    ),
-                    omega_scale * mode_base * (
-                        vec1_kz * np.sin(x) * eta_z
-                        - 1j * vec2_kz * (kx / k0) * np.sin(x) * kappa_unit_z
-                    ),
-                ]),
-                Rz,
-                method=method,
+    def _fft_sum(
+            self,
+            Rxy,
+            Rz,
+            U,
+            vector,
+            block,
+            method=None,
+            precomputed_data=None
+            ):
+        Rz = np.asarray(Rz, dtype=np.float64)
+        if Rz.ndim != 1:
+            raise ValueError("Rz must be one-dimensional")
+
+        U = np.asarray(U)
+        if U.ndim != 2 or U.shape != (len(Rz), 3):
+            raise ValueError("U must have shape (len(Rz), 3)")
+
+        vector = np.asarray(vector)
+        if vector.ndim != 2 or vector.shape[0] != 2 * len(self.k):
+            raise ValueError(
+                "vector must have shape (2 * len(self.k), nvecs)"
             )
 
-            result += U[:,0] * mode_sums[0]
-            result += U[:,1] * mode_sums[1]
-            result += U[:,2] * mode_sums[2]
+        Rxy = np.asarray(Rxy, dtype=np.float64)
+        if Rxy.ndim != 1 or len(Rxy) != 2:
+            raise ValueError("Rxy must have shape (2,)")
 
-        return result
+        if precomputed_data is None:
+            precomputed_data = self._fft_sum_precompute(Rxy, block)
+        elif precomputed_data.get("block") != block:
+            raise ValueError("precomputed_data was generated for a different block")
+        elif not np.allclose(precomputed_data.get("Rxy"), Rxy):
+            raise ValueError("precomputed_data was generated for a different Rxy")
 
-    def _nufft_sum(self, Rxy, Rz, U, vector, block):
-        return self._fft_sum(Rxy, Rz, U, vector, block, method="nufft")
+        vec_te = vector[:len(self.k), :]
+        vec_tm = vector[len(self.k):, :]
+        nvecs = vector.shape[1]
+        n_blocks = len(self.kxy)
+        n_kz = len(self.kz)
 
-    def _fft_sum_transpose(self, Rxy, Rz, U, vector, block, method=None):
+        factors = precomputed_data["factors"]
+        if factors.shape != (5, n_blocks, n_kz):
+            raise ValueError("precomputed_data has incompatible factor shape")
+
+        vec_te_blocks = vec_te.reshape(n_blocks, n_kz, nvecs)
+        vec_tm_blocks = vec_tm.reshape(n_blocks, n_kz, nvecs)
+        vec_blocks = np.stack(
+            [
+                vec_te_blocks,
+                vec_te_blocks,
+                vec_tm_blocks,
+                vec_tm_blocks,
+                vec_tm_blocks,
+            ],
+            axis=0,
+        )
+        coeffs = np.ascontiguousarray(
+            (factors[:, :, :, None] * vec_blocks).transpose(0, 1, 3, 2)
+        ).reshape(5 * n_blocks * nvecs, n_kz)
+
+        mode_sums = self._sum_over_modes_batch(
+            coeffs,
+            Rz,
+            method=method,
+        ).reshape(5, n_blocks, nvecs, len(Rz))
+
+        component_sums = mode_sums.sum(axis=1)
+        result = (
+            U[:, 1, None] * component_sums[0].T
+            + U[:, 2, None] * component_sums[1].T
+            + U[:, 0, None] * component_sums[2].T
+            + U[:, 1, None] * component_sums[3].T
+            + U[:, 2, None] * component_sums[4].T
+        )
+
+        return result, precomputed_data
+
+    def _nufft_sum(
+            self,
+            Rxy,
+            Rz,
+            U,
+            vector,
+            block,
+            precomputed_data=None,
+            ):
+        return self._fft_sum(
+            Rxy,
+            Rz,
+            U,
+            vector,
+            block,
+            method="nufft",
+            precomputed_data=precomputed_data,
+        )
+
+    def _fft_sum_transpose(
+            self,
+            Rxy,
+            Rz,
+            U,
+            vector,
+            block,
+            method=None,
+            precomputed_data=None,
+            ):
         """
         Evaluate the atom-to-mode contraction matching Interaction.get_matrices().
         """
-        assert isinstance(Rxy, np.ndarray) and Rxy.ndim == 1 and len(Rxy) == 2
-        assert isinstance(Rz, np.ndarray) and Rz.ndim == 1
-        n_samples = len(Rz)
+        Rz = np.asarray(Rz, dtype=np.float64)
+        if Rz.ndim != 1:
+            raise ValueError("Rz must be one-dimensional")
 
-        assert isinstance(U, np.ndarray) and U.ndim == 2 and U.shape[1] == 3
-        assert U.shape[0] == n_samples
+        U = np.asarray(U)
+        if U.ndim != 2 or U.shape != (len(Rz), 3):
+            raise ValueError("U must have shape (len(Rz), 3)")
 
-        assert isinstance(vector, np.ndarray) and vector.ndim == 1 and len(vector) == n_samples
+        vector = np.asarray(vector)
+        if vector.ndim != 2 or vector.shape[0] != len(Rz):
+            raise ValueError(
+                "vector must have shape (len(Rz), nvecs)"
+            )
 
-        if block == 'phi':
-            omega_scale = 137 * self.k
-        elif block == 'pi':
-            omega_scale = np.ones_like(self.k)
-        else:
-            raise Exception
+        Rxy = np.asarray(Rxy, dtype=np.float64)
+        if Rxy.ndim != 1 or len(Rxy) != 2:
+            raise ValueError("Rxy must have shape (2,)")
 
-        result_te = np.zeros(len(self.k), dtype=complex)
-        result_tm = np.zeros(len(self.k), dtype=complex)
+        if precomputed_data is None:
+            precomputed_data = self._fft_sum_precompute(Rxy, block)
+        elif precomputed_data.get("block") != block:
+            raise ValueError("precomputed_data was generated for a different block")
+        elif not np.allclose(precomputed_data.get("Rxy"), Rxy):
+            raise ValueError("precomputed_data was generated for a different Rxy")
+
+        nvecs = vector.shape[1]
+        n_blocks = len(self.kxy)
         n_kz = len(self.kz)
-        prefactor = self._mode_prefactor()
 
-        for i, block_data in enumerate(self._kxy_block_data):
-            start = i * n_kz
-            end = start + n_kz
+        factors = precomputed_data["factors"]
+        if factors.shape != (5, n_blocks, n_kz):
+            raise ValueError("precomputed_data has incompatible factor shape")
 
-            kx = block_data["kx"]
-            ky = block_data["ky"]
-            kappa = block_data["kappa"]
-            k0 = block_data["k0"]
-            x = kx * Rxy[0]
-            y_phase = np.exp(1j * ky * Rxy[1])
+        atom_values = np.ascontiguousarray(
+            np.stack(
+                [
+                    vector * U[:, 0, None],
+                    vector * U[:, 1, None],
+                    vector * U[:, 2, None],
+                ],
+                axis=0,
+            ).transpose(0, 2, 1)
+        ).reshape(3 * nvecs, len(Rz))
 
-            kappa_unit_y = block_data["kappa_unit_y"]
-            kappa_unit_z = block_data["kappa_unit_z"]
-            eta_y = block_data["eta_y"]
-            eta_z = block_data["eta_z"]
-            mode_base = prefactor[start:end] * y_phase
-            atom_sums = self._sum_over_atoms_batch(
-                np.vstack([
-                    vector * U[:,0],
-                    vector * U[:,1],
-                    vector * U[:,2],
-                ]),
-                Rz,
-                method=method,
-            )
-            sum_u0, sum_u1, sum_u2 = atom_sums
+        atom_sums = self._sum_over_atoms_batch(
+            atom_values,
+            Rz,
+            method=method,
+        ).reshape(3, nvecs, n_kz)
+        sum_u0, sum_u1, sum_u2 = atom_sums
 
-            result_te[start:end] = (
-                omega_scale[start:end]
-                * mode_base
-                * np.sin(x)
-                * (
-                    eta_y * sum_u1
-                    + eta_z * sum_u2
-                )
-            )
+        result_te = (
+            factors[0, :, :, None] * sum_u1.T[None, :, :]
+            + factors[1, :, :, None] * sum_u2.T[None, :, :]
+        )
+        result_tm = (
+            factors[2, :, :, None] * sum_u0.T[None, :, :]
+            + factors[3, :, :, None] * sum_u1.T[None, :, :]
+            + factors[4, :, :, None] * sum_u2.T[None, :, :]
+        )
+        result = np.vstack([
+            result_te.reshape(len(self.k), nvecs),
+            result_tm.reshape(len(self.k), nvecs),
+        ])
+        
+        return result, precomputed_data
 
-            result_tm[start:end] = (
-                omega_scale[start:end]
-                * mode_base
-                * (
-                    (kappa / k0)
-                    * np.cos(x)
-                    * sum_u0
-                    - 1j
-                    * (kx / k0)
-                    * np.sin(x)
-                    * (
-                        kappa_unit_y
-                        * sum_u1
-                        + kappa_unit_z * sum_u2
-                    )
-                )
-            )
-
-        return np.hstack([result_te, result_tm])
-
-    def _nufft_sum_transpose(self, Rxy, Rz, U, vector, block):
-        return self._fft_sum_transpose(Rxy, Rz, U, vector, block, method="nufft")
+    def _nufft_sum_transpose(
+            self,
+            Rxy,
+            Rz,
+            U,
+            vector,
+            block,
+            precomputed_data=None,
+            ):
+        return self._fft_sum_transpose(
+            Rxy,
+            Rz,
+            U,
+            vector,
+            block,
+            method="nufft",
+            precomputed_data=precomputed_data,
+        )

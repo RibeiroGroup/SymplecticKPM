@@ -586,7 +586,8 @@ class LanczosHKPM(BaseHKPM):
             lanczos_deg = 100,
             lanczos_tol = 1e-5,
             pad=1.1, 
-            power_iteration_param={ "max_iter": 1000,"tol": 1e-5 }
+            power_iteration_param={ "max_iter": 1000,"tol": 1e-5 },
+            skip_pd_check = False
             ):
         
         super().__init__(
@@ -601,12 +602,13 @@ class LanczosHKPM(BaseHKPM):
 
         self.K = hessian
 
-        smallest_eig = eigsh(hessian, which = 'SA', k = 1, return_eigenvectors=False)[0]
+        if not skip_pd_check:
+            smallest_eig = eigsh(hessian, which = 'SA', k = 1, return_eigenvectors=False)[0]
 
-        try: 
-            assert smallest_eig > 0
-        except AssertionError:
-            raise Exception("Smallest eigenvalues is non-positive. The provided Hessian is not positive-definite!")
+            try: 
+                assert smallest_eig > 0
+            except AssertionError:
+                raise Exception("Smallest eigenvalues is non-positive. The provided Hessian is not positive-definite!")
 
         self.rootK = LanczosApproxSqrtMatrix(
             operator = hessian,
