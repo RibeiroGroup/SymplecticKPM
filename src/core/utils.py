@@ -1,8 +1,55 @@
 import re
 import math
-from tqdm import tqdm
+
+try:
+    from tqdm import tqdm
+except ImportError:
+    def tqdm(iterable, *args, **kwargs):
+        return iterable
 
 import numpy as np
+
+def symplectic_power_iteration(
+        K, 
+        J, 
+        max_iter = 100, 
+        tol = 1e-5,
+        dtype = np.complex64
+        ):
+    """
+    Power iteration for the largest symplectic eigenvalue.
+
+    Args:
+    + K (np.ndarray or LinearOperator):
+    + J (LinearOperator): 
+    + max_iteration (int): number of maximum iteration
+    + tol (float)
+    """
+
+    K_shape = K.shape[0]
+
+    b_curr = np.random.normal(size = K_shape)
+    b_curr = np.asarray(b_curr, dtype = dtype)
+
+    lamb_prev = np.inf
+
+    for _ in range(max_iter):
+        Ab = - J @ (K @ (J @ (K @ b_curr)))
+        norm = np.linalg.norm(Ab)
+        if np.isclose(norm, 0.0):
+            raise ValueError("power iteration encountered a zero-norm vector.")
+
+        b_next = Ab / norm
+        lamb_sq = np.real_if_close(b_next.T @ Ab / np.linalg.norm(b_next))
+        lamb = np.sqrt(lamb_sq)
+
+        if abs(lamb - lamb_prev) <= tol:
+            return float(lamb)
+
+        b_curr = b_next
+        lamb_prev = lamb
+
+    return float(lamb_prev)
 
 def power_iteration(operator, vec, max_iter = 1000, tol = 1e-10):
     """

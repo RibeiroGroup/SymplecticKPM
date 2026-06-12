@@ -71,6 +71,52 @@ def _physical_atom_data(phonon):
         "or N+2 atoms with one FFT padding atom at each end"
     )
 
+
+def _fft_atom_grid_data(phonon):
+    R, u, R_padded, u_padded = _physical_atom_data(phonon)
+
+    if R_padded.shape[0] == R.shape[0] + 2:
+        return (
+            np.asarray(R_padded[0, :2], dtype=np.float64),
+            np.asarray(R_padded[:, 2], dtype=np.float64),
+            np.asarray(u_padded),
+            True,
+        )
+
+    if hasattr(phonon, "N_bundle") and hasattr(phonon, "N_chain"):
+        n_bundle = int(phonon.N_bundle)
+        n_chain = int(phonon.N_chain)
+        if R.shape[0] != n_bundle * n_chain or u.shape[0] != n_bundle * n_chain:
+            raise ValueError(
+                "bundle atom_positions() and u must have shape "
+                "(N_bundle * N_chain, ...)"
+            )
+
+        R_grid = R.reshape(n_bundle, n_chain, 3)
+        U_grid = u.reshape(n_bundle, n_chain, 3)
+        Rxy = R_grid[:, 0, :2]
+        Rz = R_grid[0, :, 2]
+
+        if not np.allclose(R_grid[:, :, :2], Rxy[:, None, :]):
+            raise ValueError("bundle chains must have fixed xy coordinates")
+        if not np.allclose(R_grid[:, :, 2], Rz[None, :]):
+            raise ValueError("bundle chains must share the same z grid")
+
+        return (
+            np.asarray(Rxy, dtype=np.float64),
+            np.asarray(Rz, dtype=np.float64),
+            U_grid,
+            False,
+        )
+
+    return (
+        np.asarray(R_padded[0, :2], dtype=np.float64),
+        np.asarray(R_padded[:, 2], dtype=np.float64),
+        np.asarray(u_padded),
+        False,
+    )
+
+
 def get_interaction_matrices(
         matter, 
         field,
@@ -252,11 +298,7 @@ class HessianFFTCoupling(BaseHessian):
                 "field must provide FFT coupling helpers: " + ", ".join(missing)
             )
 
-        R, u, R_padded, u_padded = _physical_atom_data(phonon)
-        self.Rxy = np.asarray(R_padded[0, :2], dtype=np.float64)
-        self.Rz = np.asarray(R_padded[:, 2], dtype=np.float64)
-        self.U = np.asarray(u_padded)
-        self._has_padding = len(R_padded) == len(R) + 2
+        self.Rxy, self.Rz, self.U, self._has_padding = _fft_atom_grid_data(phonon)
         self.sum_method = sum_method
         self._fft_sum_cache = {}
         self._fft_sum_transpose_cache = {}

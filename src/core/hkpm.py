@@ -1,6 +1,7 @@
 import sys
 import time
 from pathlib import Path
+from dataclasses import dataclass
 
 try:
     import tqdm
@@ -20,6 +21,7 @@ import numpy as np
 from scipy.sparse.linalg import LinearOperator, eigsh
 
 from core.matrix_func_approx import LanczosApproxSqrtMatrix
+from core.utils import symplectic_power_iteration
 
 def generate_stochastic_probes(
         hessian_shape, 
@@ -36,47 +38,13 @@ def generate_stochastic_probes(
 
     return np.asarray(probes, dtype = dtype)
 
-def symplectic_power_iteration(
-        K, 
-        J, 
-        max_iter = 100, 
-        tol = 1e-5,
-        dtype = np.complex64
-        ):
-    """
-    Power iteration for the largest symplectic eigenvalue.
+@dataclass
+class HkpmResult:
+    runtime : dict
+    moments : np.ndarray
+    projector_names : list
+    Hw_scalar : float 
 
-    Args:
-    + K (np.ndarray or LinearOperator):
-    + J (LinearOperator): 
-    + max_iteration (int): number of maximum iteration
-    + tol (float)
-    """
-
-    K_shape = K.shape[0]
-
-    b_curr = np.random.normal(size = K_shape)
-    b_curr = np.asarray(b_curr, dtype = dtype)
-
-    lamb_prev = np.inf
-
-    for _ in range(max_iter):
-        Ab = - J @ (K @ (J @ (K @ b_curr)))
-        norm = np.linalg.norm(Ab)
-        if np.isclose(norm, 0.0):
-            raise ValueError("power iteration encountered a zero-norm vector.")
-
-        b_next = Ab / norm
-        lamb_sq = np.real_if_close(b_next.T @ Ab / np.linalg.norm(b_next))
-        lamb = np.sqrt(lamb_sq)
-
-        if abs(lamb - lamb_prev) <= tol:
-            return float(lamb)
-
-        b_curr = b_next
-        lamb_prev = lamb
-
-    return float(lamb_prev)
 
 class BaseHKPM:
     """
@@ -90,6 +58,9 @@ class BaseHKPM:
         Symplectic matrix J = [0 & 1 // -1 & 0]
     projector: scipy.sparse.linalg.LinearOperator
         Projection matrix for photon or phonon
+    projector_names : list of string
+        Name of the projection. Serve as book keeping only. 
+        Have no impact on the performance.
     dtype : 
         data type
     pad : float
@@ -117,9 +88,9 @@ class BaseHKPM:
             hessian : np.ndarray | LinearOperator,
             symplecticJ : LinearOperator,
             projector : LinearOperator | list,
+            projector_names : list | str | None = None,
             pad : float = 1.1,
             power_iteration_param : dict = {"max_iter" : 1000, "tol" : 1e-5},
-            projector_notes = None,
             dtype = np.complex64,
             ):
         
@@ -141,15 +112,32 @@ class BaseHKPM:
 
             if len(projector) == 1:
                 projector = projector[0]
+                if isinstance(projector_names, list):
+                    projector_names = projector_names[0]
+            elif projector_names is not None:
+                if not isinstance(projector_names, list):
+                    raise ValueError(
+                        "projector_names must be a list if multiple projectors are provided"
+                    )
+                if len(projector_names) != self.num_projectors:
+                    raise ValueError(
+                        "projector_names must have the same length as projector"
+                    )
 
         elif isinstance(projector, LinearOperator):
             assert projector.shape == (self.hessian_shape, self.hessian_shape)
             self.num_projectors = 1
+            if isinstance(projector_names, list):
+                if len(projector_names) != 1:
+                    raise ValueError(
+                        "projector_names must be a string or a one-element list for one projector"
+                    )
+                projector_names = projector_names[0]
         else:
             raise Exception("Expected projector to be either LinearOperator or list.")
                 
         self.Pi = projector
-        self.projector_notes = projector_notes
+        self.projector_names = projector_names
 
         self.pad = pad
         
@@ -356,9 +344,20 @@ class BaseHKPM:
         if scheme == 1:
             if isinstance(self.Pi, list):
                 raise Exception("Please use scheme 2 for multiple projector.")
-            return self._compute_moment_scheme_1(M, nvecs, seed)
+            moments, runtime = self._compute_moment_scheme_1(M, nvecs, seed)
         elif scheme == 2:
-            return self._compute_moment_scheme_2(M, nvecs, seed)
+            moments, runtime = self._compute_moment_scheme_2(M, nvecs, seed)
+        else:
+            raise ValueError("scheme must be either 1 or 2")
+
+        result = HkpmResult(
+            moments=moments,
+            runtime=runtime,
+            projector_names=self.projector_names,
+            Hw_scalar=self.Hw_scalar
+        )
+
+        return result
 
 class NaiveHKPM(BaseHKPM):
     r"""
@@ -451,6 +450,7 @@ class NaiveHKPM(BaseHKPM):
             hessian,
             symplecticJ,
             projector,
+            projector_names,
             rootK = 'cholesky',
             pad = 1.1,
             power_iteration_param = {"max_iter" : 1000, "tol" : 1e-5}
@@ -460,6 +460,7 @@ class NaiveHKPM(BaseHKPM):
             hessian = hessian, 
             symplecticJ = symplecticJ, 
             projector = projector,
+            projector_names = projector_names,
             pad = pad,
             power_iteration_param = power_iteration_param
             )
@@ -582,7 +583,8 @@ class LanczosHKPM(BaseHKPM):
             self, 
             hessian, 
             symplecticJ, 
-            projector, 
+            projector,
+            projector_names,
             lanczos_deg = 100,
             lanczos_tol = 1e-5,
             pad=1.1, 
@@ -594,6 +596,7 @@ class LanczosHKPM(BaseHKPM):
             hessian = hessian, 
             symplecticJ = symplecticJ, 
             projector = projector, 
+            projector_names = projector_names,
             pad = pad, 
             power_iteration_param = power_iteration_param
             )
@@ -641,7 +644,8 @@ class LanczosHKPM(BaseHKPM):
         return (1j * self.Hw_scalar) * (self.K @ (self.J @ X))
 
 def construct_approximator( 
-        kpm : BaseHKPM | dict,
+        kpm_result : BaseHKPM | HkpmResult,
+        projector_selection : int | str = None,
         max_moment = None,
         grid_size = 2000,
         eps_min = 0.000001,
@@ -654,24 +658,52 @@ def construct_approximator(
     Parameters:
     -----------
     """
-    
-    if isinstance(kpm, BaseHKPM):
-        moments = kpm.moments
-        Hw_scalar = kpm.Hw_scalar
-    elif isinstance(kpm, dict):
-        try:
-            moments = kpm['moments']
-            Hw_scalar = kpm['Hw_scalar']
-        except KeyError:
-            raise KeyError(
-                "Expect dict for kpm argument to have keys for 'moments' and 'Hw_scalar'"
-                )
-    else:
-        raise Exception()
 
-    if max_moment is not None:
-        assert isinstance(max_moment, int)
+    moments = kpm_result.moments
+    Hw_scalar = kpm_result.Hw_scalar
+
+    max_moment = moments.shape[0] if max_moment is None else max_moment
+    if not isinstance(max_moment, int):
+        raise TypeError("max_moment must be an integer")
+    if max_moment <= 0:
+        raise ValueError("max_moment must be positive")
+    if max_moment > moments.shape[0]:
+        raise ValueError("max_moment exceeds the number of available moments")
+
+    if moments.ndim == 2:
+        if projector_selection is None:
+            if moments.shape[1] != 1:
+                raise ValueError(
+                    "projector_selection is required when moments contain multiple projectors"
+                )
+            index = 0
+        elif isinstance(projector_selection, str):
+            if kpm_result.projector_names is None:
+                raise ValueError("projector_names are required for string projector_selection")
+            indices = [
+                i for i, selection in enumerate(kpm_result.projector_names) 
+                if selection == projector_selection
+                ]
+            if len(indices) != 1:
+                raise ValueError(
+                    f"Expected exactly one projector named {projector_selection!r}, found {len(indices)}"
+                )
+            index = indices[0]
+        elif isinstance(projector_selection, int):
+            index = projector_selection
+        else:
+            raise ValueError("projector_selection must be None, int, or str")
+
+        moments = moments[:max_moment, index]
+    elif moments.ndim == 1:
+        if projector_selection is not None:
+            raise ValueError("projector_selection is only valid for 2D moment arrays")
         moments = moments[:max_moment]
+    else:
+        raise ValueError("moments must be a 1D or 2D array")
+
+    if len(moments) == 0:
+        raise ValueError("At least one moment is required")
 
     M = len(moments)
 
@@ -705,6 +737,11 @@ def jackson_kernel(M: int) -> np.ndarray:
     """
     
     """
+    if M <= 0:
+        raise ValueError("M must be positive")
+    if M == 1:
+        return np.ones(1)
+
     m = np.arange(M)
     N = M - 1
     g = ((N - m + 1) * np.cos(np.pi * m / (N + 1)) +
