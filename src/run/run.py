@@ -1,0 +1,356 @@
+import pickle
+import time
+import argparse
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT))
+
+import numpy as np
+
+import core.constant as CONST
+
+from core.phonon import BundleLinearPhononChain2D
+from core.electromagnetic import WaveGuide, FabryPerotCavity
+from core.hessian import HessianNUFFTCoupling, HessianDenseCoupling
+from core.hkpm import LanczosHKPM
+
+from core.projector import OperatorProjector
+from core.symplectic import full_williamson, get_photon_content, symplecticJ
+
+
+def parse_args():
+    parser = argparse.ArgumentParser()
+
+    parser.add_argument(
+        '--output', '-O', type = str,
+        default = ''
+    )
+
+    parser.add_argument(
+        '--optic-type', '-o', required = True,
+        choices = ['waveguide', 'cavity']
+    )
+
+    parser.add_argument(
+        '--method', '-m',
+        required = True,
+        choices = ['symplectic', 'lanczos-dense', 'lanczos-fft'],
+        help = ""
+    )
+
+    parser.add_argument(
+        '--N', '-N', type = int, required = True,
+        help = "Number of phonon atoms, which is also the number of photons modes"
+    )
+
+    parser.add_argument(
+        '--N-bundle', '-Nb', type = int, default = 1,
+        help = "Number of phonon atoms, which is also the number of photons modes"
+    )
+
+    parser.add_argument(
+        '--seed', '-s', type = int, required = True
+    )
+
+    parser.add_argument(
+        '--phonon-type', '-t', type = str, required = True, 
+        choices=["dyson", "ordered"]
+    )
+
+    parser.add_argument(
+        '--phonon-freq', '-fm', type = float, default = 500,
+        help = "set the pinning frequency of the Dyson's chain or the frequency of the ordered chain."
+    )
+    
+    parser.add_argument(
+        '--field-freq', '-ff', type = float, default = None
+    )
+
+    parser.add_argument(
+        '--max-field-freq', type = float, default = 5000
+    )
+
+    parser.add_argument(
+        "--dyson-parameters", nargs = 2, type = float, 
+        metavar = ('alpha', 'theta_cm'), default = None,
+    )
+
+    parser.add_argument(
+        "--masses", type = float, default = 1
+    )
+
+    parser.add_argument(
+        "--padding", type = float, default = 100
+    )
+
+    parser.add_argument(
+        "--kpm-moments", type = int, default = 3000
+    )
+
+    parser.add_argument(
+        "--nvecs", type = int, default = 16
+    )
+
+    args = parser.parse_args()
+
+    return args
+
+def _result_keys(args):
+    if args.phonon_type == 'dyson':
+        if args.dyson_parameters is None:
+            raise ValueError("--dyson-parameters is required for --phonon-type dyson")
+        alpha, theta_cm = args.dyson_parameters
+        phonon_parameters = ('dyson', args.phonon_freq, alpha, theta_cm)
+    elif args.phonon_type == 'ordered':
+        phonon_parameters = ("ordered", args.phonon_freq)
+    else: raise Exception
+
+    return phonon_parameters, (args.N, args.N_bundle), args.seed
+
+def _result_dictionary(args, result):
+    phonon_key, system_key, seed_key = _result_keys(args)
+
+    result_dictionary = {
+        phonon_key : {
+            system_key : {seed_key : result}
+        }
+    }
+    return result_dictionary
+
+def _update_existing_result(exist_result, result_dict):
+    for phonon_key, phonon_result in result_dict.items():
+        exist_phonon = exist_result.setdefault(phonon_key, {})
+        for system_key, system_result in phonon_result.items():
+            exist_system = exist_phonon.setdefault(system_key, {})
+            exist_system.update(system_result)
+
+    return exist_result
+
+def _output_path(args):
+    output_name = f"{args.optic_type}-{args.method}.pkl"
+    output = args.output or output_name
+    output_path = Path(output)
+    if output_path.is_dir():
+        output_path = output_path / output_name
+    elif output_path.suffix == "":
+        output_path.mkdir(parents=True, exist_ok=True)
+        output_path = output_path / output_name
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    return output_path
+
+def _write_result(args, result_dict):
+    output_path = _output_path(args)
+
+    if output_path.exists():
+        with output_path.open('rb') as handle:
+            existing_result = pickle.load(handle)
+    else:
+        existing_result = {}
+
+    result = _update_existing_result(existing_result, result_dict)
+
+    with output_path.open('wb') as handle:
+        pickle.dump(result, handle)
+
+    return output_path
+
+def _result_exists(args):
+    output_path = _output_path(args)
+    if not output_path.exists():
+        return False, output_path
+
+    with output_path.open('rb') as handle:
+        existing_result = pickle.load(handle)
+
+    phonon_key, system_key, seed_key = _result_keys(args)
+    exists = (
+        phonon_key in existing_result
+        and system_key in existing_result[phonon_key]
+        and seed_key in existing_result[phonon_key][system_key]
+    )
+
+    return exists, output_path
+
+def _process_field_parameters(args):
+
+    base_frequency = args.phonon_freq if args.field_freq is None else args.field_freq
+    max_frequency = args.max_field_freq
+
+    N = args.N
+
+    Lx = Ly = CONST.calculate_cavity_length(base_frequency)
+    Lz = CONST.calculate_cavity_Lx(max_frequency, base_frequency, N+2)
+
+    kz_array = np.array(
+        [(l * 2 * np.pi / Lz) for l in range(N//2)]
+    )
+
+    kxy = np.array([
+        [np.pi * 1 / Lx, 0]
+        ])
+
+    field_parameters = {
+        'Lx' : Lx, 'Ly' : Ly, 'Lz' : Lz,
+        'kz' : kz_array,
+        'kxy' : kxy,
+        'ignore_V' : True,
+        'sum_method' : 'nufft'
+    }
+
+    return field_parameters
+
+def _process_phonon_parameters(args, Lx, Ly, Lz):
+
+    N = args.N
+
+    kappa = CONST.convert_freq_to_spring_const(
+        CONST.convert_wavenumber(args.phonon_freq), args.masses
+    )
+
+    if args.phonon_type == 'dyson':
+        if args.dyson_parameters is None:
+            raise ValueError("--dyson-parameters is required for --phonon-type dyson")
+
+        alpha, theta_cm = args.dyson_parameters
+
+        theta = CONST.convert_freq_to_spring_const(
+            CONST.convert_wavenumber(theta_cm), 1
+        )
+
+        spring_constants = {"alpha" : alpha, "theta" : theta}
+    
+    elif args.phonon_type == 'ordered':
+
+        spring_constants = 0
+
+    else: raise Exception
+
+    phonon_parameters = {
+        'Lx': Lx,
+        'Ly': Ly,
+        'Lz': Lz,
+        "N" : N,
+        "N_bundle" : args.N_bundle,
+        'bundle_direction' : 'x',
+        "random_seed" : args.seed,
+        "spring_constants" : spring_constants,
+        "masses" : args.masses,
+        "xy_dipole" : True if args.optic_type == 'waveguide' else False,
+        "padding" : args.padding,
+        "pinning" : kappa
+    }
+    return phonon_parameters
+
+def _construct_phonon(phonon_parameters):
+
+    phonon = BundleLinearPhononChain2D(**phonon_parameters)
+
+    return phonon
+
+def _construct_field(field_parameters, optic_type):
+    
+    if optic_type == 'waveguide':
+        field = WaveGuide(**field_parameters)
+    elif optic_type == 'cavity':
+        field = FabryPerotCavity(**field_parameters)
+    else: raise Exception
+
+    return field
+
+def _construct_hessian(method, phonon, field, g):
+    if method == 'lanczos-dense':
+        return HessianDenseCoupling(phonon=phonon, field=field, coupling_strength=g)
+    if method == 'lanczos-fft':
+        return HessianNUFFTCoupling(phonon=phonon, field=field, coupling_strength=g)
+    raise ValueError(f"Unsupported HKPM method: {method}")
+
+def _solve_with_hkpm(args, phonon, field, g):
+
+    H_operator = _construct_hessian(args.method, phonon, field, g)
+
+    photon_projector = OperatorProjector(operator=H_operator, projection = 'photon')
+    phonon_projector = OperatorProjector(operator=H_operator, projection = 'phonon')
+
+    J = symplecticJ(N=H_operator.shape[0],dtype=np.complex128)
+
+    hkpm_params = {
+        'lanczos_deg': 80,
+        'lanczos_tol': 1e-8,
+        'power_iteration_param': {'max_iter': 200, 'tol': 1e-5},
+    }
+
+    lanczos_hkpm = LanczosHKPM(
+        hessian=H_operator,
+        symplecticJ=J,
+        projector=[photon_projector, phonon_projector],
+        projector_names = ['photon', 'phonon'],
+        skip_pd_check=True,
+        **hkpm_params
+    )
+
+    moment_params = {
+        'M': args.kpm_moments,
+        'nvecs': args.nvecs,
+        'seed': args.seed,
+    }
+    kpm_result = lanczos_hkpm.compute_moment(scheme=2, **moment_params)
+
+    return kpm_result
+
+def _solve_with_symplectic(phonon, field, g):
+    H_operator = HessianDenseCoupling(phonon=phonon, field=field, coupling_strength=g)
+    H_dense = np.real_if_close(H_operator @ np.eye(H_operator.shape[0]))
+    H_dense = np.asarray(H_dense, dtype=np.float64)
+
+    start = time.time()
+    D, S = full_williamson(H_dense)
+    runtime = {'diag': time.time() - start}
+
+    N_modes = H_operator.shape[0] // 2
+    omega = np.real(np.diag(D)[:N_modes])
+    q_photon_slice = slice(
+        H_operator.N_phonon,
+        H_operator.N_phonon + H_operator.N_photon,
+    )
+    photon_weight = np.real(get_photon_content(H_dense, S, qf_slice=q_photon_slice))
+
+    return {
+        'omega': omega,
+        'photon_weight': photon_weight,
+        'runtime': runtime,
+    }
+
+if __name__ == '__main__':
+    args = parse_args()
+
+    exists, output_path = _result_exists(args)
+    if exists:
+        print(f"Skip existing {args.method} result in {output_path}")
+        sys.exit(0)
+
+    field_params = _process_field_parameters(args)
+    phonon_params = _process_phonon_parameters(
+        args, Lx = field_params['Lx'], Ly = field_params['Ly'], Lz = field_params['Lz']
+        )
+    
+    field = _construct_field(field_params, optic_type=args.optic_type)
+    matter = _construct_phonon(phonon_params)
+
+    g = CONST.calculate_rabi_splitting(
+        CONST.convert_wavenumber(200), 
+        N = args.N, masses = matter.masses
+        )
+
+    if args.method == 'symplectic':
+        result = _solve_with_symplectic(matter, field, g)
+    else:
+        result = _solve_with_hkpm(args, matter, field, g)
+
+    result_dict = _result_dictionary(args, result)
+    output_path = _write_result(args, result_dict)
+    print(f"Wrote {args.method} result to {output_path}")
+
+    

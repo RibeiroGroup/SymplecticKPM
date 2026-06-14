@@ -35,6 +35,25 @@ from scipy.sparse.linalg import LinearOperator
 
 
 class BasePhonon:
+    r"""
+    Base Phonon class.
+
+    Parameters:
+    -----------
+    Lx, Ly, Lz : floats
+        Dimension of the simulation box along the x,y, and z directions.
+    random_seed : int:
+        Random seed.
+
+    Attributes:
+    -----------
+    Lx, Ly, Lz : floats
+        dimensions
+    masses : float
+        Masses of the atoms in the phonon chain.
+    rng : np.random,default_rng
+        Random Number Generators
+    """
     def __init__(self, Lx, Ly, Lz, random_seed):
 
         self.Lx, self.Ly, self.Lz = Lx, Ly, Lz
@@ -43,11 +62,17 @@ class BasePhonon:
         self.rng = np.random.default_rng(seed = random_seed) 
 
     def __len__(self):
+        """
+        Get the number of atoms in the phonon structure.
+        """
         if self.masses is None:
             raise NotImplementedError
         return len(self.masses)
 
     def _process_array_data(self, data, data_len) -> np.ndarray:
+        """
+        Helper function for asserting 
+        """
 
         if isinstance(data, float) or isinstance(data, int):
             assert data >= 0
@@ -113,9 +138,7 @@ class BasePhonon:
 
 class LinearPhononChain(BasePhonon):
     """
-    Class for a Dyson linear disordered phonon chain. The chain will lay along
-    the z-axis, meaning that all atoms will have the same x,y coordinates, and 
-    varied z.
+    Class for a Dyson linear disordered phonon chain along the z direction.
 
     Parameters:
     -----------
@@ -126,9 +149,9 @@ class LinearPhononChain(BasePhonon):
     a : float  
         Spacing between neighboring atoms in the chain. 
     spring_constants : float, np.ndarray or dict
-        Nearest-neighbor spring constants. A float is broadcast to every bond, 
-        an array must have length N - 1, and a dict must provide gamma-distribution 
-        parameters "alpha" and "theta".
+        Nearest-neighbor spring constants. Options:
+        - float: the spring constants are uniformly the provided values
+        - dictionary with ket "alpha" and "theta"
     masses : float or np.ndarray
         Atomic masses. A float is broadcast to all atoms; an array must have length N.
     random_seed : int
@@ -152,12 +175,12 @@ class LinearPhononChain(BasePhonon):
         Lz,
         N, 
         spring_constants,
+        pinning,
         masses,
         random_seed,
         xy_dipole = True,
         padding = 0,
         xy_position = None,
-        pinning = 0.0
     ):
         
         super().__init__(Lx, Ly, Lz, random_seed)
@@ -228,11 +251,11 @@ class BundleLinearPhononChain2D(BasePhonon):
             N_bundle,
             bundle_direction,
             spring_constants,
+            pinning,
             masses,
             random_seed,
             xy_dipole = True,
             padding = 0,
-            pinning = 0.0,
             inter_chain_spring_constants = None,
             ):
         

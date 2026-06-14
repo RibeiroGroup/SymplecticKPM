@@ -43,7 +43,7 @@ class HkpmResult:
     runtime : dict
     moments : np.ndarray
     projector_names : list
-    Hw_scalar : float 
+    Hw_scalar : float | complex
 
 
 class BaseHKPM:
