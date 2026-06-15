@@ -33,6 +33,11 @@ import numpy as np
 
 from scipy.sparse.linalg import LinearOperator
 
+try:
+    from cupyx.scipy.sparse.linalg import LinearOperator as CuPyLinearOperator
+except ImportError:  # pragma: no cover - cupy is optional
+    CuPyLinearOperator = None
+
 
 class BasePhonon:
     r"""
@@ -224,7 +229,7 @@ class LinearPhononChain(BasePhonon):
         Rz = self.Rz[:, None]
         return np.hstack([Rxy, Rz])
 
-    def get_hessian(self, form, dtype = np.complex64):
+    def get_hessian(self, form, dtype = np.complex64, backend = "numpy"):
         if form == 'matrix':
             return generate_hessian_matrix(
                 spring_constants = self.spring_constants,
@@ -237,7 +242,8 @@ class LinearPhononChain(BasePhonon):
                 spring_constants = self.spring_constants,
                 masses = self.masses,
                 pinning = self.pinning,
-                dtype = dtype
+                dtype = dtype,
+                backend = backend,
             )
         raise ValueError(f"Unsupported Hessian form: {form}")
     
@@ -341,7 +347,7 @@ class BundleLinearPhononChain2D(BasePhonon):
     def atom_positions(self):
         return self.R.copy()
 
-    def get_hessian(self, form, dtype = np.complex64):
+    def get_hessian(self, form, dtype = np.complex64, backend = "numpy"):
         if form == 'matrix':
             return generate_bundle_hessian_matrix(
                 intra_chain_spring_constants=self.spring_constants,
@@ -351,12 +357,13 @@ class BundleLinearPhononChain2D(BasePhonon):
                 dtype=dtype,
             )
         elif form == 'operator':
-            return BundleLinearPhononChain2DHessian(
+            return BundlePhononChainHessian(
                 intra_chain_spring_constants=self.spring_constants,
                 inter_chain_spring_constants=self.inter_chains_spring_constants,
                 masses=self.masses,
                 pinning=self.pinning,
                 dtype=dtype,
+                backend=backend,
             )
         raise ValueError(f"Unsupported Hessian form: {form}")
 
@@ -465,34 +472,31 @@ def _add_spring_to_q_block(q_block, index_i, index_j, spring_constant):
 
 class BasePhononHessian(LinearOperator):
     def __init__(self, dtype, shape):
-        super().__init__(dtype, shape)
+        self.xp = np
+        super().__init__(dtype=dtype, shape=shape)
 
-class LinearPhononChainHessian(BasePhononHessian):
-    def __init__(
-            self, 
-            spring_constants : np.ndarray, 
-            pinning : np.ndarray, 
-            masses : np.ndarray,
-            dtype = np.complex64
-            ):
 
-        assert len(pinning) == len(masses) and len(spring_constants) == len(masses) - 1
+class LinearPhononChainHessianMixin:
+    def _init_linear_chain_data(self, spring_constants, pinning, masses):
+        xp = self.xp
+        spring_constants = xp.asarray(spring_constants)
+        pinning = xp.asarray(pinning)
+        masses = xp.asarray(masses)
+
+        if len(pinning) != len(masses) or len(spring_constants) != len(masses) - 1:
+            raise ValueError(
+                "pinning and masses must have the same length, and "
+                "spring_constants must have length len(masses) - 1"
+            )
 
         self.N_half = len(masses)
-
         self.pinning = pinning
         self.masses = masses
         self.spring_constants = spring_constants
-        self.dtype = dtype
 
-        super().__init__(
-            shape = (2 * self.N_half, 2 * self.N_half), 
-            dtype = dtype
-            )
-        
     def _matvec(self, x):
+        x = self.xp.asarray(x)
 
-        x = np.asarray(x)
         input_was_column = x.ndim == 2 and x.shape[1] == 1
         if input_was_column:
             x = x[:, 0]
@@ -511,24 +515,24 @@ class LinearPhononChainHessian(BasePhononHessian):
         if input_was_column:
             return result[:, None]
         return result
-    
+
     def _matmat(self, X):
-        X = np.asarray(X)
+        X = self.xp.asarray(X)
 
         q = X[: self.N_half, :]
         p = X[self.N_half :, :]
 
-        result = np.zeros(X.shape, dtype=self.dtype)
+        result = self.xp.zeros(X.shape, dtype=self.dtype)
         result_q = result[: self.N_half, :]
         result_p = result[self.N_half :, :]
 
         result_q += self.pinning[:, None] * q
-        result_q[:-1, :] += self.spring_constants[:, None] * (q[:-1, :] - q[ 1:, :])
-        result_q[1 :, :] += self.spring_constants[:, None] * (q[ 1:, :] - q[:-1, :])
+        result_q[:-1, :] += self.spring_constants[:, None] * (q[:-1, :] - q[1:, :])
+        result_q[1:, :] += self.spring_constants[:, None] * (q[1:, :] - q[:-1, :])
         result_p += (1.0 / self.masses)[:, None] * p
 
         return result
-    
+
     def _rmatvec(self, x):
         return self._matvec(x)
 
@@ -536,20 +540,85 @@ class LinearPhononChainHessian(BasePhononHessian):
         return self._matmat(X)
 
 
-class BundleLinearPhononChain2DHessian(BasePhononHessian):
+class LinearPhononChainHessianCPU(LinearPhononChainHessianMixin, LinearOperator):
     def __init__(
-            self,
-            intra_chain_spring_constants : np.ndarray,
-            inter_chain_spring_constants : np.ndarray,
-            pinning : np.ndarray,
+            self, 
+            spring_constants : np.ndarray, 
+            pinning : np.ndarray, 
             masses : np.ndarray,
             dtype = np.complex64
             ):
 
-        intra_chain_spring_constants = np.asarray(intra_chain_spring_constants)
-        inter_chain_spring_constants = np.asarray(inter_chain_spring_constants)
-        pinning = np.asarray(pinning)
-        masses = np.asarray(masses)
+        self.xp = np
+        self._init_linear_chain_data(spring_constants, pinning, masses)
+        self.dtype = dtype
+
+        super().__init__(
+            shape = (2 * self.N_half, 2 * self.N_half), 
+            dtype = dtype
+            )
+
+
+class LinearPhononChainHessianGPU(LinearPhononChainHessianMixin, CuPyLinearOperator if CuPyLinearOperator is not None else LinearOperator):
+    def __init__(
+            self,
+            spring_constants : np.ndarray,
+            pinning : np.ndarray,
+            masses : np.ndarray,
+            dtype = np.complex64
+            ):
+        if CuPyLinearOperator is None:
+            raise ImportError("cupy/cupyx is required for LinearPhononChainHessianGPU")
+
+        import cupy as cp
+
+        self.xp = cp
+        self._init_linear_chain_data(spring_constants, pinning, masses)
+        self.dtype = dtype
+
+        super().__init__(
+            shape=(2 * self.N_half, 2 * self.N_half),
+            dtype=dtype,
+        )
+
+
+def LinearPhononChainHessian(
+        spring_constants : np.ndarray,
+        pinning : np.ndarray,
+        masses : np.ndarray,
+        dtype = np.complex64,
+        backend = "numpy",
+        ):
+    if backend == "numpy":
+        return LinearPhononChainHessianCPU(
+            spring_constants=spring_constants,
+            pinning=pinning,
+            masses=masses,
+            dtype=dtype,
+        )
+    if backend == "cupy":
+        return LinearPhononChainHessianGPU(
+            spring_constants=spring_constants,
+            pinning=pinning,
+            masses=masses,
+            dtype=dtype,
+        )
+    raise ValueError("backend must be either 'numpy' or 'cupy'")
+
+
+class BundlePhononChainHessianMixin:
+    def _init_bundle_data(
+            self,
+            intra_chain_spring_constants,
+            inter_chain_spring_constants,
+            pinning,
+            masses,
+            ):
+        xp = self.xp
+        intra_chain_spring_constants = xp.asarray(intra_chain_spring_constants)
+        inter_chain_spring_constants = xp.asarray(inter_chain_spring_constants)
+        pinning = xp.asarray(pinning)
+        masses = xp.asarray(masses)
 
         if intra_chain_spring_constants.ndim != 2:
             raise ValueError("intra_chain_spring_constants must have shape (N_bundle, N - 1)")
@@ -567,26 +636,20 @@ class BundleLinearPhononChain2DHessian(BasePhononHessian):
         self.inter_chain_spring_constants = inter_chain_spring_constants
         self.pinning = pinning.reshape(self.N_bundle, self.N_chain)
         self.masses = masses.reshape(self.N_bundle, self.N_chain)
-        self.dtype = dtype
-
-        super().__init__(
-            shape = (2 * self.N_half, 2 * self.N_half),
-            dtype = dtype
-            )
 
     def _matvec(self, x):
-        x = np.asarray(x)
+        x = self.xp.asarray(x)
         input_was_column = x.ndim == 2 and x.shape[1] == 1
         if input_was_column:
             x = x[:, 0]
         elif x.ndim != 1:
             raise ValueError(
-                "BundleLinearPhononChain2DHessian._matvec expects a one-dimensional "
+                "BundlePhononChainHessian._matvec expects a one-dimensional "
                 f"vector or a single-column vector, got shape {x.shape}."
             )
         if x.shape[0] != self.shape[1]:
             raise ValueError(
-                "BundleLinearPhononChain2DHessian._matvec received a vector with "
+                "BundlePhononChainHessian._matvec received a vector with "
                 f"incompatible length {x.shape[0]}; expected {self.shape[1]}."
             )
 
@@ -600,15 +663,15 @@ class BundleLinearPhononChain2DHessian(BasePhononHessian):
         q_(Chain#1, atom#1)
         q_(Chain#1, atom#2)
         """
-        X = np.asarray(X)
+        X = self.xp.asarray(X)
         if X.ndim != 2:
             raise ValueError(
-                "BundleLinearPhononChain2DHessian._matmat expects a 2D array, "
+                "BundlePhononChainHessian._matmat expects a 2D array, "
                 f"got shape {X.shape}."
             )
         if X.shape[0] != self.shape[1]:
             raise ValueError(
-                "BundleLinearPhononChain2DHessian._matmat received an array with "
+                "BundlePhononChainHessian._matmat received an array with "
                 f"incompatible row count {X.shape[0]}; expected {self.shape[1]}."
             )
 
@@ -628,7 +691,7 @@ class BundleLinearPhononChain2DHessian(BasePhononHessian):
             result_q[:-1, :, :] += inter * (q[:-1, :, :] - q[1:, :, :])
             result_q[1:, :, :] += inter * (q[1:, :, :] - q[:-1, :, :])
 
-        return np.vstack([
+        return self.xp.vstack([
             result_q.reshape(self.N_half, nvecs),
             result_p.reshape(self.N_half, nvecs),
         ]).astype(self.dtype, copy=False)
@@ -638,4 +701,84 @@ class BundleLinearPhononChain2DHessian(BasePhononHessian):
 
     def _rmatmat(self, X):
         return self._matmat(X)
+
+
+class BundlePhononChainHessianCPU(BundlePhononChainHessianMixin, LinearOperator):
+    def __init__(
+            self,
+            intra_chain_spring_constants : np.ndarray,
+            inter_chain_spring_constants : np.ndarray,
+            pinning : np.ndarray,
+            masses : np.ndarray,
+            dtype = np.complex64
+            ):
+        self.xp = np
+        self._init_bundle_data(
+            intra_chain_spring_constants,
+            inter_chain_spring_constants,
+            pinning,
+            masses,
+        )
+        self.dtype = dtype
+
+        super().__init__(
+            shape=(2 * self.N_half, 2 * self.N_half),
+            dtype=dtype,
+        )
+
+
+class BundlePhononChainHessianGPU(BundlePhononChainHessianMixin, CuPyLinearOperator if CuPyLinearOperator is not None else LinearOperator):
+    def __init__(
+            self,
+            intra_chain_spring_constants : np.ndarray,
+            inter_chain_spring_constants : np.ndarray,
+            pinning : np.ndarray,
+            masses : np.ndarray,
+            dtype = np.complex64
+            ):
+        if CuPyLinearOperator is None:
+            raise ImportError("cupy/cupyx is required for BundlePhononChainHessianGPU")
+
+        import cupy as cp
+
+        self.xp = cp
+        self._init_bundle_data(
+            intra_chain_spring_constants,
+            inter_chain_spring_constants,
+            pinning,
+            masses,
+        )
+        self.dtype = dtype
+
+        super().__init__(
+            shape=(2 * self.N_half, 2 * self.N_half),
+            dtype=dtype,
+        )
+
+
+def BundlePhononChainHessian(
+        intra_chain_spring_constants : np.ndarray,
+        inter_chain_spring_constants : np.ndarray,
+        pinning : np.ndarray,
+        masses : np.ndarray,
+        dtype = np.complex64,
+        backend = "numpy",
+        ):
+    if backend == "numpy":
+        return BundlePhononChainHessianCPU(
+            intra_chain_spring_constants=intra_chain_spring_constants,
+            inter_chain_spring_constants=inter_chain_spring_constants,
+            pinning=pinning,
+            masses=masses,
+            dtype=dtype,
+        )
+    if backend == "cupy":
+        return BundlePhononChainHessianGPU(
+            intra_chain_spring_constants=intra_chain_spring_constants,
+            inter_chain_spring_constants=inter_chain_spring_constants,
+            pinning=pinning,
+            masses=masses,
+            dtype=dtype,
+        )
+    raise ValueError("backend must be either 'numpy' or 'cupy'")
     

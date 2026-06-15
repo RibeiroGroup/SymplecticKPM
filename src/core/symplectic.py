@@ -8,8 +8,13 @@ from scipy.linalg import sqrtm, block_diag, polar, schur,\
     inv as invm, eig
 
 from scipy.sparse.linalg import LinearOperator
+try:
+    from cupyx.scipy.sparse.linalg import LinearOperator as CuPyLinearOperator
+except ImportError:
+    CuPyLinearOperator = None
 
-class symplecticJ(LinearOperator):
+
+class symplecticJ_Mixin:
     """
     Operator for apply the symplectic J matrix.
     Not that either N or N_half has to be provided. Not both at the same time.
@@ -19,11 +24,10 @@ class symplecticJ(LinearOperator):
             to the number of positions (or momenta) of a pseudo-Hessian matrix.
         dtype : data type.
     """
-    def __init__(
+    def _init_J(
             self, 
             N = None, 
-            N_half = None, 
-            dtype = np.complex64
+            N_half = None,
             ):
         
         if N is None and N_half is not None:
@@ -35,11 +39,12 @@ class symplecticJ(LinearOperator):
         else:
             raise Exception("Either N or N_half is not None. They can be not be both None or not None.")
         
+        self.N = N
         self.N_half = N_half
-        super().__init__(dtype = dtype, shape = (N, N))
 
     def _matvec(self, x):
-        return_vec = np.hstack(
+        x = self.xp.asarray(x)
+        return_vec = self.xp.hstack(
             [x[self.N_half :], -x[: self.N_half]]
         )
         return return_vec
@@ -48,13 +53,54 @@ class symplecticJ(LinearOperator):
         return -self._matvec(x)
 
     def _matmat(self, X):
-        mat = np.vstack([
+        X = self.xp.asarray(X)
+        mat = self.xp.vstack([
             X[self.N_half : , :], -X[: self.N_half, :]
         ])
         return mat
     
     def _rmatmat(self, X):
         return -self._matmat(X)
+    
+class symplecticJ_CPU(symplecticJ_Mixin, LinearOperator):
+    def __init__(
+            self, 
+            N = None, 
+            N_half = None, 
+            dtype = np.complex64
+            ):
+        
+        self.xp = np
+        
+        self._init_J(N = N, N_half = N_half)
+        super().__init__(dtype = dtype, shape = (self.N, self.N))
+
+
+class symplecticJ_GPU(symplecticJ_Mixin, CuPyLinearOperator if CuPyLinearOperator is not None else LinearOperator):
+    def __init__(
+            self, 
+            N = None, 
+            N_half = None, 
+            dtype = np.complex64
+            ):
+        
+        if CuPyLinearOperator is None:
+            raise ImportError("cupy/cupyx is required for symplecticJ_GPU")
+
+        import cupy as cp
+        self.xp = cp
+        
+        self._init_J(N = N, N_half = N_half)
+        super().__init__(dtype = dtype, shape = (self.N, self.N))
+
+
+def symplecticJ(N = None, N_half = None, backend = 'numpy', dtype = np.complex64):
+    if backend == 'numpy':
+        return symplecticJ_CPU(N, N_half, dtype)
+    elif backend == 'cupy':
+        return symplecticJ_GPU(N,N_half, dtype)
+    else:
+        raise Exception("symplecticJ accept only backend as 'numpy' or 'cupy'!")
 
 def getJH(hessian):
     n = int(hessian.shape[0] / 2)

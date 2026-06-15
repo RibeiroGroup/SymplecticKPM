@@ -41,6 +41,13 @@ def parse_args():
     )
 
     parser.add_argument(
+        '--backend',
+        choices=['numpy', 'cupy'],
+        default='numpy',
+        help="Execution backend for Lanczos HKPM recurrence. GPU support is only for lanczos-fft.",
+    )
+
+    parser.add_argument(
         '--N', '-N', type = int, required = True,
         help = "Number of phonon atoms, which is also the number of photons modes"
     )
@@ -129,7 +136,8 @@ def _update_existing_result(exist_result, result_dict):
     return exist_result
 
 def _output_path(args):
-    output_name = f"{args.optic_type}-{args.method}.pkl"
+    backend_suffix = "-gpu" if args.backend == "cupy" else ""
+    output_name = f"{args.optic_type}-{args.method}{backend_suffix}.pkl"
     output = args.output or output_name
     output_path = Path(output)
     if output_path.is_dir():
@@ -250,7 +258,9 @@ def _construct_phonon(phonon_parameters):
 
     return phonon
 
-def _construct_field(field_parameters, optic_type):
+def _construct_field(field_parameters, optic_type, backend="numpy"):
+    field_parameters = dict(field_parameters)
+    field_parameters["backend"] = backend
     
     if optic_type == 'waveguide':
         field = WaveGuide(**field_parameters)
@@ -260,21 +270,56 @@ def _construct_field(field_parameters, optic_type):
 
     return field
 
-def _construct_hessian(method, phonon, field, g):
+def _construct_hessian(method, phonon, field, g, backend="numpy"):
     if method == 'lanczos-dense':
+        if backend != "numpy":
+            raise ValueError("lanczos-dense is CPU-only; use --backend numpy")
         return HessianDenseCoupling(phonon=phonon, field=field, coupling_strength=g)
     if method == 'lanczos-fft':
-        return HessianNUFFTCoupling(phonon=phonon, field=field, coupling_strength=g)
+        return HessianNUFFTCoupling(
+            phonon=phonon,
+            field=field,
+            coupling_strength=g,
+            backend=backend,
+        )
     raise ValueError(f"Unsupported HKPM method: {method}")
 
-def _solve_with_hkpm(args, phonon, field, g):
+def _as_numpy_hkpm_result(kpm_result):
+    try:
+        import cupy as cp
+    except ImportError:
+        return kpm_result
 
-    H_operator = _construct_hessian(args.method, phonon, field, g)
+    if isinstance(kpm_result.moments, cp.ndarray):
+        kpm_result.moments = cp.asnumpy(kpm_result.moments)
+    return kpm_result
+
+
+def _solve_with_hkpm(args, phonon, field, g, field_gpu=None):
+
+    if args.backend == "cupy" and args.method != "lanczos-fft":
+        raise ValueError("--backend cupy is only supported for --method lanczos-fft")
+
+    H_operator = _construct_hessian(args.method, phonon, field, g, backend="numpy")
 
     photon_projector = OperatorProjector(operator=H_operator, projection = 'photon')
     phonon_projector = OperatorProjector(operator=H_operator, projection = 'phonon')
 
-    J = symplecticJ(N=H_operator.shape[0],dtype=np.complex128)
+    J = symplecticJ(N=H_operator.shape[0], dtype=np.complex128, backend="numpy")
+    H_operator_gpu = None
+    J_gpu = None
+
+    if args.backend == "cupy":
+        if field_gpu is None:
+            raise ValueError("field_gpu is required for --backend cupy")
+        H_operator_gpu = _construct_hessian(
+            args.method,
+            phonon,
+            field_gpu,
+            g,
+            backend="cupy",
+        )
+        J_gpu = symplecticJ(N=H_operator.shape[0], dtype=np.complex128, backend="cupy")
 
     hkpm_params = {
         'lanczos_deg': 80,
@@ -287,6 +332,8 @@ def _solve_with_hkpm(args, phonon, field, g):
         symplecticJ=J,
         projector=[photon_projector, phonon_projector],
         projector_names = ['photon', 'phonon'],
+        hessian_GPU=H_operator_gpu,
+        symplecticJ_GPU=J_gpu,
         skip_pd_check=True,
         **hkpm_params
     )
@@ -296,9 +343,9 @@ def _solve_with_hkpm(args, phonon, field, g):
         'nvecs': args.nvecs,
         'seed': args.seed,
     }
-    kpm_result = lanczos_hkpm.compute_moment(scheme=2, **moment_params)
+    kpm_result = lanczos_hkpm.compute_moment(**moment_params)
 
-    return kpm_result
+    return _as_numpy_hkpm_result(kpm_result)
 
 def _solve_with_symplectic(phonon, field, g):
     H_operator = HessianDenseCoupling(phonon=phonon, field=field, coupling_strength=g)
@@ -326,6 +373,9 @@ def _solve_with_symplectic(phonon, field, g):
 if __name__ == '__main__':
     args = parse_args()
 
+    if args.backend == "cupy" and args.method != "lanczos-fft":
+        raise ValueError("--backend cupy is only supported for --method lanczos-fft")
+
     exists, output_path = _result_exists(args)
     if exists:
         print(f"Skip existing {args.method} result in {output_path}")
@@ -336,7 +386,10 @@ if __name__ == '__main__':
         args, Lx = field_params['Lx'], Ly = field_params['Ly'], Lz = field_params['Lz']
         )
     
-    field = _construct_field(field_params, optic_type=args.optic_type)
+    field = _construct_field(field_params, optic_type=args.optic_type, backend="numpy")
+    field_gpu = None
+    if args.backend == "cupy":
+        field_gpu = _construct_field(field_params, optic_type=args.optic_type, backend="cupy")
     matter = _construct_phonon(phonon_params)
 
     g = CONST.calculate_rabi_splitting(
@@ -347,7 +400,7 @@ if __name__ == '__main__':
     if args.method == 'symplectic':
         result = _solve_with_symplectic(matter, field, g)
     else:
-        result = _solve_with_hkpm(args, matter, field, g)
+        result = _solve_with_hkpm(args, matter, field, g, field_gpu=field_gpu)
 
     result_dict = _result_dictionary(args, result)
     output_path = _write_result(args, result_dict)

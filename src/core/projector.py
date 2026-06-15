@@ -33,11 +33,17 @@ class UnityProjector(LinearOperator):
 
     def _matvec(self, x):
         x = np.asarray(x)
-        if x.ndim != 1:
+        input_was_column = x.ndim == 2 and x.shape[1] == 1
+        if input_was_column:
+            x = x[:, 0]
+        elif x.ndim != 1:
             raise ValueError(f"_matvec expects a 1D array, got shape {x.shape}")
         if x.shape[0] != self.dim:
             raise ValueError(f"_matvec received length {x.shape[0]}; expected {self.dim}")
-        return x * self.keep_mask
+        result = x * self.keep_mask
+        if input_was_column:
+            return result[:, None]
+        return result
 
     def _rmatmat(self, X):
         return self._matmat(X)

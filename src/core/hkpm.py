@@ -3,6 +3,12 @@ import time
 from pathlib import Path
 from dataclasses import dataclass
 
+import numpy as np
+try:
+    from cupyx.scipy.sparse.linalg import LinearOperator as CuPyLinearOperator
+except ImportError:  # pragma: no cover - cupy is optional
+    CuPyLinearOperator = None
+
 try:
     import tqdm
 except ImportError:
@@ -16,12 +22,24 @@ except ImportError:
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
-import numpy as np
-
 from scipy.sparse.linalg import LinearOperator, eigsh
 
 from core.matrix_func_approx import LanczosApproxSqrtMatrix
 from core.utils import symplectic_power_iteration
+
+
+def _is_linear_operator(operator):
+    return isinstance(operator, LinearOperator) or (
+        CuPyLinearOperator is not None
+        and isinstance(operator, CuPyLinearOperator)
+    )
+
+
+def _is_cupy_linear_operator(operator):
+    return (
+        CuPyLinearOperator is not None
+        and isinstance(operator, CuPyLinearOperator)
+    )
 
 def generate_stochastic_probes(
         hessian_shape, 
@@ -94,19 +112,28 @@ class BaseHKPM:
             dtype = np.complex64,
             ):
         
-        assert (isinstance(hessian, np.ndarray) or isinstance(hessian, LinearOperator))\
+        if not (
+            (isinstance(hessian, np.ndarray) or _is_linear_operator(hessian))
             and (len(hessian.shape) == 2 and hessian.shape[0] == hessian.shape[1])
+        ):
+            raise TypeError("hessian must be a square array or LinearOperator")
         
         self.hessian_shape = hessian.shape[0]
         
-        assert isinstance(symplecticJ, LinearOperator) and \
-            symplecticJ.shape == (self.hessian_shape, self.hessian_shape)
+        if not (
+            _is_linear_operator(symplecticJ)
+            and symplecticJ.shape == (self.hessian_shape, self.hessian_shape)
+        ):
+            raise TypeError("symplecticJ must be a compatible LinearOperator")
         self.J = symplecticJ
         
         if isinstance(projector, list):
             for Pi in projector:
-                assert isinstance(Pi, LinearOperator) \
+                if not (
+                    _is_linear_operator(Pi)
                     and Pi.shape == (self.hessian_shape, self.hessian_shape)
+                ):
+                    raise TypeError("all projectors must be compatible LinearOperators")
 
             self.num_projectors = len(projector)
 
@@ -124,8 +151,9 @@ class BaseHKPM:
                         "projector_names must have the same length as projector"
                     )
 
-        elif isinstance(projector, LinearOperator):
-            assert projector.shape == (self.hessian_shape, self.hessian_shape)
+        elif _is_linear_operator(projector):
+            if projector.shape != (self.hessian_shape, self.hessian_shape):
+                raise ValueError("projector has an incompatible shape")
             self.num_projectors = 1
             if isinstance(projector_names, list):
                 if len(projector_names) != 1:
@@ -170,9 +198,9 @@ class BaseHKPM:
         """
         assert len(vec2.shape) == 2
         if len(vec1.shape) == 3:
-            return np.mean(np.einsum('mij,ij->mj', vec1, vec2), axis = 1)
+            return self.xp.mean(self.xp.einsum('mij,ij->mj', vec1, vec2), axis = 1)
         elif len(vec1.shape) == 2:
-            return np.mean(np.einsum('ij,ij->j', vec1, vec2))
+            return self.xp.mean(self.xp.einsum('ij,ij->j', vec1, vec2))
     
     def _init_transform_probes(self, X):
         """
@@ -224,62 +252,19 @@ class BaseHKPM:
     def _rstep(self, X):
         raise NotImplementedError
 
-    def _compute_moment_scheme_1(self, M, nvecs, seed = 1):
-
-        probes = generate_stochastic_probes(
-            hessian_shape=self.hessian_shape,
-            nvecs=nvecs,
-            seed=seed
-            )
-        
-        moments = np.zeros(M, dtype = self.dtype)
-        
-        # time
-        start = time.time()
-
-        alpha = self._init_transform_probes(probes)
-        print("Finish transforming probe, take ", time.time() - start, " s")
-
-        # time
-        init_time = time.time() - start
-        start = time.time()
-
-        alpha_prev = self._init_step(alpha)
-        moments[0] = self._trace(alpha, alpha_prev)
-
-        alpha_curr = None
-        if M > 1:
-            alpha_curr = self._step(alpha_prev)
-            moments[1] = self._trace(alpha, alpha_curr)
-
-        for i in tqdm.tqdm(range(2, M)):
-            alpha_next = 2 * self._step(alpha_curr) - alpha_prev
-            moments[i] = self._trace(alpha, alpha_next)
-
-            alpha_curr, alpha_prev = alpha_next, alpha_curr
-
-        self.moments = moments
-        self.alpha_curr, self.alpha_prev = alpha_curr, alpha_prev
-
-        # time
-        cheb_time = time.time() - start
-
-        runtime = {'init' : init_time, 'cheb' : cheb_time}
-
-        return moments.real, runtime
-    
-    def _compute_moment_scheme_2(self, M, nvecs, seed = 1):
+    def _compute_moment(self, M, nvecs, seed = 1):
         
         probes = generate_stochastic_probes(
             hessian_shape=self.hessian_shape,
             nvecs=nvecs,
-            seed=seed
+            seed=seed,
+            dtype=self.dtype
             )
         
         if self.num_projectors > 1:
-            moments = np.zeros((M, self.num_projectors), dtype = self.dtype)
+            moments = self.xp.zeros((M, self.num_projectors), dtype = self.dtype)
         else:
-            moments = np.zeros(M, dtype = self.dtype)
+            moments = self.xp.zeros(M, dtype = self.dtype)
         
         # time
         start = time.time()
@@ -294,7 +279,7 @@ class BaseHKPM:
         # yield array of shape either (N_proj X hess_size x nvecs) or hess_size x nvecs
         beta = -self._init_step(transformed_probes) 
 
-        alpha_prev = transformed_probes
+        alpha_prev = self.xp.asarray(transformed_probes)
         moments[0] = self._trace(beta, alpha_prev)
 
         alpha_curr = None
@@ -318,7 +303,7 @@ class BaseHKPM:
 
         return moments.real, runtime
     
-    def compute_moment(self, M, nvecs, seed = 1, scheme = 1):
+    def compute_moment(self, M, nvecs, seed = 1):
         """
         Computing the moment of the KPM.
 
@@ -341,15 +326,9 @@ class BaseHKPM:
             'init' : time to apply initial transformation to the probe vectors
             'cheb' : time for performing the Chebyshev recurrence.
         """
-        if scheme == 1:
-            if isinstance(self.Pi, list):
-                raise Exception("Please use scheme 2 for multiple projector.")
-            moments, runtime = self._compute_moment_scheme_1(M, nvecs, seed)
-        elif scheme == 2:
-            moments, runtime = self._compute_moment_scheme_2(M, nvecs, seed)
-        else:
-            raise ValueError("scheme must be either 1 or 2")
-
+        
+        moments, runtime = self._compute_moment(M, nvecs, seed)
+        
         result = HkpmResult(
             moments=moments,
             runtime=runtime,
@@ -465,6 +444,7 @@ class NaiveHKPM(BaseHKPM):
             power_iteration_param = power_iteration_param
             )
         
+        self.xp = np
         assert isinstance(hessian, np.ndarray)
 
         start = time.time()
@@ -585,11 +565,14 @@ class LanczosHKPM(BaseHKPM):
             symplecticJ, 
             projector,
             projector_names,
+            hessian_GPU = None,
+            symplecticJ_GPU = None,
             lanczos_deg = 100,
             lanczos_tol = 1e-5,
             pad=1.1, 
             power_iteration_param={ "max_iter": 1000,"tol": 1e-5 },
-            skip_pd_check = False
+            skip_pd_check = False,
+            dtype = np.complex64,
             ):
         
         super().__init__(
@@ -598,12 +581,35 @@ class LanczosHKPM(BaseHKPM):
             projector = projector, 
             projector_names = projector_names,
             pad = pad, 
-            power_iteration_param = power_iteration_param
+            power_iteration_param = power_iteration_param,
+            dtype = dtype
             )
         
         self.lanczos_deg = lanczos_deg
+        self.J_recurrence = self.J
 
-        self.K = hessian
+        if hessian_GPU is None:
+            self.xp = np
+            self.K = hessian
+        else:
+            if CuPyLinearOperator is None:
+                raise ImportError("cupy/cupyx is required for LanczosHKPM GPU recurrence")
+            if not _is_cupy_linear_operator(hessian_GPU):
+                raise TypeError("hessian_GPU must be a cupyx LinearOperator")
+            if symplecticJ_GPU is None:
+                if not _is_cupy_linear_operator(self.J):
+                    raise ValueError(
+                        "symplecticJ_GPU is required when the setup symplecticJ is not a cupyx LinearOperator"
+                    )
+                symplecticJ_GPU = self.J
+            elif not _is_cupy_linear_operator(symplecticJ_GPU):
+                raise TypeError("symplecticJ_GPU must be a cupyx LinearOperator")
+
+            self.K = hessian_GPU
+            self.J_recurrence = symplecticJ_GPU
+
+            import cupy as cp
+            self.xp = cp
 
         if not skip_pd_check:
             smallest_eig = eigsh(hessian, which = 'SA', k = 1, return_eigenvectors=False)[0]
@@ -632,16 +638,23 @@ class LanczosHKPM(BaseHKPM):
                 )
             for i, Pi in enumerate(self.Pi):
                 result[i, :, :] = 1j * (Pi @ (self.J @ (Pi @ X)))
-            return result
         
-        elif isinstance(self.Pi, LinearOperator):
-            return 1j * (self.Pi @ (self.J @ (self.Pi @ X)))
+        elif _is_linear_operator(self.Pi):
+            result = 1j * (self.Pi @ (self.J @ (self.Pi @ X)))
+        else:
+            raise TypeError("projector must be a LinearOperator or list")
+
+        return self.xp.asarray(result)
     
     def _step(self, X):
-        return (1j * self.Hw_scalar) * (self.J @ (self.K @ X))
+        return self.xp.asarray(
+            (1j * self.Hw_scalar) * (self.J_recurrence @ (self.K @ X))
+        )
     
     def _rstep(self, X):
-        return (1j * self.Hw_scalar) * (self.K @ (self.J @ X))
+        return self.xp.asarray(
+            (1j * self.Hw_scalar) * (self.K @ (self.J_recurrence @ X))
+        )
 
 def construct_approximator( 
         kpm_result : BaseHKPM | HkpmResult,

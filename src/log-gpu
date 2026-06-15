@@ -1,0 +1,86 @@
+Lanczos iteration # 10, RMSD =  0.5383156307350694
+Lanczos iteration # 20, RMSD =  1.7093818530611746e-05
+Lanczos iteration # 30, RMSD =  5.294005918720041e-07
+Lanczos iteration # 40, RMSD =  2.860394227796848e-08
+Lanczos iteration # 50, RMSD =  2.160418514935244e-09
+Finish transforming probe, take  44.94782257080078  s
+Traceback (most recent call last):
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/run/run.py", line 403, in <module>
+    result = _solve_with_hkpm(args, matter, field, g, field_gpu=field_gpu)
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/run/run.py", line 346, in _solve_with_hkpm
+    kpm_result = lanczos_hkpm.compute_moment(**moment_params)
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hkpm.py", line 330, in compute_moment
+    moments, runtime = self._compute_moment(M, nvecs, seed)
+                       ~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hkpm.py", line 287, in _compute_moment
+    alpha_curr = self._rstep(alpha_prev)
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hkpm.py", line 656, in _rstep
+    (1j * self.Hw_scalar) * (self.K @ (self.J_recurrence @ X))
+                             ~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~~
+  File "/firechk/ribeiro/tngu464/miniconda3/envs/polariton_mm/lib/python3.13/site-packages/cupyx/scipy/sparse/linalg/_interface.py", line 197, in __matmul__
+    return self.__mul__(other)
+           ~~~~~~~~~~~~^^^^^^^
+  File "/firechk/ribeiro/tngu464/miniconda3/envs/polariton_mm/lib/python3.13/site-packages/cupyx/scipy/sparse/linalg/_interface.py", line 175, in __mul__
+    return self.dot(x)
+           ~~~~~~~~^^^
+  File "/firechk/ribeiro/tngu464/miniconda3/envs/polariton_mm/lib/python3.13/site-packages/cupyx/scipy/sparse/linalg/_interface.py", line 188, in dot
+    return self.matmat(x)
+           ~~~~~~~~~~~^^^
+  File "/firechk/ribeiro/tngu464/miniconda3/envs/polariton_mm/lib/python3.13/site-packages/cupyx/scipy/sparse/linalg/_interface.py", line 144, in matmat
+    Y = self._matmat(X)
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 500, in _matmat
+    q_photon_from_phonon, p_photon_from_phonon = self._phonon_to_photon(q_phonon)
+                                                 ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 453, in _phonon_to_photon
+    phi, self._fft_sum_transpose_cache["phi"] = self._call_projected_field_helper(
+                                                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
+        self.field._fft_sum_transpose,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<3 lines>...
+        "imag",
+        ^^^^^^^
+    )
+    ^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 435, in _call_projected_field_helper
+    values, cache = self._call_field_helper(
+                    ~~~~~~~~~~~~~~~~~~~~~~~^
+        helper,
+        ^^^^^^^
+    ...<2 lines>...
+        cache,
+        ^^^^^^
+    )
+    ^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 413, in _call_field_helper
+    values, cache = helper(
+                    ~~~~~~^
+        self.Rxy,
+        ^^^^^^^^^
+    ...<3 lines>...
+        **kwargs,
+        ^^^^^^^^^
+    )
+    ^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/electromagnetic.py", line 1120, in _fft_sum_transpose
+    atom_sums = self._sum_over_atoms_batch(
+                ~~~~~~~~~~~~~~~~~~~~~~~~~~^
+        atom_values,
+        ^^^^^^^^^^^^
+        Rz,
+        ^^^
+        method=method,
+        ^^^^^^^^^^^^^^
+    ).reshape(3, n_Rxy, nvecs, n_kz)
+    ^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/electromagnetic.py", line 415, in _sum_over_atoms_batch
+    return self._sum_over_atoms_batch_nufft(values, z)
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/electromagnetic.py", line 287, in _sum_over_atoms_batch_nufft
+    source = self._as_backend_contiguous(source, dtype=np.float64)
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/electromagnetic.py", line 101, in _as_backend_contiguous
+    return cp.ascontiguousarray(values, dtype=dtype)
+           ~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
+  File "/firechk/ribeiro/tngu464/miniconda3/envs/polariton_mm/lib/python3.13/site-packages/cupy/_creation/from_data.py", line 125, in ascontiguousarray
+    return _core.ascontiguousarray(a, dtype)
+           ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^
+TypeError: Argument 'a' has incorrect type (expected cupy._core.core._ndarray_base, got numpy.ndarray)

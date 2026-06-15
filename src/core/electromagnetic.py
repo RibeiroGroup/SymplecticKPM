@@ -12,6 +12,18 @@ try:
 except ImportError:
     finufft = None
 
+try:
+    import cupy as cp
+    from cupyx.scipy.sparse.linalg import LinearOperator as CuPyLinearOperator
+except ImportError:  # pragma: no cover - cupy is optional
+    cp = None
+    CuPyLinearOperator = None
+
+try:
+    import cufinufft
+except ImportError:  # pragma: no cover - cufinufft is optional
+    cufinufft = None
+
 class BaseField:
     def __init__(
             self, 
@@ -23,7 +35,8 @@ class BaseField:
             ignore_V = False,
             sum_method = "fft",
             nufft_eps = 1e-9,
-            nufft_nthreads = None
+            nufft_nthreads = None,
+            backend = "numpy",
             ):
         """
         Base class for electromagnetic field.
@@ -44,6 +57,8 @@ class BaseField:
         self.sum_method = self._normalize_sum_method(sum_method)
         self.nufft_eps = nufft_eps
         self.nufft_nthreads = self._resolve_nthreads(nufft_nthreads)
+        self.backend = self._normalize_backend(backend)
+        self.xp = np if self.backend == "numpy" else cp
 
         self.Lx, self.Ly, self.Lz = Lx, Ly, Lz
 
@@ -63,6 +78,28 @@ class BaseField:
         self.k = np.sqrt(np.einsum("ki,ki->k", self.k_vectors, self.k_vectors))
         self.omega = self.k * CONST.c
         self.N_photon = 2 * len(self.k)
+
+    @staticmethod
+    def _normalize_backend(backend):
+        backend = str(backend).lower()
+        if backend == "numpy":
+            return backend
+        if backend == "cupy":
+            if cp is None:
+                raise ImportError("cupy is required for electromagnetic backend='cupy'")
+            return backend
+        raise ValueError("backend must be either 'numpy' or 'cupy'")
+
+    def _is_gpu_backend(self):
+        return self.backend == "cupy"
+
+    def _as_backend_array(self, values, dtype=None):
+        return self.xp.asarray(values, dtype=dtype)
+
+    def _as_backend_contiguous(self, values, dtype=None):
+        if self._is_gpu_backend():
+            return cp.ascontiguousarray(cp.asarray(values), dtype=dtype)
+        return np.ascontiguousarray(values, dtype=dtype)
 
     @staticmethod
     def _read_nthreads():
@@ -93,6 +130,11 @@ class BaseField:
         return method
 
     def _nufft_kwargs(self):
+        if self._is_gpu_backend():
+            if cufinufft is None:
+                raise ImportError("cufinufft is required for backend='cupy' and sum_method='nufft'")
+            return {"eps": self.nufft_eps}
+
         if finufft is None:
             raise ImportError("finufft is required for sum_method='nufft': pip install finufft")
         kwargs = {"eps": self.nufft_eps}
@@ -101,6 +143,8 @@ class BaseField:
         return kwargs
     
     def _scaled_z_for_nufft(self, z):
+        if cp is not None and isinstance(z, cp.ndarray):
+            z = cp.asnumpy(z)
         z = np.asarray(z, dtype=np.float64)
         if z.ndim != 1:
             raise ValueError("z must be one-dimensional")
@@ -143,7 +187,8 @@ class BaseField:
     def eval_mode_function(self, R):
         return self._eval_mode_function_TE(R), self._eval_mode_function_TM(R)
 
-    def get_hessian(self, form, dtype=np.complex64):
+    def get_hessian(self, form, dtype=np.complex64, backend=None):
+        backend = self.backend if backend is None else self._normalize_backend(backend)
         frequencies = np.tile(self.omega, 2)
         if form == "matrix":
             return generate_hessian_matrix(
@@ -151,6 +196,11 @@ class BaseField:
                 dtype=dtype,
             )
         if form == "operator":
+            if backend == "cupy":
+                return ElectromagneticFieldHessianGPU(
+                    frequencies=frequencies,
+                    dtype=dtype,
+                )
             return ElectromagneticFieldHessian(
                 frequencies=frequencies,
                 dtype=dtype,
@@ -178,7 +228,10 @@ class BaseField:
         return len(z) * np.fft.ifft(values) * np.exp(1j * self.kz * z[0])
 
     def _sum_over_atoms_batch_fft(self, values, z):
-        values = np.asarray(values)
+        xp = self.xp
+        values = self._as_backend_array(values)
+        if cp is not None and isinstance(z, cp.ndarray):
+            z = cp.asnumpy(z)
         z = np.asarray(z)
 
         if values.ndim != 2 or values.shape[1] != z.shape[0]:
@@ -195,7 +248,8 @@ class BaseField:
         if len(self.kz) != len(fft_kz) or not np.allclose(self.kz, fft_kz):
             raise ValueError("self.kz must match 2*pi*np.fft.fftfreq(len(R), d=dz)")
 
-        return len(z) * np.fft.ifft(values, axis=1) * np.exp(1j * self.kz * z[0])[None, :]
+        phase = self._as_backend_array(np.exp(1j * self.kz * z[0])[None, :])
+        return len(z) * xp.fft.ifft(values, axis=1) * phase
 
     def _sum_over_atoms_nufft(self, values, z):
         values = np.asarray(values)
@@ -220,26 +274,30 @@ class BaseField:
         return np.exp(1j * self.kz * z_ref) * result
 
     def _sum_over_atoms_batch_nufft(self, values, z):
-        values = np.asarray(values)
+        values = self._as_backend_array(values)
+        if cp is not None and isinstance(z, cp.ndarray):
+            z = cp.asnumpy(z)
         z = np.asarray(z, dtype=np.float64)
 
         if values.ndim != 2 or values.shape[1] != z.shape[0]:
             raise ValueError("values must have shape (n_terms, n_samples)")
 
-        values = np.ascontiguousarray(values, dtype=np.complex128)
+        values = self._as_backend_contiguous(values, dtype=np.complex128)
         source, z_ref, scale = self._scaled_z_for_nufft(z)
-        source = np.ascontiguousarray(source, dtype=np.float64)
-        target = np.ascontiguousarray(self.kz / scale, dtype=np.float64)
+        source = self._as_backend_contiguous(source, dtype=np.float64)
+        target = self._as_backend_contiguous(self.kz / scale, dtype=np.float64)
         kwargs = self._nufft_kwargs()
 
-        result = finufft.nufft1d3(
+        nufft = cufinufft.nufft1d3 if self._is_gpu_backend() else finufft.nufft1d3
+        result = nufft(
             source,
             values,
             target,
             isign=+1,
             **kwargs,
         )
-        return np.exp(1j * self.kz * z_ref)[None, :] * result
+        phase = self._as_backend_array(np.exp(1j * self.kz * z_ref)[None, :])
+        return phase * result
 
     def _sum_over_modes_fft(self, coefficients, z):
         coefficients = np.asarray(coefficients)
@@ -262,7 +320,10 @@ class BaseField:
         return len(z) * np.fft.ifft(coefficients * np.exp(1j * self.kz * z[0]))
 
     def _sum_over_modes_batch_fft(self, coefficients, z):
-        coefficients = np.asarray(coefficients)
+        xp = self.xp
+        coefficients = self._as_backend_array(coefficients)
+        if cp is not None and isinstance(z, cp.ndarray):
+            z = cp.asnumpy(z)
         z = np.asarray(z)
 
         if coefficients.ndim != 2 or coefficients.shape[1] != len(self.kz):
@@ -279,8 +340,8 @@ class BaseField:
         if len(self.kz) != len(fft_kz) or not np.allclose(self.kz, fft_kz):
             raise ValueError("self.kz must match 2*pi*np.fft.fftfreq(len(R), d=dz)")
 
-        phase = np.exp(1j * self.kz * z[0])[None, :]
-        return len(z) * np.fft.ifft(coefficients * phase, axis=1)
+        phase = self._as_backend_array(np.exp(1j * self.kz * z[0])[None, :])
+        return len(z) * xp.fft.ifft(coefficients * phase, axis=1)
 
     def _sum_over_modes_nufft(self, coefficients, z):
         coefficients = np.asarray(coefficients)
@@ -307,22 +368,26 @@ class BaseField:
         )
 
     def _sum_over_modes_batch_nufft(self, coefficients, z):
-        coefficients = np.asarray(coefficients)
+        coefficients = self._as_backend_array(coefficients)
+        if cp is not None and isinstance(z, cp.ndarray):
+            z = cp.asnumpy(z)
         z = np.asarray(z, dtype=np.float64)
 
         if coefficients.ndim != 2 or coefficients.shape[1] != len(self.kz):
             raise ValueError("coefficients must have shape (n_terms, len(self.kz))")
 
         target, z_ref, scale = self._scaled_z_for_nufft(z)
-        source = np.ascontiguousarray(self.kz / scale, dtype=np.float64)
-        coefficients = np.ascontiguousarray(
-            coefficients * np.exp(1j * self.kz * z_ref)[None, :],
+        source = self._as_backend_contiguous(self.kz / scale, dtype=np.float64)
+        phase = self._as_backend_array(np.exp(1j * self.kz * z_ref)[None, :])
+        coefficients = self._as_backend_contiguous(
+            coefficients * phase,
             dtype=np.complex128,
         )
-        target = np.ascontiguousarray(target, dtype=np.float64)
+        target = self._as_backend_contiguous(target, dtype=np.float64)
         kwargs = self._nufft_kwargs()
 
-        return finufft.nufft1d3(
+        nufft = cufinufft.nufft1d3 if self._is_gpu_backend() else finufft.nufft1d3
+        return nufft(
             source,
             coefficients,
             target,
@@ -344,14 +409,14 @@ class BaseField:
 
     def _sum_over_atoms_batch(self, values, z, method=None):
         method = self._normalize_sum_method(self.sum_method if method is None else method)
-        values = np.asarray(values)
+        values = self._as_backend_array(values)
         if method == "fft":
             return self._sum_over_atoms_batch_fft(values, z)
         return self._sum_over_atoms_batch_nufft(values, z)
 
     def _sum_over_modes_batch(self, coefficients, z, method=None):
         method = self._normalize_sum_method(self.sum_method if method is None else method)
-        coefficients = np.asarray(coefficients)
+        coefficients = self._as_backend_array(coefficients)
         if method == "fft":
             return self._sum_over_modes_batch_fft(coefficients, z)
         return self._sum_over_modes_batch_nufft(coefficients, z)
@@ -360,7 +425,7 @@ class BaseField:
         if block == 'phi':
             omega_scale = 137 * k0
         elif block == 'pi':
-            omega_scale = np.ones_like(k0)
+            omega_scale = self.xp.ones_like(k0)
         else:
             raise Exception
         return omega_scale
@@ -376,7 +441,8 @@ class WaveGuide(BaseField):
             ignore_V = True,
             sum_method = "fft",
             nufft_eps = 1e-9,
-            nufft_nthreads = None
+            nufft_nthreads = None,
+            backend = "numpy",
             ):
 
         super().__init__(
@@ -388,7 +454,8 @@ class WaveGuide(BaseField):
             ignore_V=ignore_V, 
             sum_method=sum_method, 
             nufft_eps=nufft_eps, 
-            nufft_nthreads=nufft_nthreads
+            nufft_nthreads=nufft_nthreads,
+            backend=backend,
             )
         
         if np.any(self.kc == 0.0):
@@ -454,6 +521,8 @@ class WaveGuide(BaseField):
 
     @staticmethod
     def _as_rxy_matrix(Rxy):
+        if cp is not None and isinstance(Rxy, cp.ndarray):
+            Rxy = cp.asnumpy(Rxy)
         Rxy = np.asarray(Rxy, dtype=np.float64)
         if Rxy.ndim == 1:
             if len(Rxy) != 2:
@@ -465,7 +534,10 @@ class WaveGuide(BaseField):
 
     @staticmethod
     def _as_chain_vector_data(values, n_chains, n_z, component_dim, name):
-        values = np.asarray(values)
+        if cp is not None and isinstance(values, cp.ndarray):
+            values = cp.asarray(values)
+        else:
+            values = np.asarray(values)
         if values.ndim == 2 and values.shape == (n_z, component_dim) and n_chains == 1:
             return values[None, :, :]
         if values.ndim == 2 and values.shape == (n_chains * n_z, component_dim):
@@ -483,22 +555,25 @@ class WaveGuide(BaseField):
         Precompute the block involving X and Y component, which can be reused 
         multiple times.
         """
+        xp = self.xp
         Rxy = self._as_rxy_matrix(Rxy)
+        Rxy_backend = self._as_backend_array(Rxy)
 
         n_blocks = len(self.kxy)
         n_kz = len(self.kz)
 
         # note that kxy has shape (Nm, Nxy , 1) and kz has shape (Nm, 1, Nz)
         # x and y now have shape (Nm, 1, 1)
-        kx = self.kxy[None, :, 0, None]
-        ky = self.kxy[None, :, 1, None]
-        kz = self.kz[None, None, :]
-        kc = np.sqrt(kx**2 + ky**2)
-        k0 = np.sqrt(kc**2 + kz**2)
-        x = kx * Rxy[:, 0][:, None, None]
-        y = ky * Rxy[:, 1][:, None, None]
+        kxy = self._as_backend_array(self.kxy)
+        kz = self._as_backend_array(self.kz)[None, None, :]
+        kx = kxy[None, :, 0, None]
+        ky = kxy[None, :, 1, None]
+        kc = xp.sqrt(kx**2 + ky**2)
+        k0 = xp.sqrt(kc**2 + kz**2)
+        x = kx * Rxy_backend[:, 0][:, None, None]
+        y = ky * Rxy_backend[:, 1][:, None, None]
 
-        prefactor_te = self._mode_prefactor().reshape(n_blocks, n_kz)
+        prefactor_te = self._as_backend_array(self._mode_prefactor().reshape(n_blocks, n_kz))
         prefactor_tm = 2 / self.V
         omega_scale = self._get_block_scale(k0, block)
 
@@ -507,25 +582,25 @@ class WaveGuide(BaseField):
         # are x and y components of TE mode (z component are zero).
         # Size of the block: 5 x len(Rxy) x len(kxy) len(kz) 
         # (np.stack generate 1 axis)
-        factors = np.stack(
+        factors = xp.stack(
             [
-                -omega_scale * prefactor_te * (ky / kc) * np.cos(x) * np.sin(y),
-                omega_scale * prefactor_te * (kx / kc) * np.sin(x) * np.cos(y),
+                -omega_scale * prefactor_te * (ky / kc) * xp.cos(x) * xp.sin(y),
+                omega_scale * prefactor_te * (kx / kc) * xp.sin(x) * xp.cos(y),
                 1j
                 * omega_scale
                 * prefactor_tm
                 * (kz / k0)
                 * (kx / kc)
-                * np.cos(x)
-                * np.sin(y),
+                * xp.cos(x)
+                * xp.sin(y),
                 1j
                 * omega_scale
                 * prefactor_tm
                 * (kz / k0)
                 * (ky / kc)
-                * np.sin(x)
-                * np.cos(y),
-                omega_scale * prefactor_tm * (kc / k0) * np.sin(x) * np.sin(y),
+                * xp.sin(x)
+                * xp.cos(y),
+                omega_scale * prefactor_tm * (kc / k0) * xp.sin(x) * xp.sin(y),
             ],
             axis=0,
         )
@@ -533,7 +608,7 @@ class WaveGuide(BaseField):
         return {
             "block": block,
             "Rxy": Rxy.copy(),
-            "factors": np.ascontiguousarray(factors),
+            "factors": self._as_backend_contiguous(factors),
         }
 
     def _check_precomputed_sum_block(self, Rxy, block, precomputed_block):
@@ -557,7 +632,8 @@ class WaveGuide(BaseField):
         if Rz.ndim != 1:
             raise ValueError("Rz must be one-dimensional")
 
-        vector = np.asarray(vector)
+        xp = self.xp
+        vector = self._as_backend_array(vector)
         if vector.ndim != 2 or vector.shape[0] != 2 * len(self.k):
             raise ValueError("vector must have shape (2 * len(self.k), nvecs)")
 
@@ -573,7 +649,7 @@ class WaveGuide(BaseField):
         n_blocks = len(self.kxy)
         n_Rxy = precomputed_block["Rxy"].shape[0]
         n_kz = len(self.kz)
-        U = self._as_chain_vector_data(U, n_Rxy, len(Rz), 3, "U")
+        U = self._as_backend_array(self._as_chain_vector_data(U, n_Rxy, len(Rz), 3, "U"))
 
         factors = precomputed_block["factors"]
 
@@ -581,7 +657,7 @@ class WaveGuide(BaseField):
         # field profile. Has shape of 5 x len(Rxy) x len(kxy) x len(kz) x nvecs
         vec_te_blocks = vec_te.reshape(n_blocks, n_kz, nvecs)[None,:,:,:]
         vec_tm_blocks = vec_tm.reshape(n_blocks, n_kz, nvecs)[None,:,:,:]
-        vec_blocks = np.stack(
+        vec_blocks = xp.stack(
             [
                 vec_te_blocks,
                 vec_te_blocks,
@@ -601,7 +677,7 @@ class WaveGuide(BaseField):
         # then swap axis if nvecs with len(kz)
         # then contract to (5 * len(Rxy) * nvecs) x len(kz)
         coeffs = coeffs.sum(axis = 2)
-        coeffs = np.ascontiguousarray(
+        coeffs = self._as_backend_contiguous(
             coeffs.transpose(0, 1, 3, 2).reshape(5 * nvecs * n_Rxy, n_kz)
         )
 
@@ -668,20 +744,21 @@ class WaveGuide(BaseField):
         n_blocks = len(self.kxy)
         n_kz = len(self.kz)
         n_Rxy = precomputed_block["Rxy"].shape[0]
-        U = self._as_chain_vector_data(U, n_Rxy, len(Rz), 3, "U")
-        vector = np.asarray(vector)
+        U = self._as_backend_array(self._as_chain_vector_data(U, n_Rxy, len(Rz), 3, "U"))
+        xp = self.xp
+        vector = self._as_backend_array(vector)
         if vector.ndim == 2:
             nvecs = vector.shape[1]
         elif vector.ndim == 3:
             nvecs = vector.shape[2]
         else:
             raise ValueError("vector must be a 2D or 3D array")
-        vector = self._as_chain_vector_data(vector, n_Rxy, len(Rz), nvecs, "vector")
+        vector = self._as_backend_array(self._as_chain_vector_data(vector, n_Rxy, len(Rz), nvecs, "vector"))
 
         # shape:  5 x len(Rxy) x len(kxy) x len(kz) 
         factors = precomputed_block["factors"]
 
-        atom_values = np.stack(
+        atom_values = xp.stack(
             [
                 vector * U[:, :, 0, None],
                 vector * U[:, :, 1, None],
@@ -708,7 +785,7 @@ class WaveGuide(BaseField):
 
         result_te = result_components[:2].sum(axis=0)
         result_tm = result_components[2:].sum(axis=0)
-        result = np.vstack([
+        result = xp.vstack([
             result_te.reshape(len(self.k), nvecs),
             result_tm.reshape(len(self.k), nvecs),
         ])
@@ -745,7 +822,8 @@ class FabryPerotCavity(BaseField):
             ignore_V = False,
             sum_method = "fft",
             nufft_eps = 1e-9,
-            nufft_nthreads = None
+            nufft_nthreads = None,
+            backend = "numpy",
             ):
 
         super().__init__(
@@ -757,7 +835,8 @@ class FabryPerotCavity(BaseField):
             ignore_V=ignore_V,
             sum_method=sum_method,
             nufft_eps=nufft_eps,
-            nufft_nthreads=nufft_nthreads
+            nufft_nthreads=nufft_nthreads,
+            backend=backend,
             )
 
         self.kappa = np.sqrt(self.k_vectors[:,1] ** 2 + self.k_vectors[:,2] ** 2)
@@ -840,44 +919,39 @@ class FabryPerotCavity(BaseField):
         return normal_term + parallel_term
 
     def _fft_sum_precompute(self, Rxy, block):
+        xp = self.xp
         Rxy = WaveGuide._as_rxy_matrix(Rxy)
+        Rxy_backend = self._as_backend_array(Rxy)
 
         n_kz = len(self.kz)
-        kx = self.kxy[None, :, 0, None]
-        ky = self.kxy[None, :, 1, None]
-        kz = self.kz[None, None, :]
-        kappa = np.sqrt(ky**2 + kz**2)
-        k0 = np.sqrt(kx**2 + kappa**2)
-        kappa_is_zero = np.isclose(kappa, 0.0)
-        kappa_safe = np.where(kappa_is_zero, 1.0, kappa)
-        kappa_unit_y = np.where(kappa_is_zero, 0.0, ky / kappa_safe)
-        kappa_unit_z = np.where(kappa_is_zero, 1.0, kz / kappa_safe)
+        kxy = self._as_backend_array(self.kxy)
+        kx = kxy[None, :, 0, None]
+        ky = kxy[None, :, 1, None]
+        kz = self._as_backend_array(self.kz)[None, None, :]
+        kappa = xp.sqrt(ky**2 + kz**2)
+        k0 = xp.sqrt(kx**2 + kappa**2)
+        kappa_is_zero = xp.isclose(kappa, 0.0)
+        kappa_safe = xp.where(kappa_is_zero, 1.0, kappa)
+        kappa_unit_y = xp.where(kappa_is_zero, 0.0, ky / kappa_safe)
+        kappa_unit_z = xp.where(kappa_is_zero, 1.0, kz / kappa_safe)
 
-        prefactor = self._mode_prefactor().reshape(len(self.kxy), n_kz)
-        x = kx * Rxy[:, 0][:, None, None]
-        y_phase = np.exp(1j * ky * Rxy[:, 1][:, None, None])
+        prefactor = self._as_backend_array(self._mode_prefactor().reshape(len(self.kxy), n_kz))
+        x = kx * Rxy_backend[:, 0][:, None, None]
+        y_phase = xp.exp(1j * ky * Rxy_backend[:, 1][:, None, None])
         mode_base = self._get_block_scale(k0, block) * prefactor * y_phase
 
-        kx_over_k0 = np.divide(
-            kx,
-            k0,
-            out=np.zeros_like(k0, dtype=float),
-            where=~np.isclose(k0, 0.0),
-        )
-        kappa_over_k0 = np.divide(
-            kappa,
-            k0,
-            out=np.zeros_like(k0, dtype=float),
-            where=~np.isclose(k0, 0.0),
-        )
+        k0_is_zero = xp.isclose(k0, 0.0)
+        k0_safe = xp.where(k0_is_zero, 1.0, k0)
+        kx_over_k0 = xp.where(k0_is_zero, 0.0, kx / k0_safe)
+        kappa_over_k0 = xp.where(k0_is_zero, 0.0, kappa / k0_safe)
 
-        factors = np.stack(
+        factors = xp.stack(
             [
-                mode_base * np.sin(x) * kappa_unit_z,
-                -mode_base * np.sin(x) * kappa_unit_y,
-                mode_base * kappa_over_k0 * np.cos(x),
-                -1j * mode_base * kx_over_k0 * np.sin(x) * kappa_unit_y,
-                -1j * mode_base * kx_over_k0 * np.sin(x) * kappa_unit_z,
+                mode_base * xp.sin(x) * kappa_unit_z,
+                -mode_base * xp.sin(x) * kappa_unit_y,
+                mode_base * kappa_over_k0 * xp.cos(x),
+                -1j * mode_base * kx_over_k0 * xp.sin(x) * kappa_unit_y,
+                -1j * mode_base * kx_over_k0 * xp.sin(x) * kappa_unit_z,
             ],
             axis=0,
         )
@@ -885,7 +959,7 @@ class FabryPerotCavity(BaseField):
         return {
             "block": block,
             "Rxy": Rxy.copy(),
-            "factors": np.ascontiguousarray(factors),
+            "factors": self._as_backend_contiguous(factors),
         }
 
     def _fft_sum(
@@ -902,7 +976,8 @@ class FabryPerotCavity(BaseField):
         if Rz.ndim != 1:
             raise ValueError("Rz must be one-dimensional")
 
-        vector = np.asarray(vector)
+        xp = self.xp
+        vector = self._as_backend_array(vector)
         if vector.ndim != 2 or vector.shape[0] != 2 * len(self.k):
             raise ValueError(
                 "vector must have shape (2 * len(self.k), nvecs)"
@@ -923,7 +998,7 @@ class FabryPerotCavity(BaseField):
         n_blocks = len(self.kxy)
         n_Rxy = Rxy.shape[0]
         n_kz = len(self.kz)
-        U = WaveGuide._as_chain_vector_data(U, n_Rxy, len(Rz), 3, "U")
+        U = self._as_backend_array(WaveGuide._as_chain_vector_data(U, n_Rxy, len(Rz), 3, "U"))
 
         factors = precomputed_data["factors"]
         if factors.shape != (5, n_Rxy, n_blocks, n_kz):
@@ -931,7 +1006,7 @@ class FabryPerotCavity(BaseField):
 
         vec_te_blocks = vec_te.reshape(n_blocks, n_kz, nvecs)[None, :, :, :]
         vec_tm_blocks = vec_tm.reshape(n_blocks, n_kz, nvecs)[None, :, :, :]
-        vec_blocks = np.stack(
+        vec_blocks = xp.stack(
             [
                 vec_te_blocks,
                 vec_te_blocks,
@@ -945,7 +1020,7 @@ class FabryPerotCavity(BaseField):
         coeffs = factors[:, :, :, :, None] * vec_blocks
     
         coeffs = coeffs.sum(axis = 2)
-        coeffs = np.ascontiguousarray(
+        coeffs = self._as_backend_contiguous(
             coeffs.transpose(0, 1, 3, 2).reshape(5 * n_Rxy * nvecs, n_kz)
         )
 
@@ -1015,21 +1090,22 @@ class FabryPerotCavity(BaseField):
         n_blocks = len(self.kxy)
         n_Rxy = Rxy.shape[0]
         n_kz = len(self.kz)
-        U = WaveGuide._as_chain_vector_data(U, n_Rxy, len(Rz), 3, "U")
-        vector = np.asarray(vector)
+        xp = self.xp
+        U = self._as_backend_array(WaveGuide._as_chain_vector_data(U, n_Rxy, len(Rz), 3, "U"))
+        vector = self._as_backend_array(vector)
         if vector.ndim == 2:
             nvecs = vector.shape[1]
         elif vector.ndim == 3:
             nvecs = vector.shape[2]
         else:
             raise ValueError("vector must be a 2D or 3D array")
-        vector = WaveGuide._as_chain_vector_data(vector, n_Rxy, len(Rz), nvecs, "vector")
+        vector = self._as_backend_array(WaveGuide._as_chain_vector_data(vector, n_Rxy, len(Rz), nvecs, "vector"))
 
         factors = precomputed_data["factors"]
         if factors.shape != (5, n_Rxy, n_blocks, n_kz):
             raise ValueError("precomputed_data has incompatible factor shape")
 
-        atom_values = np.stack(
+        atom_values = xp.stack(
             [
                 vector * U[:, :, 0, None],
                 vector * U[:, :, 1, None],
@@ -1037,7 +1113,7 @@ class FabryPerotCavity(BaseField):
             ],
             axis=0,
         )
-        atom_values = np.ascontiguousarray(
+        atom_values = self._as_backend_contiguous(
             atom_values.transpose(0, 1, 3, 2).reshape(3 * n_Rxy * nvecs, len(Rz))
         )
 
@@ -1059,7 +1135,7 @@ class FabryPerotCavity(BaseField):
         )
         result_te = result_te.sum(axis=0)
         result_tm = result_tm.sum(axis=0)
-        result = np.vstack([
+        result = xp.vstack([
             result_te.reshape(len(self.k), nvecs),
             result_tm.reshape(len(self.k), nvecs),
         ])
@@ -1146,6 +1222,69 @@ class ElectromagneticFieldHessian(BaseFieldHessian):
         p = X[self.N_half :, :]
 
         result = np.zeros(X.shape, dtype=np.result_type(X, self.dtype))
+        result[: self.N_half, :] = (self.frequencies**2)[:, None] * q
+        result[self.N_half :, :] = p
+        return result.astype(self.dtype, copy=False)
+
+    def _rmatvec(self, x):
+        return self._matvec(x)
+
+    def _rmatmat(self, X):
+        return self._matmat(X)
+
+
+class ElectromagneticFieldHessianGPU(CuPyLinearOperator if CuPyLinearOperator is not None else LinearOperator):
+    def __init__(self, frequencies, dtype=np.complex64):
+        if cp is None or CuPyLinearOperator is None:
+            raise ImportError("cupy/cupyx is required for ElectromagneticFieldHessianGPU")
+
+        self.frequencies = cp.asarray(frequencies, dtype=dtype)
+        self.N_half = len(self.frequencies)
+        self.dtype = dtype
+
+        super().__init__(
+            shape=(2 * self.N_half, 2 * self.N_half),
+            dtype=dtype,
+        )
+
+    def _matvec(self, x):
+        x = cp.asarray(x)
+        input_was_column = x.ndim == 2 and x.shape[1] == 1
+        if input_was_column:
+            x = x[:, 0]
+        elif x.ndim != 1:
+            raise ValueError(
+                "ElectromagneticFieldHessianGPU._matvec expects a one-dimensional "
+                f"vector or a single-column vector, got shape {x.shape}."
+            )
+        if x.shape[0] != self.shape[1]:
+            raise ValueError(
+                "ElectromagneticFieldHessianGPU._matvec received a vector with "
+                f"incompatible length {x.shape[0]}; expected {self.shape[1]}."
+            )
+
+        result = self._matmat(x[:, None])[:, 0]
+        if input_was_column:
+            return result[:, None]
+        return result
+
+    def _matmat(self, X):
+        X = cp.asarray(X)
+        if X.ndim != 2:
+            raise ValueError(
+                "ElectromagneticFieldHessianGPU._matmat expects a 2D array, "
+                f"got shape {X.shape}."
+            )
+        if X.shape[0] != self.shape[1]:
+            raise ValueError(
+                "ElectromagneticFieldHessianGPU._matmat received an array with "
+                f"incompatible row count {X.shape[0]}; expected {self.shape[1]}."
+            )
+
+        q = X[: self.N_half, :]
+        p = X[self.N_half :, :]
+
+        result = cp.zeros(X.shape, dtype=cp.result_type(X, self.dtype))
         result[: self.N_half, :] = (self.frequencies**2)[:, None] * q
         result[self.N_half :, :] = p
         return result.astype(self.dtype, copy=False)

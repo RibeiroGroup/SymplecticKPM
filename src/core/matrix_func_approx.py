@@ -247,7 +247,17 @@ class LanczosApproxSqrtMatrix(LinearOperator):
         return self._compute_matmat_from_lanczos(X, alpha_list, beta_list, allq_list, vec_norm)
 
     def _matvec(self, x):
-        return self._matmat(np.asarray(x)[:, None])[:, 0]
+        x = np.asarray(x)
+        input_was_column = x.ndim == 2 and x.shape[1] == 1
+        if input_was_column:
+            result = self._matmat(x)[:, 0]
+            return result[:, None]
+        if x.ndim != 1:
+            raise ValueError(
+                "LanczosApproxSqrtMatrix._matvec expects a one-dimensional "
+                f"vector or a single-column vector, got shape {x.shape}."
+            )
+        return self._matmat(x[:, None])[:, 0]
     
     def _rmatmat(self, X):
         return self._matmat(X)

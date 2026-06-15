@@ -6,6 +6,13 @@ from scipy.sparse.linalg import LinearOperator, aslinearoperator
 
 from core import constant as CONST
 
+try:
+    import cupy as cp
+    from cupyx.scipy.sparse.linalg import LinearOperator as CuPyLinearOperator
+except ImportError:  # pragma: no cover - cupy is optional
+    cp = None
+    CuPyLinearOperator = None
+
 def _as_real_matrix(matrix, name):
     # convert matrix to real matrix
     matrix = np.asarray(matrix)
@@ -31,13 +38,29 @@ def _as_hessian_matrix(system, name, dtype):
     raise AttributeError(f"{name} must provide get_hessian(form='matrix')")
 
 
-def _as_hessian_operator(system, name, dtype):
+def _is_linear_operator(operator):
+    return isinstance(operator, LinearOperator) or (
+        CuPyLinearOperator is not None and isinstance(operator, CuPyLinearOperator)
+    )
+
+
+def _as_hessian_operator(system, name, dtype, backend="numpy"):
     if hasattr(system, "get_hessian"):
         try:
-            operator = system.get_hessian(form="operator", dtype=dtype)
+            operator = system.get_hessian(form="operator", dtype=dtype, backend=backend)
         except TypeError:
-            operator = system.get_hessian(form="operator")
-        return operator if isinstance(operator, LinearOperator) else aslinearoperator(operator)
+            try:
+                operator = system.get_hessian(form="operator", dtype=dtype)
+            except TypeError:
+                operator = system.get_hessian(form="operator")
+        if backend == "cupy":
+            if CuPyLinearOperator is not None and isinstance(operator, CuPyLinearOperator):
+                return operator
+            raise TypeError(f"{name} Hessian operator does not support backend='cupy'")
+        return operator if _is_linear_operator(operator) else aslinearoperator(operator)
+
+    if backend == "cupy":
+        raise AttributeError(f"{name} must provide get_hessian(form='operator', backend='cupy')")
 
     return aslinearoperator(_as_hessian_matrix(system, name, dtype))
 
@@ -275,7 +298,7 @@ class HessianDenseCoupling(BaseHessian):
         return self.I_q_phi.T @ q_photon + self.I_q_pi.T @ p_photon
 
 
-class HessianFFTCoupling(BaseHessian):
+class HessianFFTCouplingMixin:
     """
     Operator pseudo-Hessian with FFT-evaluated coupling blocks.
 
@@ -283,7 +306,7 @@ class HessianFFTCoupling(BaseHessian):
     kept in the FFT grid, but the physical input/output vectors are zero-padded
     before the transform and sliced back to the unpadded atoms afterwards.
     """
-    def __init__(
+    def _init_fft_coupling(
         self,
         phonon,
         field,
@@ -303,12 +326,67 @@ class HessianFFTCoupling(BaseHessian):
         self._fft_sum_cache = {}
         self._fft_sum_transpose_cache = {}
 
-        super().__init__(phonon, field, coupling_strength, dtype=dtype)
+        self.phonon = phonon
+        self.field = field
+        self.g = coupling_strength
+        self.N_phonon = len(phonon)
+        self.N_photon = _n_photon(field)
+        self.N = self.N_phonon + self.N_photon
+        self.dtype = dtype
+
+        self._phonon_hessian = _as_hessian_operator(
+            phonon,
+            "phonon",
+            dtype,
+            backend=self.backend,
+        )
+        self._field_hessian = _as_hessian_operator(
+            field,
+            "field",
+            dtype,
+            backend=self.backend,
+        )
+
+        if self._phonon_hessian.shape != (2 * self.N_phonon, 2 * self.N_phonon):
+            raise ValueError("phonon Hessian operator has an unexpected shape")
+        if self._field_hessian.shape != (2 * self.N_photon, 2 * self.N_photon):
+            raise ValueError("field Hessian operator has an unexpected shape")
+
+        self.phonon_half_indices = self.xp.arange(self.N_phonon)
+        self.photon_half_indices = self.xp.arange(self.N_phonon, self.N)
+
+    def _split(self, X):
+        return (
+            X[: self.N_phonon, :],
+            X[self.N_phonon : self.N, :],
+            X[self.N : self.N + self.N_phonon, :],
+            X[self.N + self.N_phonon :, :],
+        )
+
+    def _diagonal_matmat(self, q_phonon, q_photon, p_phonon, p_photon):
+        result = self.xp.zeros(
+            (2 * self.N, q_phonon.shape[1]),
+            dtype=self.xp.result_type(q_phonon, q_photon, p_phonon, p_photon, self.dtype),
+        )
+
+        phonon_result = self._phonon_hessian.matmat(
+            self.xp.vstack([q_phonon, p_phonon])
+        )
+        field_result = self._field_hessian.matmat(
+            self.xp.vstack([q_photon, p_photon])
+        )
+
+        result[: self.N_phonon, :] = phonon_result[: self.N_phonon, :]
+        result[self.N : self.N + self.N_phonon, :] = phonon_result[self.N_phonon :, :]
+        result[self.N_phonon : self.N, :] = field_result[: self.N_photon, :]
+        result[self.N + self.N_phonon :, :] = field_result[self.N_photon :, :]
+
+        return result
 
     def _pad_phonon_batch(self, q_phonon):
         if not self._has_padding:
             return q_phonon
-        padded = np.zeros((self.N_phonon + 2, q_phonon.shape[1]), dtype=q_phonon.dtype)
+        padded = self.xp.zeros((self.N_phonon + 2, q_phonon.shape[1]), dtype=q_phonon.dtype)
         padded[1:-1, :] = q_phonon
         return padded
 
@@ -341,23 +419,33 @@ class HessianFFTCoupling(BaseHessian):
         )
         return values, cache
 
+    def _project(self, values, projection):
+        if projection == "imag":
+            return self.xp.imag(values)
+        if projection == "real":
+            return self.xp.real(values)
+        raise ValueError("projection must be either 'real' or 'imag'")
+
     def _call_projected_field_helper(self, helper, vector, block, cache, projection):
-        if np.iscomplexobj(vector):
+        """
+        The helper is the field function for computing FFT sum.
+        """
+        if self.xp.iscomplexobj(vector):
             nvecs = vector.shape[1]
             values, cache = self._call_field_helper(
                 helper,
-                np.hstack([vector.real, vector.imag]),
+                self.xp.hstack([self.xp.real(vector), self.xp.imag(vector)]),
                 block,
                 cache,
             )
             return (
-                projection(values[:, :nvecs])
-                + 1j * projection(values[:, nvecs:]),
+                self._project(values[:, :nvecs], projection)
+                + 1j * self._project(values[:, nvecs:], projection),
                 cache,
             )
 
         values, cache = self._call_field_helper(helper, vector, block, cache)
-        return projection(values), cache
+        return self._project(values, projection), cache
 
     def _phonon_to_photon(self, q_phonon):
         q_padded = self._pad_phonon_batch(q_phonon)
@@ -367,14 +455,14 @@ class HessianFFTCoupling(BaseHessian):
             q_padded,
             "phi",
             self._fft_sum_transpose_cache.get("phi"),
-            np.imag,
+            "imag",
         )
         pi, self._fft_sum_transpose_cache["pi"] = self._call_projected_field_helper(
             self.field._fft_sum_transpose,
             q_padded,
             "pi",
             self._fft_sum_transpose_cache.get("pi"),
-            np.real,
+            "real",
         )
 
         return self.g * phi, self.g * pi
@@ -385,28 +473,159 @@ class HessianFFTCoupling(BaseHessian):
             q_photon,
             "phi",
             self._fft_sum_cache.get("phi"),
-            np.imag,
+            "imag",
         )
         pi, self._fft_sum_cache["pi"] = self._call_projected_field_helper(
             self.field._fft_sum,
             p_photon,
             "pi",
             self._fft_sum_cache.get("pi"),
-            np.real,
+            "real",
         )
 
         return self._unpad_phonon_batch(self.g * (phi + pi))
 
+    def _matmat(self, X):
+        X = self.xp.asarray(X)
+        if X.ndim != 2:
+            raise ValueError(f"_matmat expects a 2D array, got shape {X.shape}")
+        if X.shape[0] != self.shape[1]:
+            raise ValueError(
+                f"_matmat received {X.shape[0]} rows; expected {self.shape[1]}"
+            )
 
-class HessianNUFFTCoupling(HessianFFTCoupling):
-    def __init__(self, phonon, field, coupling_strength, dtype=np.complex128):
-        super().__init__(
+        q_phonon, q_photon, p_phonon, p_photon = self._split(X)
+        result = self._diagonal_matmat(q_phonon, q_photon, p_phonon, p_photon)
+
+        q_photon_from_phonon, p_photon_from_phonon = self._phonon_to_photon(q_phonon)
+        result[self.N_phonon : self.N, :] += q_photon_from_phonon
+        result[self.N + self.N_phonon :, :] += p_photon_from_phonon
+        result[: self.N_phonon, :] += self._photon_to_phonon(q_photon, p_photon)
+
+        return result.astype(self.dtype, copy=False)
+
+    def _matvec(self, x):
+        x = self.xp.asarray(x)
+        input_was_column = x.ndim == 2 and x.shape[1] == 1
+        if input_was_column:
+            x = x[:, 0]
+        elif x.ndim != 1:
+            raise ValueError(
+                "HessianFFTCoupling._matvec expects a one-dimensional vector "
+                f"or a single-column vector, got shape {x.shape}"
+            )
+        if x.shape[0] != self.shape[1]:
+            raise ValueError(
+                f"HessianFFTCoupling._matvec received length {x.shape[0]}; "
+                f"expected {self.shape[1]}"
+            )
+
+        result = self._matmat(x[:, None])[:, 0]
+        if input_was_column:
+            return result[:, None]
+        return result
+
+    def _rmatvec(self, x):
+        return self._matvec(x)
+
+    def _rmatmat(self, X):
+        return self._matmat(X)
+
+
+class HessianFFTCouplingCPU(HessianFFTCouplingMixin, LinearOperator):
+    backend = "numpy"
+    xp = np
+
+    def __init__(
+        self,
+        phonon,
+        field,
+        coupling_strength,
+        dtype=np.complex128,
+        sum_method=None,
+    ):
+        self._init_fft_coupling(
             phonon=phonon,
             field=field,
             coupling_strength=coupling_strength,
             dtype=dtype,
-            sum_method="nufft",
+            sum_method=sum_method,
         )
+        super().__init__(shape=(2 * self.N, 2 * self.N), dtype=dtype)
+
+
+class HessianFFTCouplingGPU(
+    HessianFFTCouplingMixin,
+    CuPyLinearOperator if CuPyLinearOperator is not None else LinearOperator,
+):
+    backend = "cupy"
+
+    def __init__(
+        self,
+        phonon,
+        field,
+        coupling_strength,
+        dtype=np.complex128,
+        sum_method=None,
+    ):
+        if cp is None or CuPyLinearOperator is None:
+            raise ImportError("cupy/cupyx is required for HessianFFTCouplingGPU")
+        if getattr(field, "backend", "numpy") != "cupy":
+            raise ValueError("field must be constructed with backend='cupy' for HessianFFTCouplingGPU")
+
+        self.xp = cp
+        self._init_fft_coupling(
+            phonon=phonon,
+            field=field,
+            coupling_strength=coupling_strength,
+            dtype=dtype,
+            sum_method=sum_method,
+        )
+        super().__init__(shape=(2 * self.N, 2 * self.N), dtype=dtype)
+
+
+def HessianFFTCoupling(
+        phonon,
+        field,
+        coupling_strength,
+        dtype=np.complex128,
+        sum_method=None,
+        backend="numpy",
+        ):
+    if backend == "numpy":
+        return HessianFFTCouplingCPU(
+            phonon=phonon,
+            field=field,
+            coupling_strength=coupling_strength,
+            dtype=dtype,
+            sum_method=sum_method,
+        )
+    if backend == "cupy":
+        return HessianFFTCouplingGPU(
+            phonon=phonon,
+            field=field,
+            coupling_strength=coupling_strength,
+            dtype=dtype,
+            sum_method=sum_method,
+        )
+    raise ValueError("backend must be either 'numpy' or 'cupy'")
+
+
+def HessianNUFFTCoupling(
+        phonon,
+        field,
+        coupling_strength,
+        dtype=np.complex128,
+        backend="numpy",
+        ):
+    return HessianFFTCoupling(
+        phonon=phonon,
+        field=field,
+        coupling_strength=coupling_strength,
+        dtype=dtype,
+        sum_method="nufft",
+        backend=backend,
+    )
 
 def generate_hessian_matrix(phonon, field, coupling_strength, dtype=np.float64):
     """
