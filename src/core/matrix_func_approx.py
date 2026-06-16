@@ -7,9 +7,13 @@ sys.path.append(path)
 
 import numpy as np
 from scipy.sparse.linalg import LinearOperator
+try:
+    from cupyx.scipy.sparse.linalg import LinearOperator as CuPyLinearOperator
+except ImportError:  # pragma: no cover - cupy is optional
+    CuPyLinearOperator = None
 
         
-class LanczosApproxSqrtMatrix(LinearOperator):
+class LanczosApproxSqrtMatrixMixin:
     """
     Lanczos algorithm for approximating the action of a matrix function, e.g. 
     approximating y = sqrt(M)x without having to explicitly forming sqrt(M).
@@ -28,7 +32,11 @@ class LanczosApproxSqrtMatrix(LinearOperator):
     check_tol : int
         Compute the tolerance for every N=check_tol iterations
     dtype : 
-        Data type
+        Public LinearOperator data type.
+    work_dtype :
+        Internal Lanczos basis data type. For real symmetric operators applied to
+        real probes, this can be a real dtype even if the later HKPM recurrence is
+        complex.
 
     Notes:
     ------
@@ -37,18 +45,18 @@ class LanczosApproxSqrtMatrix(LinearOperator):
     
         
     """
-    def __init__(
+    def _init_lanczos_sqrt(
             self,
             operator,
             lanczos_deg,
             tol = 1e-5,
             check_tol = 10,
-            dtype = np.complex64
+            dtype = np.complex64,
+            work_dtype = np.float64,
+            xp = np
             ):
         
-        assert isinstance(operator, LinearOperator) or \
-            (isinstance(operator, np.ndarray) and len(operator.shape) == 2)
-        
+        self.xp = xp
         self._M = lambda vec: operator @ vec
         
         self.lanczos_deg = lanczos_deg
@@ -64,50 +72,78 @@ class LanczosApproxSqrtMatrix(LinearOperator):
 
         self.dtype = dtype
 
-        super().__init__(shape = (self.operator_dim, self.operator_dim), dtype = dtype)
+        self.work_dtype = np.dtype(work_dtype)
+
+    def _as_work_array(self, values):
+        values = self.xp.asarray(values)
+        if np.issubdtype(self.work_dtype, np.floating) and np.issubdtype(
+                values.dtype,
+                np.complexfloating,
+                ):
+            imag_norm = self.xp.linalg.norm(self.xp.imag(values))
+            if self._scalar(imag_norm) > 1e-10:
+                raise ValueError(
+                    "LanczosApproxSqrtMatrix received a complex operator output "
+                    "while using a real work_dtype. Use a complex work_dtype or "
+                    "check that the Hessian action preserves real vectors."
+                )
+            values = self.xp.real(values)
+        return values.astype(self.work_dtype, copy=False)
+
+    def _scalar(self, value):
+        if hasattr(value, "item"):
+            return value.item()
+        return value
 
     def _batch_lanczos_process(self, vec, lanczos_deg):
         """
         Building the Krylov basis and computing the alpha and beta coefficient
         """
+        xp = self.xp
+        vec = self._as_work_array(vec)
+
         # assume vec to have nvecs x N vector
         Mdim = vec.shape[0]
         nvecs = vec.shape[1]
 
         assert Mdim == self.operator_dim
 
-        alpha_list = np.full((lanczos_deg, nvecs), np.nan, dtype=np.complex128)
+        alpha_list = xp.full((lanczos_deg, nvecs), xp.nan, dtype=self.work_dtype)
 
         # beta list will contain [beta_2, beta_3, ..., beta_k, beta_{k+1}], which has k element
         # beta_0 is excluded as it is 0
         # when building the tridiagonal matrix, the last element will be excluded
-        beta_list  = np.full((lanczos_deg, nvecs), np.nan, dtype=np.float64)
+        beta_list  = xp.full((lanczos_deg, nvecs), xp.nan, dtype=self.work_dtype)
 
         # list of Q [Q_1, Q_2 , Q_3, ..., Q_k, Q_{k+1}]
         # the first Q_1 is the initially provided vector
         # note that there are one more Q compare to alpha's
-        allq_list = np.full((lanczos_deg + 1, Mdim, nvecs), np.nan, dtype=np.complex128)
+        allq_list = xp.full(
+                (lanczos_deg + 1, Mdim, nvecs),
+                xp.nan,
+                dtype=self.work_dtype
+                )
 
-        active_list = np.arange(nvecs)
+        active_list = xp.arange(nvecs)
 
-        vec_norm = np.linalg.norm(vec, axis = 0)
-        if np.any(np.isclose(vec_norm, 0.0, atol=1e-14)):
+        vec_norm = xp.linalg.norm(vec, axis = 0)
+        if self._scalar(xp.any(xp.isclose(vec_norm, 0.0, atol=1e-14))):
             raise ValueError("LanczosApproxSqrtMatrix cannot normalize zero input vectors")
 
-        q_prev = np.zeros(vec.shape)
+        q_prev = xp.zeros(vec.shape, dtype=self.work_dtype)
         q_curr = vec / vec_norm[None, :]
 
         allq_list[0, :, :] = q_curr
 
-        beta_curr = np.zeros(nvecs)
+        beta_curr = xp.zeros(nvecs, dtype=self.work_dtype)
 
         def refill_scalars(values, active_indices):
-            refill_array = np.full(nvecs, np.nan, dtype=values.dtype)
+            refill_array = xp.full(nvecs, xp.nan, dtype=values.dtype)
             refill_array[active_indices] = values
             return refill_array
 
         def refill_vectors(values, active_indices):
-            refill_array = np.full((Mdim, nvecs), np.nan, dtype=np.result_type(values.dtype, np.complex128))
+            refill_array = xp.full((Mdim, nvecs), xp.nan, dtype=self.work_dtype)
             refill_array[:, active_indices] = values
             return refill_array
 
@@ -127,21 +163,22 @@ class LanczosApproxSqrtMatrix(LinearOperator):
 
             # calculating q_{i+1}, which has the shape of N x nvecs
             q_next_ = self._M(q_curr_) - beta_curr_[None, :] * q_prev_
+            q_next_ = self._as_work_array(q_next_)
 
             # calculating alpha_{i}, each is a scalar for each probe, thus has shape nvecs
-            alpha_curr_ = np.einsum('ij,ij->j', q_next_, q_curr_.conj())
+            alpha_curr_ = xp.einsum('ij,ij->j', q_next_, q_curr_.conj())
 
             q_next_ = q_next_ - alpha_curr_[None,:] * q_curr_
 
             # calculating beta_{i+1}, each is a scalar for each probe, thus has shape nvecs
-            beta_next_ = np.linalg.norm(q_next_, axis = 0)
+            beta_next_ = xp.linalg.norm(q_next_, axis = 0)
 
             # add alpha and beta to the list
             alpha_list[i, :] = refill_scalars(alpha_curr_, active_list)
 
             # drop probes whose next Lanczos vector vanishes
-            keep_mask = ~np.isclose(beta_next_, 0.0, atol=1e-10)
-            if not np.any(keep_mask):
+            keep_mask = ~xp.isclose(beta_next_, 0.0, atol=1e-10)
+            if not self._scalar(xp.any(keep_mask)):
                 break
 
             q_next_ = q_next_[:, keep_mask] / beta_next_[None, keep_mask]
@@ -173,10 +210,11 @@ class LanczosApproxSqrtMatrix(LinearOperator):
                     prev_matmat = curr_matmat
                     continue
                 
-                rmsd = np.sqrt(np.mean(np.abs(curr_matmat - prev_matmat)**2))
-                print(f"Lanczos iteration # {i}, RMSD = ", rmsd)
+                rmsd = xp.sqrt(xp.mean(xp.abs(curr_matmat - prev_matmat)**2))
+                rmsd_value = self._scalar(rmsd)
+                print(f"Lanczos iteration # {i}, RMSD = ", rmsd_value)
 
-                if rmsd < self.tol:
+                if rmsd_value < self.tol:
                     break
 
                 prev_matmat = curr_matmat
@@ -184,6 +222,7 @@ class LanczosApproxSqrtMatrix(LinearOperator):
         return alpha_list, beta_list, allq_list, vec_norm
 
     def _compute_single_output(self, alpha, beta, allq, vec_norm):
+        xp = self.xp
 
         assert len(alpha.shape) == 1
         assert len(beta.shape) == 1
@@ -199,37 +238,38 @@ class LanczosApproxSqrtMatrix(LinearOperator):
                 f"for {len(alpha)} Lanczos coefficients, got shape {allq.shape}"
             )
 
-        T = np.zeros((N, N), dtype=np.result_type(alpha.dtype, beta.dtype))
-        np.fill_diagonal(T, alpha)
+        T = xp.zeros((N, N), dtype=xp.result_type(alpha.dtype, beta.dtype))
+        xp.fill_diagonal(T, alpha)
 
         offdiag_len = min(N - 1, len(beta))
-        off_diag_idx = np.arange(offdiag_len)
+        off_diag_idx = xp.arange(offdiag_len)
         T[off_diag_idx, off_diag_idx + 1] = beta[:offdiag_len]
         T[off_diag_idx + 1, off_diag_idx] = beta[:offdiag_len]
 
-        eigvals, eigvecs = np.linalg.eigh(T)
-        if np.any(eigvals < -1e-12):
+        eigvals, eigvecs = xp.linalg.eigh(T)
+        if self._scalar(xp.any(eigvals < -1e-12)):
             raise ValueError(
                 "Lanczos tridiagonal has negative eigenvalues; "
                 "matrix square root requires a positive semidefinite operator."
             )
-        eigvals = np.clip(eigvals, 0.0, None)
+        eigvals = xp.clip(eigvals, 0.0, None)
 
         first_eigvec = eigvecs[0, :]
-        coef = np.einsum('ij,j->i', eigvecs, np.sqrt(eigvals) * first_eigvec.conj())
+        coef = xp.einsum('ij,j->i', eigvecs, xp.sqrt(eigvals) * first_eigvec.conj())
 
-        output = vec_norm * np.einsum('kn,k->n',allq, coef)
+        output = vec_norm * xp.einsum('kn,k->n',allq, coef)
 
         return output 
 
     def _compute_matmat_from_lanczos(self, X, alpha_list, beta_list, allq_list, vec_norm):
+        xp = self.xp
         
-        output = np.zeros(X.shape, dtype = np.complex128)
+        output = xp.zeros(X.shape, dtype = self.work_dtype)
 
         for i in range(X.shape[1]):
-            alpha_count = np.sum(~np.isnan(alpha_list[:, i]))
-            beta_count = np.sum(~np.isnan(beta_list[:, i]))
-            q_count = np.sum(np.any(~np.isnan(allq_list[:, :, i]), axis=1))
+            alpha_count = int(self._scalar(xp.sum(~xp.isnan(alpha_list[:, i]))))
+            beta_count = int(self._scalar(xp.sum(~xp.isnan(beta_list[:, i]))))
+            q_count = int(self._scalar(xp.sum(xp.any(~xp.isnan(allq_list[:, :, i]), axis=1))))
 
             alpha = alpha_list[:alpha_count, i]
             beta = beta_list[:beta_count, i]
@@ -241,13 +281,15 @@ class LanczosApproxSqrtMatrix(LinearOperator):
 
     def _matmat(self, X):
 
+        X = self._as_work_array(X)
+
         lanczos_result = self._batch_lanczos_process(X, self.lanczos_deg)
         alpha_list, beta_list, allq_list, vec_norm = lanczos_result
 
         return self._compute_matmat_from_lanczos(X, alpha_list, beta_list, allq_list, vec_norm)
 
     def _matvec(self, x):
-        x = np.asarray(x)
+        x = self._as_work_array(x)
         input_was_column = x.ndim == 2 and x.shape[1] == 1
         if input_was_column:
             result = self._matmat(x)[:, 0]
@@ -264,3 +306,93 @@ class LanczosApproxSqrtMatrix(LinearOperator):
     
     def _rmatvec(self, x):
         return self._matvec(x)
+
+
+class LanczosApproxSqrtMatrixCPU(LanczosApproxSqrtMatrixMixin, LinearOperator):
+    def __init__(
+            self,
+            operator,
+            lanczos_deg,
+            tol = 1e-5,
+            check_tol = 10,
+            dtype = np.complex64,
+            work_dtype = np.float64
+            ):
+        if not (
+                isinstance(operator, LinearOperator)
+                or (isinstance(operator, np.ndarray) and len(operator.shape) == 2)
+                ):
+            raise TypeError("operator must be a scipy LinearOperator or a 2D ndarray")
+
+        self._init_lanczos_sqrt(
+                operator=operator,
+                lanczos_deg=lanczos_deg,
+                tol=tol,
+                check_tol=check_tol,
+                dtype=dtype,
+                work_dtype=work_dtype,
+                xp=np,
+                )
+        super().__init__(shape=(self.operator_dim, self.operator_dim), dtype=dtype)
+
+
+class LanczosApproxSqrtMatrixGPU(
+        LanczosApproxSqrtMatrixMixin,
+        CuPyLinearOperator if CuPyLinearOperator is not None else LinearOperator,
+        ):
+    def __init__(
+            self,
+            operator,
+            lanczos_deg,
+            tol = 1e-5,
+            check_tol = 10,
+            dtype = np.complex64,
+            work_dtype = np.float64
+            ):
+        if CuPyLinearOperator is None:
+            raise ImportError("cupy/cupyx is required for LanczosApproxSqrtMatrixGPU")
+        if not isinstance(operator, CuPyLinearOperator):
+            raise TypeError("operator must be a cupyx LinearOperator for backend='cupy'")
+
+        import cupy as cp
+
+        self._init_lanczos_sqrt(
+                operator=operator,
+                lanczos_deg=lanczos_deg,
+                tol=tol,
+                check_tol=check_tol,
+                dtype=dtype,
+                work_dtype=work_dtype,
+                xp=cp,
+                )
+        super().__init__(shape=(self.operator_dim, self.operator_dim), dtype=dtype)
+
+
+def LanczosApproxSqrtMatrix(
+        operator,
+        lanczos_deg,
+        tol = 1e-5,
+        check_tol = 10,
+        dtype = np.complex64,
+        work_dtype = np.float64,
+        backend = "numpy",
+        ):
+    if backend == "numpy":
+        return LanczosApproxSqrtMatrixCPU(
+                operator=operator,
+                lanczos_deg=lanczos_deg,
+                tol=tol,
+                check_tol=check_tol,
+                dtype=dtype,
+                work_dtype=work_dtype,
+                )
+    if backend == "cupy":
+        return LanczosApproxSqrtMatrixGPU(
+                operator=operator,
+                lanczos_deg=lanczos_deg,
+                tol=tol,
+                check_tol=check_tol,
+                dtype=dtype,
+                work_dtype=work_dtype,
+                )
+    raise ValueError("backend must be either 'numpy' or 'cupy'")

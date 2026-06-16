@@ -1,7 +1,7 @@
 import sys
 import time
 from pathlib import Path
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 try:
@@ -41,6 +41,40 @@ def _is_cupy_linear_operator(operator):
         and isinstance(operator, CuPyLinearOperator)
     )
 
+
+def _array_module_from_backend(backend):
+    if backend == "numpy":
+        return np
+    if backend == "cupy":
+        if CuPyLinearOperator is None:
+            raise ImportError("cupy/cupyx is required for backend='cupy'")
+        import cupy as cp
+        return cp
+    raise ValueError("backend must be either 'numpy' or 'cupy'")
+
+
+def _validate_backend_operator(operator, name, backend):
+    if backend == "numpy":
+        if not (
+                isinstance(operator, LinearOperator)
+                or (isinstance(operator, np.ndarray) and len(operator.shape) == 2)
+                ):
+            raise TypeError(f"{name} must be a scipy LinearOperator or ndarray for backend='numpy'")
+    elif backend == "cupy":
+        if not _is_cupy_linear_operator(operator):
+            raise TypeError(f"{name} must be a cupyx LinearOperator for backend='cupy'")
+    else:
+        raise ValueError("backend must be either 'numpy' or 'cupy'")
+
+
+def _eigsh(operator, backend, **kwargs):
+    if backend == "numpy":
+        return eigsh(operator, **kwargs)
+    if backend == "cupy":
+        from cupyx.scipy.sparse.linalg import eigsh as cupy_eigsh
+        return cupy_eigsh(operator, **kwargs)
+    raise ValueError("backend must be either 'numpy' or 'cupy'")
+
 def generate_stochastic_probes(
         hessian_shape, 
         nvecs, 
@@ -62,6 +96,7 @@ class HkpmResult:
     moments : np.ndarray
     projector_names : list
     Hw_scalar : float | complex
+    metadata : dict = field(default_factory=dict)
 
 
 class BaseHKPM:
@@ -110,7 +145,12 @@ class BaseHKPM:
             pad : float = 1.1,
             power_iteration_param : dict = {"max_iter" : 1000, "tol" : 1e-5},
             dtype = np.complex64,
+            backend = "numpy",
             ):
+        self.backend = backend
+        self.xp = _array_module_from_backend(backend)
+
+        _validate_backend_operator(hessian, "hessian", backend)
         
         if not (
             (isinstance(hessian, np.ndarray) or _is_linear_operator(hessian))
@@ -119,6 +159,8 @@ class BaseHKPM:
             raise TypeError("hessian must be a square array or LinearOperator")
         
         self.hessian_shape = hessian.shape[0]
+
+        _validate_backend_operator(symplecticJ, "symplecticJ", backend)
         
         if not (
             _is_linear_operator(symplecticJ)
@@ -129,6 +171,7 @@ class BaseHKPM:
         
         if isinstance(projector, list):
             for Pi in projector:
+                _validate_backend_operator(Pi, "projector", backend)
                 if not (
                     _is_linear_operator(Pi)
                     and Pi.shape == (self.hessian_shape, self.hessian_shape)
@@ -152,6 +195,7 @@ class BaseHKPM:
                     )
 
         elif _is_linear_operator(projector):
+            _validate_backend_operator(projector, "projector", backend)
             if projector.shape != (self.hessian_shape, self.hessian_shape):
                 raise ValueError("projector has an incompatible shape")
             self.num_projectors = 1
@@ -173,6 +217,7 @@ class BaseHKPM:
             K = hessian,
             J = self.J,
             dtype = dtype,
+            backend = backend,
             **power_iteration_param
             )
         
@@ -565,10 +610,10 @@ class LanczosHKPM(BaseHKPM):
             symplecticJ, 
             projector,
             projector_names,
-            hessian_GPU = None,
-            symplecticJ_GPU = None,
+            backend = "numpy",
             lanczos_deg = 100,
             lanczos_tol = 1e-5,
+            lanczos_dtype = np.float64,
             pad=1.1, 
             power_iteration_param={ "max_iter": 1000,"tol": 1e-5 },
             skip_pd_check = False,
@@ -582,37 +627,24 @@ class LanczosHKPM(BaseHKPM):
             projector_names = projector_names,
             pad = pad, 
             power_iteration_param = power_iteration_param,
-            dtype = dtype
+            dtype = dtype,
+            backend = backend,
             )
         
         self.lanczos_deg = lanczos_deg
+        self.K = hessian
         self.J_recurrence = self.J
 
-        if hessian_GPU is None:
-            self.xp = np
-            self.K = hessian
-        else:
-            if CuPyLinearOperator is None:
-                raise ImportError("cupy/cupyx is required for LanczosHKPM GPU recurrence")
-            if not _is_cupy_linear_operator(hessian_GPU):
-                raise TypeError("hessian_GPU must be a cupyx LinearOperator")
-            if symplecticJ_GPU is None:
-                if not _is_cupy_linear_operator(self.J):
-                    raise ValueError(
-                        "symplecticJ_GPU is required when the setup symplecticJ is not a cupyx LinearOperator"
-                    )
-                symplecticJ_GPU = self.J
-            elif not _is_cupy_linear_operator(symplecticJ_GPU):
-                raise TypeError("symplecticJ_GPU must be a cupyx LinearOperator")
-
-            self.K = hessian_GPU
-            self.J_recurrence = symplecticJ_GPU
-
-            import cupy as cp
-            self.xp = cp
-
         if not skip_pd_check:
-            smallest_eig = eigsh(hessian, which = 'SA', k = 1, return_eigenvectors=False)[0]
+            smallest_eig = _eigsh(
+                    hessian,
+                    self.backend,
+                    which = 'SA',
+                    k = 1,
+                    return_eigenvectors=False,
+                    )[0]
+            if hasattr(smallest_eig, "item"):
+                smallest_eig = smallest_eig.item()
 
             try: 
                 assert smallest_eig > 0
@@ -620,27 +652,30 @@ class LanczosHKPM(BaseHKPM):
                 raise Exception("Smallest eigenvalues is non-positive. The provided Hessian is not positive-definite!")
 
         self.rootK = LanczosApproxSqrtMatrix(
-            operator = hessian,
+            operator = self.K,
             lanczos_deg = lanczos_deg,
             tol = lanczos_tol,
-            dtype = self.dtype
+            dtype = self.dtype,
+            work_dtype = lanczos_dtype,
+            backend = self.backend
         )
 
     def _init_transform_probes(self, X):
-        return self.rootK @ X
+        X = self.xp.asarray(X)
+        return self.rootK @ self.xp.asarray(self.xp.real(X), dtype=self.rootK.work_dtype)
     
     def _init_step(self, X):
 
         if isinstance(self.Pi, list):
-            result = np.zeros(
+            result = self.xp.zeros(
                 (self.num_projectors, X.shape[0], X.shape[1]),
                 dtype = self.dtype
                 )
             for i, Pi in enumerate(self.Pi):
-                result[i, :, :] = 1j * (Pi @ (self.J @ (Pi @ X)))
+                result[i, :, :] = 1j * (Pi @ (self.J_recurrence @ (Pi @ X)))
         
         elif _is_linear_operator(self.Pi):
-            result = 1j * (self.Pi @ (self.J @ (self.Pi @ X)))
+            result = 1j * (self.Pi @ (self.J_recurrence @ (self.Pi @ X)))
         else:
             raise TypeError("projector must be a LinearOperator or list")
 

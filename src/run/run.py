@@ -6,6 +6,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
+DEFAULT_OUTPUT_DIR = REPO_ROOT.parent / "datadump"
 
 import numpy as np
 
@@ -138,7 +139,7 @@ def _update_existing_result(exist_result, result_dict):
 def _output_path(args):
     backend_suffix = "-gpu" if args.backend == "cupy" else ""
     output_name = f"{args.optic_type}-{args.method}{backend_suffix}.pkl"
-    output = args.output or output_name
+    output = args.output or str(DEFAULT_OUTPUT_DIR)
     output_path = Path(output)
     if output_path.is_dir():
         output_path = output_path / output_name
@@ -295,31 +296,66 @@ def _as_numpy_hkpm_result(kpm_result):
     return kpm_result
 
 
+def _shape_of(value):
+    if value is None:
+        return None
+    shape = getattr(value, "shape", None)
+    if shape is None:
+        try:
+            return (len(value),)
+        except TypeError:
+            return None
+    return tuple(int(dim) for dim in shape)
+
+
+def _hkpm_metadata(args, phonon, field, H_operator, projector, J):
+    if isinstance(projector, list):
+        projector_types = [type(Pi).__name__ for Pi in projector]
+    else:
+        projector_types = type(projector).__name__
+
+    return {
+        "backend": args.backend,
+        "method": args.method,
+        "H_shape": tuple(int(dim) for dim in H_operator.shape),
+        "H_type": type(H_operator).__name__,
+        "J_type": type(J).__name__,
+        "projector_type": projector_types,
+        "field_N_photon": getattr(field, "N_photon", None),
+        "field_k_vectors_shape": _shape_of(getattr(field, "k_vectors", None)),
+        "field_k_shape": _shape_of(getattr(field, "k", None)),
+        "phonon_N": getattr(phonon, "N", None),
+        "phonon_R_shape": _shape_of(getattr(phonon, "R", None)),
+        "kpm_moments": args.kpm_moments,
+        "nvecs": args.nvecs,
+        "seed": args.seed,
+    }
+
+
 def _solve_with_hkpm(args, phonon, field, g, field_gpu=None):
 
     if args.backend == "cupy" and args.method != "lanczos-fft":
         raise ValueError("--backend cupy is only supported for --method lanczos-fft")
 
-    H_operator = _construct_hessian(args.method, phonon, field, g, backend="numpy")
-
-    photon_projector = OperatorProjector(operator=H_operator, projection = 'photon')
-    phonon_projector = OperatorProjector(operator=H_operator, projection = 'phonon')
-
-    J = symplecticJ(N=H_operator.shape[0], dtype=np.complex128, backend="numpy")
-    H_operator_gpu = None
-    J_gpu = None
-
     if args.backend == "cupy":
         if field_gpu is None:
             raise ValueError("field_gpu is required for --backend cupy")
-        H_operator_gpu = _construct_hessian(
+        H_operator = _construct_hessian(
             args.method,
             phonon,
             field_gpu,
             g,
             backend="cupy",
         )
-        J_gpu = symplecticJ(N=H_operator.shape[0], dtype=np.complex128, backend="cupy")
+    else:
+        H_operator = _construct_hessian(args.method, phonon, field, g, backend="numpy")
+
+    projector = [
+        OperatorProjector(operator=H_operator, projection='photon', backend=args.backend),
+        OperatorProjector(operator=H_operator, projection='phonon', backend=args.backend),
+    ]
+
+    J = symplecticJ(N=H_operator.shape[0], dtype=np.complex128, backend=args.backend)
 
     hkpm_params = {
         'lanczos_deg': 80,
@@ -330,10 +366,9 @@ def _solve_with_hkpm(args, phonon, field, g, field_gpu=None):
     lanczos_hkpm = LanczosHKPM(
         hessian=H_operator,
         symplecticJ=J,
-        projector=[photon_projector, phonon_projector],
+        projector=projector,
         projector_names = ['photon', 'phonon'],
-        hessian_GPU=H_operator_gpu,
-        symplecticJ_GPU=J_gpu,
+        backend=args.backend,
         skip_pd_check=True,
         **hkpm_params
     )
@@ -344,6 +379,14 @@ def _solve_with_hkpm(args, phonon, field, g, field_gpu=None):
         'seed': args.seed,
     }
     kpm_result = lanczos_hkpm.compute_moment(**moment_params)
+    kpm_result.metadata = _hkpm_metadata(
+        args=args,
+        phonon=phonon,
+        field=field_gpu if args.backend == "cupy" else field,
+        H_operator=H_operator,
+        projector=projector,
+        J=J,
+    )
 
     return _as_numpy_hkpm_result(kpm_result)
 

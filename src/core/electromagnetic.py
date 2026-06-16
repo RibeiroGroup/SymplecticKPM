@@ -50,8 +50,23 @@ class BaseField:
             Dimension of the Cavity/WaveGuide along the y direction.
         Lz : float
             Dimension of the Cavity/WaveGuide along the z direction.
-        kxy : np.ndarray of shape (N, 2)
-            List of 
+        kxy : np.ndarray of shape (N1, 2)
+            List of x and y component of the wavevector k
+        kz : np.array of shape (N2)
+            List of the z component of the wavevector. The wavevectors 
+            are assembled as the combination of all kxy and kz. See the
+            method `_assemble_kvectors` for the assemble of k-vectors.
+        ignore_V : bool
+            Whether to ignore volumn in the scaling of the coupling.
+            Useful if V has been included in the Rabi splitting.
+        sum_method : str, ['nufft', 'fft'], default fft
+            Whether to use Non-Uniform Fast Fourier Transform (NUFFT)
+            or Fast Fourier Transform (FFT). Note that FFT require 
+            uniform grid of atoms position and wavevector kz.
+        backend : str, ['numpy', 'cupy]
+            Computing backend. Choose 'numpy' for CPU and choose 
+            'cupy' for GPU. cuFINUFFT is automatically use for the
+            latter option.
         """
 
         self.sum_method = self._normalize_sum_method(sum_method)
@@ -81,6 +96,9 @@ class BaseField:
 
     @staticmethod
     def _normalize_backend(backend):
+        """
+        Check backend argument.
+        """
         backend = str(backend).lower()
         if backend == "numpy":
             return backend
@@ -157,6 +175,10 @@ class BaseField:
         return scaled_z, z_ref, scale
         
     def _assemble_kvectors(self, kxy, kz):
+        """
+        Assemble the 3-components k-vectors from the provided list
+        of kxy and kz.
+        """
 
         kxy_ = np.repeat(kxy, len(kz), axis = 0)
         kz_ = np.tile(kz, kxy.shape[0])[:,None]
@@ -164,6 +186,18 @@ class BaseField:
         return np.hstack([kxy_, kz_])
 
     def _kxR(self, R, index = None):
+        """
+        Perform the outer product of k-vector and the position
+        
+        Parameters:
+        -----------
+        R : np.ndarray of shape (M, 3) or (M)
+            Position
+        index : None | int, default: None
+            The index where to perform outer product between 
+            R[:, index] and self.k[:, index]. If None is provided,
+            the product is performed on all three axis.
+        """
 
         if index is None:
             return np.einsum('ki,mi->km',self.k_vectors, R)
@@ -188,6 +222,18 @@ class BaseField:
         return self._eval_mode_function_TE(R), self._eval_mode_function_TM(R)
 
     def get_hessian(self, form, dtype=np.complex64, backend=None):
+        """
+        Get Pseudo-Hessian in the form of dense matrix or the LinearOperator objects
+        
+        Parameters:
+        -----------
+        form : str, ['matrix', 'operator']
+            The form of the Hessian matrix, whether the return is a matrix or an operator.
+        dtype : data type
+            Data type
+        backend : str, ['numpy', 'cupy']
+            Computing backend. Numpy on CPU and cupy for GPU.
+        """
         backend = self.backend if backend is None else self._normalize_backend(backend)
         frequencies = np.tile(self.omega, 2)
         if form == "matrix":
@@ -208,6 +254,10 @@ class BaseField:
         raise ValueError(f"Unsupported Hessian form: {form}")
 
     def _sum_over_atoms_fft(self, values, z):
+        """
+        Performing sum over atoms using FFT. Values is assumed to be 1-dimensional.
+        Using the _batch version below for array of 
+        """
         values = np.asarray(values)
         z = np.asarray(z)
 

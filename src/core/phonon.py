@@ -470,12 +470,6 @@ def _add_spring_to_q_block(q_block, index_i, index_j, spring_constant):
     q_block[index_i, index_j] -= spring_constant
     q_block[index_j, index_i] -= spring_constant
 
-class BasePhononHessian(LinearOperator):
-    def __init__(self, dtype, shape):
-        self.xp = np
-        super().__init__(dtype=dtype, shape=shape)
-
-
 class LinearPhononChainHessianMixin:
     def _init_linear_chain_data(self, spring_constants, pinning, masses):
         xp = self.xp
