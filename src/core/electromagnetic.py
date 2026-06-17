@@ -255,8 +255,16 @@ class BaseField:
 
     def _sum_over_atoms_fft(self, values, z):
         """
-        Performing sum over atoms using FFT. Values is assumed to be 1-dimensional.
-        Using the _batch version below for array of 
+        Performing sum over atoms using FFT. 
+        Values is assumed to be 1-dimensional.
+        Using the _batch version below for array of coefficients/source.
+        Note that the provided kz have to be uniform.
+
+        Parameters:
+        -----------
+        values : xp.ndarray, xp depend on backend.
+            
+
         """
         values = np.asarray(values)
         z = np.asarray(z)

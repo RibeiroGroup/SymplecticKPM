@@ -35,15 +35,14 @@ def _indices_mask(dim, indices, dtype, xp=np):
     half_dim = dim // 2
     if indices.ndim != 1:
         raise ValueError("indices must be one-dimensional")
-    if _scalar(xp.any(indices < 0)) or _scalar(xp.any(indices >= dim)):
-        raise ValueError("indices must be in [0, dim)")
+    if _scalar(xp.any(indices < 0)) or _scalar(xp.any(indices >= half_dim)):
+        raise ValueError("indices must be in [0, dim // 2)")
 
     keep_mask = xp.zeros(dim, dtype=dtype)
-    if indices.size and _scalar(xp.max(indices)) >= half_dim:
-        keep_mask[indices] = 1
-    else:
-        keep_mask[indices] = 1
-        keep_mask[half_dim + indices] = 1
+
+    keep_mask[indices] = 1
+    keep_mask[half_dim + indices] = 1
+    
     return indices, keep_mask
 
 

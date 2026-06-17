@@ -18,7 +18,7 @@ from core.hessian import HessianNUFFTCoupling, HessianDenseCoupling
 from core.hkpm import LanczosHKPM
 
 from core.projector import OperatorProjector
-from core.symplectic import full_williamson, get_photon_content, symplecticJ
+from core.symplectic import full_williamson, get_photon_content, symplecticJ, get_mode_content
 
 
 def parse_args():
@@ -27,6 +27,12 @@ def parse_args():
     parser.add_argument(
         '--output', '-O', type = str,
         default = ''
+    )
+
+    parser.add_argument(
+        '--force', '-F',
+        action = 'store_true',
+        help = "Overwrite an existing matching entry in the output pickle."
     )
 
     parser.add_argument(
@@ -188,7 +194,7 @@ def _process_field_parameters(args):
     base_frequency = args.phonon_freq if args.field_freq is None else args.field_freq
     max_frequency = args.max_field_freq
 
-    N = args.N
+    N = args.N * args.N_bundle
 
     Lx = Ly = CONST.calculate_cavity_length(base_frequency)
     Lz = CONST.calculate_cavity_Lx(max_frequency, base_frequency, N+2)
@@ -213,7 +219,7 @@ def _process_field_parameters(args):
 
 def _process_phonon_parameters(args, Lx, Ly, Lz):
 
-    N = args.N
+    N = args.N 
 
     kappa = CONST.convert_freq_to_spring_const(
         CONST.convert_wavenumber(args.phonon_freq), args.masses
@@ -332,8 +338,13 @@ def _hkpm_metadata(args, phonon, field, H_operator, projector, J):
     }
 
 
-def _solve_with_hkpm(args, phonon, field, g, field_gpu=None):
-
+def _construct_hessian_operator(
+        args,
+        phonon, 
+        field, 
+        g,
+        field_gpu=None):
+    
     if args.backend == "cupy" and args.method != "lanczos-fft":
         raise ValueError("--backend cupy is only supported for --method lanczos-fft")
 
@@ -350,11 +361,18 @@ def _solve_with_hkpm(args, phonon, field, g, field_gpu=None):
     else:
         H_operator = _construct_hessian(args.method, phonon, field, g, backend="numpy")
 
-    projector = [
-        OperatorProjector(operator=H_operator, projection='photon', backend=args.backend),
-        OperatorProjector(operator=H_operator, projection='phonon', backend=args.backend),
-    ]
+    return H_operator
 
+def _solve_with_hkpm(
+        args, 
+        field,
+        phonon,
+        H_operator, 
+        projector, 
+        projector_names, 
+        field_gpu=None
+        ):
+    
     J = symplecticJ(N=H_operator.shape[0], dtype=np.complex128, backend=args.backend)
 
     hkpm_params = {
@@ -367,7 +385,7 @@ def _solve_with_hkpm(args, phonon, field, g, field_gpu=None):
         hessian=H_operator,
         symplecticJ=J,
         projector=projector,
-        projector_names = ['photon', 'phonon'],
+        projector_names = projector_names,
         backend=args.backend,
         skip_pd_check=True,
         **hkpm_params
@@ -390,7 +408,9 @@ def _solve_with_hkpm(args, phonon, field, g, field_gpu=None):
 
     return _as_numpy_hkpm_result(kpm_result)
 
-def _solve_with_symplectic(phonon, field, g):
+def _solve_with_symplectic(
+        phonon, field, g, full_mode_content = False
+        ):
     H_operator = HessianDenseCoupling(phonon=phonon, field=field, coupling_strength=g)
     H_dense = np.real_if_close(H_operator @ np.eye(H_operator.shape[0]))
     H_dense = np.asarray(H_dense, dtype=np.float64)
@@ -405,13 +425,23 @@ def _solve_with_symplectic(phonon, field, g):
         H_operator.N_phonon,
         H_operator.N_phonon + H_operator.N_photon,
     )
-    photon_weight = np.real(get_photon_content(H_dense, S, qf_slice=q_photon_slice))
+    if full_mode_content:
+        mode_content = np.real(get_mode_content(H_dense, S))
 
-    return {
-        'omega': omega,
-        'photon_weight': photon_weight,
-        'runtime': runtime,
-    }
+        return {
+            'omega': omega,
+            'mode_content': mode_content,
+            'runtime': runtime,
+        }
+    
+    else:
+        photon_weight = np.real(get_photon_content(H_dense, S, qf_slice=q_photon_slice))
+
+        return {
+            'omega': omega,
+            'photon_weight': photon_weight,
+            'runtime': runtime,
+        }
 
 if __name__ == '__main__':
     args = parse_args()
@@ -420,9 +450,11 @@ if __name__ == '__main__':
         raise ValueError("--backend cupy is only supported for --method lanczos-fft")
 
     exists, output_path = _result_exists(args)
-    if exists:
+    if exists and not args.force:
         print(f"Skip existing {args.method} result in {output_path}")
         sys.exit(0)
+    if exists and args.force:
+        print(f"Force rewriting existing {args.method} result in {output_path}")
 
     field_params = _process_field_parameters(args)
     phonon_params = _process_phonon_parameters(
@@ -443,7 +475,30 @@ if __name__ == '__main__':
     if args.method == 'symplectic':
         result = _solve_with_symplectic(matter, field, g)
     else:
-        result = _solve_with_hkpm(args, matter, field, g, field_gpu=field_gpu)
+        H_operator = _construct_hessian_operator(
+            args,
+            phonon=matter,
+            field=field,
+            g=g,
+            field_gpu=field_gpu,
+        )
+
+        projector = [
+            OperatorProjector(operator=H_operator, projection='photon', backend=args.backend),
+            OperatorProjector(operator=H_operator, projection='phonon', backend=args.backend),
+        ]
+
+        projector_names = ['photon', 'phonon']
+
+        result = _solve_with_hkpm(
+            args=args, 
+            field=field,
+            phonon=matter,
+            H_operator=H_operator, 
+            projector=projector, 
+            projector_names=projector_names,
+            field_gpu=field_gpu
+            )
 
     result_dict = _result_dictionary(args, result)
     output_path = _write_result(args, result_dict)
