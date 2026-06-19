@@ -161,6 +161,9 @@ class BaseField:
         return kwargs
     
     def _scaled_z_for_nufft(self, z):
+        """
+        Scale the position variable to use with NUFFT.
+        """
         if cp is not None and isinstance(z, cp.ndarray):
             z = cp.asnumpy(z)
         z = np.asarray(z, dtype=np.float64)

@@ -347,15 +347,38 @@ def _solve_hkpm_ipr(args, phonon, field, field_gpu, g):
     )
     projectors, projector_names, coarse_grain = _site_projectors(args, H_operator)
 
-    kpm_result = RUN._solve_with_hkpm(
-        args=args,
-        field=field,
-        phonon=phonon,
-        H_operator=H_operator,
+    J = RUN.symplecticJ(N=H_operator.shape[0], dtype=np.complex128, backend=args.backend)
+
+    hkpm_params = {
+        'lanczos_deg': 80,
+        'lanczos_tol': 1e-8,
+        'power_iteration_param': {'max_iter': 200, 'tol': 1e-5},
+    }
+
+    lanczos_hkpm = RUN.LanczosHKPM(
+        hessian=H_operator,
+        symplecticJ=J,
         projector=projectors,
         projector_names=projector_names,
-        field_gpu=field_gpu,
+        backend=args.backend,
+        skip_pd_check=True,
+        **hkpm_params
     )
+
+    kpm_result = lanczos_hkpm.compute_ipr_moment(
+        M=args.kpm_moments,
+        nvecs=args.nvecs,
+        seed=args.seed,
+    )
+    kpm_result.metadata = RUN._hkpm_metadata(
+        args=args,
+        phonon=phonon,
+        field=field_gpu if args.backend == "cupy" else field,
+        H_operator=H_operator,
+        projector=projectors,
+        J=J,
+    )
+    kpm_result = RUN._as_numpy_hkpm_result(kpm_result)
 
     start = time.time()
     rho_sum = None

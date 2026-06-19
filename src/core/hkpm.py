@@ -633,7 +633,6 @@ class LanczosHKPM(BaseHKPM):
         
         self.lanczos_deg = lanczos_deg
         self.K = hessian
-        self.J_recurrence = self.J
 
         if not skip_pd_check:
             smallest_eig = _eigsh(
@@ -672,10 +671,10 @@ class LanczosHKPM(BaseHKPM):
                 dtype = self.dtype
                 )
             for i, Pi in enumerate(self.Pi):
-                result[i, :, :] = 1j * (Pi @ (self.J_recurrence @ (Pi @ X)))
+                result[i, :, :] = 1j * (Pi @ (self.J @ (Pi @ X)))
         
         elif _is_linear_operator(self.Pi):
-            result = 1j * (self.Pi @ (self.J_recurrence @ (self.Pi @ X)))
+            result = 1j * (self.Pi @ (self.J @ (self.Pi @ X)))
         else:
             raise TypeError("projector must be a LinearOperator or list")
 
@@ -683,13 +682,140 @@ class LanczosHKPM(BaseHKPM):
     
     def _step(self, X):
         return self.xp.asarray(
-            (1j * self.Hw_scalar) * (self.J_recurrence @ (self.K @ X))
+            (1j * self.Hw_scalar) * (self.J @ (self.K @ X))
         )
     
     def _rstep(self, X):
         return self.xp.asarray(
-            (1j * self.Hw_scalar) * (self.K @ (self.J_recurrence @ X))
+            (1j * self.Hw_scalar) * (self.K @ (self.J @ X))
         )
+    
+    def compute_ipr_moment(self, M, nvecs, phonon_indices, seed=1):
+        """
+        Compute HKPM moments for many q/p index projectors without forming
+        the full projector-expanded beta array.
+
+        For a projector Pi_S that keeps q/p coordinates S and S + N_half,
+        the generic HKPM trace uses
+
+            beta = -1j * Pi_S @ J @ Pi_S @ alpha
+
+        where alpha = sqrt(K) @ probes. With the convention
+        J @ [q, p] = [p, -q], the projected trace against alpha_n is
+
+            mu_n(S) = 1j * mean_vecs(
+                sum_i alpha[i] * alpha_n[i + N_half]
+                    - alpha[i + N_half] * alpha_n[i]
+            )
+
+        for i in S. This is equivalent to the generic multi-projector path,
+        but stores only the recurrence vectors instead of an array with shape
+        (num_projectors, hessian_shape, nvecs).
+        """
+
+        assert isinstance(phonon_indices, list)
+
+        probes = generate_stochastic_probes(
+            hessian_shape=self.hessian_shape,
+            nvecs=nvecs,
+            seed=seed,
+            dtype=self.dtype
+            )
+
+        moments = self.xp.zeros((M, self.num_projectors), dtype=self.dtype)
+
+        # time
+        start = time.time()
+
+        transformed_probes = self._init_transform_probes(probes)
+        print("Finish transforming probe, take ", time.time() - start, " s")
+
+
+        """
+        if not isinstance(self.Pi, list):
+            raise TypeError("compute_ipr_moment expects a list of index projectors")
+
+        projector_groups = {}
+        for projector_index, Pi in enumerate(self.Pi):
+            if not hasattr(Pi, "indices"):
+                raise TypeError("compute_ipr_moment requires projectors with an indices attribute")
+
+            indices = self.xp.asarray(Pi.indices, dtype=int)
+            if indices.ndim != 1:
+                raise ValueError("projector indices must be one-dimensional")
+            width = int(indices.shape[0])
+            if width not in projector_groups:
+                projector_groups[width] = {"columns": [], "indices": []}
+            projector_groups[width]["columns"].append(projector_index)
+            projector_groups[width]["indices"].append(indices)
+
+        for group in projector_groups.values():
+            group["columns"] = self.xp.asarray(group["columns"], dtype=int)
+            group["indices"] = self.xp.stack(group["indices"], axis=0)
+
+        # time
+        start = time.time()
+
+        transformed_probes = self._init_transform_probes(probes)
+        print("Finish transforming probe, take ", time.time() - start, " s")
+
+        # time
+        init_time = time.time() - start
+        start = time.time()
+
+        alpha_ref = self.xp.asarray(transformed_probes)
+        alpha_prev = alpha_ref
+        for group in projector_groups.values():
+            columns = group["columns"]
+            indices = group["indices"]
+            moments[0, columns] = 1j * self.xp.mean(self.xp.sum(
+                alpha_ref[indices, :] * alpha_prev[half_dim + indices, :]
+                - alpha_ref[half_dim + indices, :] * alpha_prev[indices, :],
+                axis=1,
+            ), axis=1)
+
+        alpha_curr = None
+        if M > 1:
+            alpha_curr = self._rstep(alpha_prev)
+            for group in projector_groups.values():
+                columns = group["columns"]
+                indices = group["indices"]
+                moments[1, columns] = 1j * self.xp.mean(self.xp.sum(
+                    alpha_ref[indices, :] * alpha_curr[half_dim + indices, :]
+                    - alpha_ref[half_dim + indices, :] * alpha_curr[indices, :],
+                    axis=1,
+                ), axis=1)
+
+        for i in tqdm.tqdm(range(2, M)):
+            alpha_next = 2 * self._rstep(alpha_curr) - alpha_prev
+
+            alpha_curr, alpha_prev = alpha_next, alpha_curr
+
+            for group in projector_groups.values():
+                columns = group["columns"]
+                indices = group["indices"]
+                moments[i, columns] = 1j * self.xp.mean(self.xp.sum(
+                    alpha_ref[indices, :] * alpha_next[half_dim + indices, :]
+                    - alpha_ref[half_dim + indices, :] * alpha_next[indices, :],
+                    axis=1,
+                ), axis=1)
+
+        self.alpha_curr, self.alpha_prev = alpha_curr, alpha_prev
+
+        # time
+        cheb_time = time.time() - start
+
+        runtime = {'init' : init_time, 'cheb' : cheb_time}
+
+        result = HkpmResult(
+            moments=moments.real,
+            runtime=runtime,
+            projector_names=self.projector_names,
+            Hw_scalar=self.Hw_scalar
+        )
+
+        return result
+        """
 
 def construct_approximator( 
         kpm_result : BaseHKPM | HkpmResult,
