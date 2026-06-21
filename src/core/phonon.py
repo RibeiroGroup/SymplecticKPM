@@ -463,7 +463,6 @@ def generate_bundle_hessian_matrix(
 
     return hessian
 
-
 def _add_spring_to_q_block(q_block, index_i, index_j, spring_constant):
     q_block[index_i, index_i] += spring_constant
     q_block[index_j, index_j] += spring_constant
@@ -532,7 +531,6 @@ class LinearPhononChainHessianMixin:
 
     def _rmatmat(self, X):
         return self._matmat(X)
-
 
 class LinearPhononChainHessianCPU(LinearPhononChainHessianMixin, LinearOperator):
     def __init__(

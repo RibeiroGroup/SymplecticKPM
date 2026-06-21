@@ -689,31 +689,114 @@ class LanczosHKPM(BaseHKPM):
         return self.xp.asarray(
             (1j * self.Hw_scalar) * (self.K @ (self.J @ X))
         )
+
+    def _ipr_local_moment(self, alpha_ref, alpha_m, indices):
+        half_dim = self.hessian_shape // 2
+        q_indices = indices
+        p_indices = half_dim + indices
+
+        return 1j * self.xp.mean(
+            alpha_ref[q_indices, :] * alpha_m[p_indices, :]
+            - alpha_ref[p_indices, :] * alpha_m[q_indices, :],
+            axis=1,
+        )
     
-    def compute_ipr_moment(self, M, nvecs, phonon_indices, seed=1):
+    def compute_ipr(
+            self, 
+            M, 
+            nvecs, 
+            projector, 
+            seed,
+            batch_size = 10000,
+            grid_size = 2000,
+            eps_min = 0.000001,
+            eps_max = 0.999999):
+        r"""
+        Compute Inverse Participation Ratio (IPR) from batched local DOS.
+
+        Parameters:
+        -----------
+        M : int 
+            Number of Chebyshev moment
+        nvecs : int
+            Number of random probe vectors
+        projector : IndicesProjectorCPU | IndicesProjectorGPU
+            Projector containing the q-half indices used for the local DOS.
+        seed : int
+            Random seed.
+        batch_size : int
+            Number of projector indices reconstructed in memory at a time.
+        grid_size : int
+            Number of points in the reconstructed energy grid.
+
+        Returns:
+        --------
+        dict
+            Dictionary with ``E``, ``rho_sum``, ``rho2_sum``, ``ipr``, and
+            runtime information.
+        
+        Notes:
+        ------
+        The computation of IPR begin with the computation of projected DOS on each provided
+        indices:
+            \rho_i(\omega) = \sum_m w_i \delta_(\omega - \omega_m)
+        This corresponding to using projector operator \Pi_i that:
+            \Pi_i [v_1 ... v_N v_{N+1} ... v_{2N}]^T = [0 ... v_i ... 0 ... v_{i+N} ... 0]^T
+        The moment is then:
+            \mu_n = v^T \Pi_i J \Pi_i a
+            = [0 ... -v_{i+N} ... 0 ... v_{i} ... 0]^T [0 ... a_{i} ... 0 ... a_{i+N} ... 0]^T
+            = -v_{i+N} * a_{i} + v_{i} * a_{i+N}
+        where a = T_n(v)
+        This suggests that this can be done in batch by:
+            [-v_N ... -v_{2N}] * [a_1 ... a_{N}] + [v_1 ... v_N] * [a_{i+N} ... a_{2N}]
+        with * is the element-wise multiplication.
         """
-        Compute HKPM moments for many q/p index projectors without forming
-        the full projector-expanded beta array.
+        if not isinstance(M, int):
+            raise TypeError("M must be an integer")
+        if M <= 0:
+            raise ValueError("M must be positive")
+        if not isinstance(nvecs, int):
+            raise TypeError("nvecs must be an integer")
+        if nvecs <= 0:
+            raise ValueError("nvecs must be positive")
+        if not isinstance(batch_size, int):
+            raise TypeError("batch_size must be an integer")
+        if batch_size <= 0:
+            raise ValueError("batch_size must be positive")
+        if not hasattr(projector, "indices"):
+            raise TypeError("projector must provide an indices attribute")
 
-        For a projector Pi_S that keeps q/p coordinates S and S + N_half,
-        the generic HKPM trace uses
+        indices = self.xp.asarray(projector.indices, dtype=int)
+        if indices.ndim != 1:
+            raise ValueError("projector indices must be one-dimensional")
+        num_indices = int(indices.shape[0])
+        if num_indices == 0:
+            raise ValueError("projector indices must not be empty")
 
-            beta = -1j * Pi_S @ J @ Pi_S @ alpha
+        real_dtype = self.xp.float64
+        g = self.xp.asarray(jackson_kernel(M), dtype=real_dtype)
+        eps = self.xp.linspace(eps_min, eps_max, grid_size, dtype=self.xp.float64)
 
-        where alpha = sqrt(K) @ probes. With the convention
-        J @ [q, p] = [p, -q], the projected trace against alpha_n is
+        T = self.xp.zeros((M, grid_size), dtype=real_dtype)
+        T[0, :] = 1.0
+        if M > 1:
+            T[1, :] = eps
+        for m in range(2, M):
+            T[m, :] = 2 * eps * T[m - 1, :] - T[m - 2, :]
 
-            mu_n(S) = 1j * mean_vecs(
-                sum_i alpha[i] * alpha_n[i + N_half]
-                    - alpha[i + N_half] * alpha_n[i]
-            )
+        weighted_T = g[:, None] * T
+        if M > 1:
+            weighted_T[1:, :] *= 2.0
 
-        for i in S. This is equivalent to the generic multi-projector path,
-        but stores only the recurrence vectors instead of an array with shape
-        (num_projectors, hessian_shape, nvecs).
-        """
-
-        assert isinstance(phonon_indices, list)
+        denom_w = self.xp.pi * self.xp.sqrt(1.0 - eps**2)
+        Hw_scalar = float(np.real(self.Hw_scalar))
+        E = eps / Hw_scalar
+        eps_floor = 1e-14
+        rho_scale = self.xp.where(
+            E > 0.0,
+            Hw_scalar / self.xp.maximum(E, eps_floor),
+            0.0,
+        )
 
         probes = generate_stochastic_probes(
             hessian_shape=self.hessian_shape,
@@ -722,100 +805,69 @@ class LanczosHKPM(BaseHKPM):
             dtype=self.dtype
             )
 
-        moments = self.xp.zeros((M, self.num_projectors), dtype=self.dtype)
-
-        # time
         start = time.time()
 
         transformed_probes = self._init_transform_probes(probes)
         print("Finish transforming probe, take ", time.time() - start, " s")
 
-
-        """
-        if not isinstance(self.Pi, list):
-            raise TypeError("compute_ipr_moment expects a list of index projectors")
-
-        projector_groups = {}
-        for projector_index, Pi in enumerate(self.Pi):
-            if not hasattr(Pi, "indices"):
-                raise TypeError("compute_ipr_moment requires projectors with an indices attribute")
-
-            indices = self.xp.asarray(Pi.indices, dtype=int)
-            if indices.ndim != 1:
-                raise ValueError("projector indices must be one-dimensional")
-            width = int(indices.shape[0])
-            if width not in projector_groups:
-                projector_groups[width] = {"columns": [], "indices": []}
-            projector_groups[width]["columns"].append(projector_index)
-            projector_groups[width]["indices"].append(indices)
-
-        for group in projector_groups.values():
-            group["columns"] = self.xp.asarray(group["columns"], dtype=int)
-            group["indices"] = self.xp.stack(group["indices"], axis=0)
-
-        # time
-        start = time.time()
-
-        transformed_probes = self._init_transform_probes(probes)
-        print("Finish transforming probe, take ", time.time() - start, " s")
-
-        # time
         init_time = time.time() - start
         start = time.time()
 
+        rho_sum = self.xp.zeros(grid_size, dtype=real_dtype)
+        rho2_sum = self.xp.zeros(grid_size, dtype=real_dtype)
+
         alpha_ref = self.xp.asarray(transformed_probes)
-        alpha_prev = alpha_ref
-        for group in projector_groups.values():
-            columns = group["columns"]
-            indices = group["indices"]
-            moments[0, columns] = 1j * self.xp.mean(self.xp.sum(
-                alpha_ref[indices, :] * alpha_prev[half_dim + indices, :]
-                - alpha_ref[half_dim + indices, :] * alpha_prev[indices, :],
-                axis=1,
-            ), axis=1)
-
         alpha_curr = None
-        if M > 1:
-            alpha_curr = self._rstep(alpha_prev)
-            for group in projector_groups.values():
-                columns = group["columns"]
-                indices = group["indices"]
-                moments[1, columns] = 1j * self.xp.mean(self.xp.sum(
-                    alpha_ref[indices, :] * alpha_curr[half_dim + indices, :]
-                    - alpha_ref[half_dim + indices, :] * alpha_curr[indices, :],
-                    axis=1,
-                ), axis=1)
+        alpha_prev = None
 
-        for i in tqdm.tqdm(range(2, M)):
-            alpha_next = 2 * self._rstep(alpha_curr) - alpha_prev
+        for batch_start in tqdm.tqdm(range(0, num_indices, batch_size)):
+            batch_stop = min(batch_start + batch_size, num_indices)
+            batch_indices = indices[batch_start:batch_stop]
+            batch_width = int(batch_indices.shape[0])
 
-            alpha_curr, alpha_prev = alpha_next, alpha_curr
+            moments = self.xp.zeros((M, batch_width), dtype=self.dtype)
 
-            for group in projector_groups.values():
-                columns = group["columns"]
-                indices = group["indices"]
-                moments[i, columns] = 1j * self.xp.mean(self.xp.sum(
-                    alpha_ref[indices, :] * alpha_next[half_dim + indices, :]
-                    - alpha_ref[half_dim + indices, :] * alpha_next[indices, :],
-                    axis=1,
-                ), axis=1)
+            alpha_prev = alpha_ref
+            moments[0, :] = self._ipr_local_moment(alpha_ref, alpha_prev, batch_indices)
+
+            alpha_curr = None
+            if M > 1:
+                alpha_curr = self._rstep(alpha_prev)
+                moments[1, :] = self._ipr_local_moment(alpha_ref, alpha_curr, batch_indices)
+
+            for i in range(2, M):
+                alpha_next = 2 * self._rstep(alpha_curr) - alpha_prev
+
+                alpha_curr, alpha_prev = alpha_next, alpha_curr
+
+                moments[i, :] = self._ipr_local_moment(alpha_ref, alpha_next, batch_indices)
+
+            rho_batch = (moments.real.astype(real_dtype, copy=False).T @ weighted_T) / denom_w
+            rho_batch = rho_batch * rho_scale
+
+            rho_sum += self.xp.sum(rho_batch, axis=0)
+            rho2_sum += self.xp.sum(rho_batch * rho_batch, axis=0)
 
         self.alpha_curr, self.alpha_prev = alpha_curr, alpha_prev
 
-        # time
         cheb_time = time.time() - start
-
         runtime = {'init' : init_time, 'cheb' : cheb_time}
+        ipr = self.xp.where(rho_sum != 0.0, rho2_sum / (rho_sum * rho_sum), 0.0)
 
-        result = HkpmResult(
-            moments=moments.real,
-            runtime=runtime,
-            projector_names=self.projector_names,
-            Hw_scalar=self.Hw_scalar
-        )
-
-        return result
-        """
+        return {
+            "E" : E,
+            "rho_sum" : rho_sum.real,
+            "rho2_sum" : rho2_sum.real,
+            "ipr" : ipr.real,
+            "runtime" : runtime,
+            "metadata" : {
+                "M" : M,
+                "nvecs" : nvecs,
+                "batch_size" : batch_size,
+                "grid_size" : grid_size,
+                "num_indices" : num_indices,
+            },
+        }
 
 def construct_approximator( 
         kpm_result : BaseHKPM | HkpmResult,
