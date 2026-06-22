@@ -20,6 +20,18 @@ from core.hkpm import LanczosHKPM
 from core.projector import OperatorProjector
 from core.symplectic import full_williamson, get_photon_content, symplecticJ, get_mode_content
 
+"""
+Script for running calculation for the phonon- and photon-projected Density of States.
+By default, output pickles are written to ``<repo parent>/datadump`` with names
+like ``waveguide-lanczos-fft.pkl``. Passing ``--output`` can select either a
+directory or a full pickle path.
+
+To vary the Dyson's chain parameters (theta and alpha) while keeping the mean of the
+distribution constant:
+    choose alpha1
+    theta_cm1 <- theta_cm0 / sqrt(alpha1 / alpha0)
+It is more convenient to choose alpha1 / alpha0 = 0.25, 0.81, 4, 9, 16, ...
+"""
 
 def parse_args():
     parser = argparse.ArgumentParser()
@@ -77,6 +89,11 @@ def parse_args():
         '--phonon-freq', '-fm', type = float, default = 500,
         help = "set the pinning frequency of the Dyson's chain or the frequency of the ordered chain."
     )
+
+    parser.add_argument(
+        "--coupling-strength-cm", '-g', type=float, required=True,
+        help="Light-matter coupling strength in cm^-1.",
+    )
     
     parser.add_argument(
         '--field-freq', '-ff', type = float, default = None
@@ -112,33 +129,42 @@ def parse_args():
     return args
 
 def _result_keys(args):
+    effective_field_freq = args.phonon_freq if args.field_freq is None else args.field_freq
     if args.phonon_type == 'dyson':
         if args.dyson_parameters is None:
             raise ValueError("--dyson-parameters is required for --phonon-type dyson")
         alpha, theta_cm = args.dyson_parameters
-        phonon_parameters = ('dyson', args.phonon_freq, alpha, theta_cm)
+        setup_key = (
+            'dyson',
+            args.phonon_freq,
+            effective_field_freq,
+            alpha,
+            theta_cm,
+            args.coupling_strength_cm,
+        )
     elif args.phonon_type == 'ordered':
-        phonon_parameters = ("ordered", args.phonon_freq)
+        setup_key = ("ordered", args.phonon_freq, effective_field_freq, args.coupling_strength_cm)
     else: raise Exception
 
-    return phonon_parameters, (args.N, args.N_bundle), args.seed
+    run_key = (args.N, args.N_bundle)
+    return setup_key, run_key, args.seed
 
 def _result_dictionary(args, result):
-    phonon_key, system_key, seed_key = _result_keys(args)
+    setup_key, run_key, seed_key = _result_keys(args)
 
     result_dictionary = {
-        phonon_key : {
-            system_key : {seed_key : result}
+        setup_key : {
+            run_key : {seed_key : result}
         }
     }
     return result_dictionary
 
 def _update_existing_result(exist_result, result_dict):
-    for phonon_key, phonon_result in result_dict.items():
-        exist_phonon = exist_result.setdefault(phonon_key, {})
-        for system_key, system_result in phonon_result.items():
-            exist_system = exist_phonon.setdefault(system_key, {})
-            exist_system.update(system_result)
+    for setup_key, setup_result in result_dict.items():
+        exist_setup = exist_result.setdefault(setup_key, {})
+        for run_key, run_result in setup_result.items():
+            exist_run = exist_setup.setdefault(run_key, {})
+            exist_run.update(run_result)
 
     return exist_result
 
@@ -180,11 +206,11 @@ def _result_exists(args):
     with output_path.open('rb') as handle:
         existing_result = pickle.load(handle)
 
-    phonon_key, system_key, seed_key = _result_keys(args)
+    setup_key, run_key, seed_key = _result_keys(args)
     exists = (
-        phonon_key in existing_result
-        and system_key in existing_result[phonon_key]
-        and seed_key in existing_result[phonon_key][system_key]
+        setup_key in existing_result
+        and run_key in existing_result[setup_key]
+        and seed_key in existing_result[setup_key][run_key]
     )
 
     return exists, output_path
@@ -291,6 +317,14 @@ def _construct_hessian(method, phonon, field, g, backend="numpy"):
         )
     raise ValueError(f"Unsupported HKPM method: {method}")
 
+
+def _coupling_strength(args, phonon):
+    return CONST.calculate_rabi_splitting(
+        CONST.convert_wavenumber(args.coupling_strength_cm),
+        N=args.N,
+        masses=phonon.masses,
+    )
+
 def _as_numpy_hkpm_result(kpm_result):
     try:
         import cupy as cp
@@ -330,11 +364,15 @@ def _hkpm_metadata(args, phonon, field, H_operator, projector, J):
         "field_N_photon": getattr(field, "N_photon", None),
         "field_k_vectors_shape": _shape_of(getattr(field, "k_vectors", None)),
         "field_k_shape": _shape_of(getattr(field, "k", None)),
+        "field_freq": args.field_freq,
+        "effective_field_freq": args.phonon_freq if args.field_freq is None else args.field_freq,
+        "max_field_freq": args.max_field_freq,
         "phonon_N": getattr(phonon, "N", None),
         "phonon_R_shape": _shape_of(getattr(phonon, "R", None)),
         "kpm_moments": args.kpm_moments,
         "nvecs": args.nvecs,
         "seed": args.seed,
+        "coupling_strength_cm": args.coupling_strength_cm,
     }
 
 
@@ -411,6 +449,19 @@ def _solve_with_hkpm(
 def _solve_with_symplectic(
         phonon, field, g, full_mode_content = False
         ):
+    """
+    Solve the polariton system with symplectic diagonalization.
+
+    Parameters:
+    phonon :
+        Phonon
+    field :
+        Field
+    g : float
+        Coupling strength
+    """
+
+    # building the Hessian matrix
     H_operator = HessianDenseCoupling(phonon=phonon, field=field, coupling_strength=g)
     H_dense = np.real_if_close(H_operator @ np.eye(H_operator.shape[0]))
     H_dense = np.asarray(H_dense, dtype=np.float64)
@@ -467,10 +518,7 @@ if __name__ == '__main__':
         field_gpu = _construct_field(field_params, optic_type=args.optic_type, backend="cupy")
     matter = _construct_phonon(phonon_params)
 
-    g = CONST.calculate_rabi_splitting(
-        CONST.convert_wavenumber(200), 
-        N = args.N, masses = matter.masses
-        )
+    g = _coupling_strength(args, matter)
 
     if args.method == 'symplectic':
         result = _solve_with_symplectic(matter, field, g)

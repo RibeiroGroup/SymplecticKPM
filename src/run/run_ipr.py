@@ -12,9 +12,12 @@ DEFAULT_OUTPUT_DIR = REPO_ROOT.parent / "datadump"
 import numpy as np
 
 import core.constant as CONST
-from core.hkpm import construct_approximator
-from core.projector import IndicesProjector, OperatorProjector
+from core.projector import IndicesProjector
 
+
+"""
+CLI-based script for running IPR calculation
+"""
 
 def _load_run_module():
     spec = importlib.util.spec_from_file_location(
@@ -89,6 +92,11 @@ def parse_args():
     )
 
     parser.add_argument(
+        "--coupling-strength-cm", "-g", type=float, required=True,
+        help="Light-matter coupling strength in cm^-1.",
+    )
+
+    parser.add_argument(
         "--field-freq", "-ff", type=float, default=None,
     )
 
@@ -118,11 +126,6 @@ def parse_args():
     )
 
     parser.add_argument(
-        "--width", "-w", type=int, default=10,
-        help="Number of phonon sites in each coarse-grained IPR projector.",
-    )
-
-    parser.add_argument(
         "--grid-size", type=int, default=5000,
         help="Frequency grid size for reconstructing HKPM IPR.",
     )
@@ -134,7 +137,7 @@ def parse_args():
 
     parser.add_argument(
         "--ipr-threshold", type=float, default=1e-1,
-        help="Set reconstructed IPR to zero where the coarse-grained DOS is below this threshold.",
+        help="Set reconstructed IPR to zero where the total local DOS is below this threshold.",
     )
 
     parser.add_argument(
@@ -146,16 +149,14 @@ def parse_args():
 
 
 def _result_keys(args):
-    phonon_key, system_key, seed_key = RUN._result_keys(args)
-    ipr_system_key = system_key + (args.width,)
-    return phonon_key, ipr_system_key, seed_key
+    return RUN._result_keys(args)
 
 
 def _result_dictionary(args, result):
-    phonon_key, system_key, seed_key = _result_keys(args)
+    setup_key, run_key, seed_key = _result_keys(args)
     return {
-        phonon_key: {
-            system_key: {seed_key: result}
+        setup_key: {
+            run_key: {seed_key: result}
         }
     }
 
@@ -200,11 +201,11 @@ def _result_exists(args):
     with output_path.open("rb") as handle:
         existing_result = pickle.load(handle)
 
-    phonon_key, system_key, seed_key = _result_keys(args)
+    setup_key, run_key, seed_key = _result_keys(args)
     exists = (
-        phonon_key in existing_result
-        and system_key in existing_result[phonon_key]
-        and seed_key in existing_result[phonon_key][system_key]
+        setup_key in existing_result
+        and run_key in existing_result[setup_key]
+        and seed_key in existing_result[setup_key][run_key]
     )
 
     return exists, output_path
@@ -225,11 +226,7 @@ def _construct_system(args):
         field_gpu = RUN._construct_field(field_params, optic_type=args.optic_type, backend="cupy")
     phonon = RUN._construct_phonon(phonon_params)
 
-    g = CONST.calculate_rabi_splitting(
-        CONST.convert_wavenumber(200),
-        N=args.N,
-        masses=phonon.masses,
-    )
+    g = RUN._coupling_strength(args, phonon)
 
     return phonon, field, field_gpu, g
 
@@ -246,6 +243,7 @@ def _inverse_participation_ratio(weights):
 
 
 def _as_real_array(values, name):
+    values = _as_numpy_array(values)
     values = np.real_if_close(values)
     if np.iscomplexobj(values):
         if not np.allclose(values.imag, 0.0):
@@ -254,7 +252,28 @@ def _as_real_array(values, name):
     return np.asarray(values, dtype=np.float64)
 
 
+def _as_numpy_array(values):
+    try:
+        import cupy as cp
+    except ImportError:
+        cp = None
+
+    if cp is not None and isinstance(values, cp.ndarray):
+        return cp.asnumpy(values)
+    return np.asarray(values)
+
+
+def _as_numpy_ipr_result(ipr_result):
+    return {
+        key: _as_numpy_array(value) if hasattr(value, "shape") else value
+        for key, value in ipr_result.items()
+    }
+
+
 def _solve_symplectic_ipr(args, phonon, field, g):
+    """
+    Solving for IPR with symplectic diagonalization.
+    """
     start = time.time()
     result = RUN._solve_with_symplectic(
         phonon,
@@ -281,19 +300,15 @@ def _solve_symplectic_ipr(args, phonon, field, g):
         "metadata": {
             "method": args.method,
             "backend": args.backend,
-            "width": args.width,
             "symplectic_threshold": args.symplectic_threshold,
+            "coupling_strength_cm": args.coupling_strength_cm,
             "phonon_N": len(phonon),
             "phonon_R_shape": RUN._shape_of(getattr(phonon, "R", None)),
         },
     }
 
 
-def _site_projectors(args, H_operator):
-    width = args.width
-    if width <= 0:
-        raise ValueError("--width must be positive")
-
+def _phonon_projector(args, H_operator):
     phonon_indices = H_operator.phonon_half_indices
     try:
         import cupy as cp
@@ -304,37 +319,19 @@ def _site_projectors(args, H_operator):
     else:
         phonon_indices_for_slicing = np.asarray(phonon_indices)
 
-    if len(phonon_indices_for_slicing) % width != 0:
-        raise ValueError(
-            f"--width={width} must evenly divide the number of phonon sites "
-            f"({len(phonon_indices_for_slicing)})"
-        )
+    projector = IndicesProjector(
+        dim=H_operator.shape[0],
+        indices=phonon_indices_for_slicing,
+        backend=args.backend,
+    )
 
-    num_grids = len(phonon_indices_for_slicing) // width
-    projectors = []
-    labels = []
-    for grid_index in range(num_grids):
-        start = grid_index * width
-        stop = start + width
-        projectors.append(
-            IndicesProjector(
-                dim=H_operator.shape[0],
-                indices=phonon_indices_for_slicing[start:stop],
-                backend=args.backend,
-            )
-        )
-        labels.append(f"site {grid_index}")
-
-    projectors.extend([
-        OperatorProjector(operator=H_operator, projection="photon", backend=args.backend),
-        OperatorProjector(operator=H_operator, projection="phonon", backend=args.backend),
-    ])
-    labels.extend(["photon", "phonon"])
-
-    return projectors, labels, {
-        "num_grids": num_grids,
-        "width": width,
+    return projector, "phonon", {
+        "num_indices": len(phonon_indices_for_slicing),
     }
+
+
+def _ipr_moment_count(args):
+    return args.max_moment if args.max_moment is not None else args.kpm_moments
 
 
 def _solve_hkpm_ipr(args, phonon, field, field_gpu, g):
@@ -345,7 +342,7 @@ def _solve_hkpm_ipr(args, phonon, field, field_gpu, g):
         g=g,
         field_gpu=field_gpu,
     )
-    projectors, projector_names, coarse_grain = _site_projectors(args, H_operator)
+    projector, projector_names, coarse_grain = _phonon_projector(args, H_operator)
 
     J = RUN.symplecticJ(N=H_operator.shape[0], dtype=np.complex128, backend=args.backend)
 
@@ -358,80 +355,51 @@ def _solve_hkpm_ipr(args, phonon, field, field_gpu, g):
     lanczos_hkpm = RUN.LanczosHKPM(
         hessian=H_operator,
         symplecticJ=J,
-        projector=projectors,
+        projector=projector,
         projector_names=projector_names,
         backend=args.backend,
         skip_pd_check=True,
         **hkpm_params
     )
 
-    kpm_result = lanczos_hkpm.compute_ipr_moment(
-        M=args.kpm_moments,
+    start = time.time()
+    ipr_result = lanczos_hkpm.compute_ipr(
+        M=_ipr_moment_count(args),
         nvecs=args.nvecs,
+        projector=projector,
         seed=args.seed,
+        grid_size=args.grid_size,
     )
-    kpm_result.metadata = RUN._hkpm_metadata(
+    ipr_result = _as_numpy_ipr_result(ipr_result)
+
+    metadata = RUN._hkpm_metadata(
         args=args,
         phonon=phonon,
         field=field_gpu if args.backend == "cupy" else field,
         H_operator=H_operator,
-        projector=projectors,
+        projector=projector,
         J=J,
     )
-    kpm_result = RUN._as_numpy_hkpm_result(kpm_result)
-
-    start = time.time()
-    rho_sum = None
-    rho_square_sum = None
-    energy = None
-    for grid_index in range(coarse_grain["num_grids"]):
-        dos = construct_approximator(
-            kpm_result,
-            projector_selection=f"site {grid_index}",
-            max_moment=args.max_moment,
-            grid_size=args.grid_size,
-        )
-        amplitude = _as_real_array(
-            CONST.convert_wavenumber(dos["rho_ph"]),
-            f"site {grid_index} DOS",
-        )
-        if rho_sum is None:
-            energy = _as_real_array(dos["E"], "energy grid")
-            rho_sum = np.zeros_like(amplitude, dtype=np.float64)
-            rho_square_sum = np.zeros_like(amplitude, dtype=np.float64)
-        rho_sum += amplitude
-        rho_square_sum += amplitude**2
-
-    ipr = np.divide(
-        rho_sum**2,
-        rho_square_sum,
-        out=np.zeros_like(rho_sum, dtype=np.float64),
-        where=rho_square_sum > 0,
-    )
-    ipr = np.where(rho_sum < args.ipr_threshold, 0.0, ipr)
-
-    phonon_dos = construct_approximator(
-        kpm_result,
-        projector_selection="phonon",
-        max_moment=args.max_moment,
-        grid_size=args.grid_size,
-    )
-    photon_dos = construct_approximator(
-        kpm_result,
-        projector_selection="photon",
-        max_moment=args.max_moment,
-        grid_size=args.grid_size,
-    )
-
-    kpm_result.metadata = {
-        **getattr(kpm_result, "metadata", {}),
+    metadata = {
+        **metadata,
         "ipr": {
             "coarse_grain": coarse_grain,
             "grid_size": args.grid_size,
             "max_moment": args.max_moment,
+            "effective_moments": _ipr_moment_count(args),
             "ipr_threshold": args.ipr_threshold,
         },
     }
+    ipr_result["metadata"] = {
+        **ipr_result.get("metadata", {}),
+        **metadata,
+    }
+
+    energy = _as_real_array(ipr_result["E"], "energy grid")
+    rho_sum = _as_real_array(ipr_result["rho_sum"], "rho_sum")
+    rho_square_sum = _as_real_array(ipr_result["rho2_sum"], "rho2_sum")
+    ipr = _as_real_array(ipr_result["ipr"], "ipr")
+    ipr = np.where(rho_sum < args.ipr_threshold, 0.0, ipr)
 
     return {
         "E": energy,
@@ -439,35 +407,13 @@ def _solve_hkpm_ipr(args, phonon, field, field_gpu, g):
         "ipr": ipr,
         "rho_site_sum": rho_sum,
         "rho_site_square_sum": rho_square_sum,
-        "phonon_dos": {
-            "rho_ph": _as_real_array(
-                CONST.convert_wavenumber(phonon_dos["rho_ph"]),
-                "phonon DOS",
-            ),
-            "rho_A": _as_real_array(phonon_dos["rho_A"], "phonon rho_A"),
-        },
-        "photon_dos": {
-            "rho_ph": _as_real_array(
-                CONST.convert_wavenumber(photon_dos["rho_ph"]),
-                "photon DOS",
-            ),
-            "rho_A": _as_real_array(photon_dos["rho_A"], "photon rho_A"),
-        },
+        "ipr_result": ipr_result,
         "coarse_grain": coarse_grain,
-        "kpm_result": kpm_result,
         "runtime": {
-            **kpm_result.runtime,
-            "ipr_reconstruction": time.time() - start,
+            **ipr_result["runtime"],
+            "ipr_total": time.time() - start,
         },
-        "metadata": {
-            "method": args.method,
-            "backend": args.backend,
-            "H_shape": tuple(int(dim) for dim in H_operator.shape),
-            "H_type": type(H_operator).__name__,
-            "projector_names": projector_names,
-            "phonon_N": len(phonon),
-            "field_N_photon": getattr(field_gpu if args.backend == "cupy" else field, "N_photon", None),
-        },
+        "metadata": metadata,
     }
 
 

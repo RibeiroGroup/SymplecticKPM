@@ -691,6 +691,26 @@ class LanczosHKPM(BaseHKPM):
         )
 
     def _ipr_local_moment(self, alpha_ref, alpha_m, indices):
+        """
+        Compute the individual atom moment from Chebyshev vector
+            [-v_N ... -v_{2N}] * [a_1 ... a_{N}] + [v_1 ... v_N] * [a_{i+N} ... a_{2N}]
+        See method compute_ipr. The result is average over probe vector.
+
+        Parameters:
+        -----------
+        alpha_ref : np.ndarray
+            Reference vector on the left of the inner product
+        alpha_m : np.ndarray
+            Vector who is computed in Chebyshev recurrence.
+        indices : list | np.ndarray
+            Indices of phonon/photon/whatever in which IPR is computed.
+
+        Returns:
+        --------
+        moments : np.ndarray
+            Shape len(indices). i-th element correspond to the moment if the
+            projector for i-th atom/photon is used in the process.
+        """
         half_dim = self.hessian_shape // 2
         q_indices = indices
         p_indices = half_dim + indices
@@ -766,6 +786,7 @@ class LanczosHKPM(BaseHKPM):
         if not hasattr(projector, "indices"):
             raise TypeError("projector must provide an indices attribute")
 
+        # get the indices of phonon/photon/whatever set on which projected IPR is computed
         indices = self.xp.asarray(projector.indices, dtype=int)
         if indices.ndim != 1:
             raise ValueError("projector indices must be one-dimensional")
@@ -773,10 +794,12 @@ class LanczosHKPM(BaseHKPM):
         if num_indices == 0:
             raise ValueError("projector indices must not be empty")
 
+        # parameters for function reconstructed
         real_dtype = self.xp.float64
         g = self.xp.asarray(jackson_kernel(M), dtype=real_dtype)
         eps = self.xp.linspace(eps_min, eps_max, grid_size, dtype=self.xp.float64)
 
+        # generate T(w) for grid of frequency w
         T = self.xp.zeros((M, grid_size), dtype=real_dtype)
         T[0, :] = 1.0
         if M > 1:
@@ -798,6 +821,7 @@ class LanczosHKPM(BaseHKPM):
             0.0,
         )
 
+        # Start to compute the moments. Start with generating random probes.
         probes = generate_stochastic_probes(
             hessian_shape=self.hessian_shape,
             nvecs=nvecs,
@@ -813,6 +837,7 @@ class LanczosHKPM(BaseHKPM):
         init_time = time.time() - start
         start = time.time()
 
+        # accumulate rho and rho^2
         rho_sum = self.xp.zeros(grid_size, dtype=real_dtype)
         rho2_sum = self.xp.zeros(grid_size, dtype=real_dtype)
 
@@ -820,6 +845,7 @@ class LanczosHKPM(BaseHKPM):
         alpha_curr = None
         alpha_prev = None
 
+        # The IPR computation is performed in batch to avoid overflow the memory
         for batch_start in tqdm.tqdm(range(0, num_indices, batch_size)):
             batch_stop = min(batch_start + batch_size, num_indices)
             batch_indices = indices[batch_start:batch_stop]
@@ -827,6 +853,10 @@ class LanczosHKPM(BaseHKPM):
 
             moments = self.xp.zeros((M, batch_width), dtype=self.dtype)
 
+            # from here is the regular recurrence to compute the moment of the Chebyshev
+            # except the _ipr_local_moment is used. This method will produce the multiple
+            # moments with same number as the specified indices. i-th moment is the moment
+            # produce by running the process with projector on the sole i-th photon/phonon.
             alpha_prev = alpha_ref
             moments[0, :] = self._ipr_local_moment(alpha_ref, alpha_prev, batch_indices)
 
