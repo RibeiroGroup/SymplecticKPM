@@ -109,6 +109,7 @@ class BaseField:
         raise ValueError("backend must be either 'numpy' or 'cupy'")
 
     def _is_gpu_backend(self):
+        """Check whether the backend is cupy (GPU numpy)"""
         return self.backend == "cupy"
 
     def _as_backend_array(self, values, dtype=None):
@@ -121,6 +122,9 @@ class BaseField:
 
     @staticmethod
     def _read_nthreads():
+        """
+        Read number of threads to be used for NUFFT calculations
+        """
         value = os.environ.get("OMP_NUM_THREADS")
         if value is None:
             return None
@@ -258,7 +262,8 @@ class BaseField:
 
     def _sum_over_atoms_fft(self, values, z):
         """
-        Performing sum over atoms using FFT. 
+        Performing sum over atoms using FFT, e.g.
+            \sum_m c_m * exp(1j * k * z_m)
         Values is assumed to be 1-dimensional.
         Using the _batch version below for array of coefficients/source.
         Note that the provided kz have to be uniform.
@@ -266,8 +271,15 @@ class BaseField:
         Parameters:
         -----------
         values : xp.ndarray, xp depend on backend.
-            
+            c_m in the above formulas.
+        z : xp.ndarray.
+            z_m in the above formulas. The spacing between z-points have to be uniform
+            and equal to 2 * np.pi * np.fft.fftfreq(len(z), d=dz)
 
+        Returns:
+        --------
+        fft_sum : xp.ndarray
+            Fourier transform result
         """
         values = np.asarray(values)
         z = np.asarray(z)

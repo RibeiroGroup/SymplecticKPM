@@ -36,7 +36,7 @@ def parse_args():
 
     parser.add_argument(
         "--method", "-m",
-        required=True,
+        default='lanczos-fft',
         choices=["symplectic", "lanczos", "lanczos-dense", "lanczos-fft"],
         help="Calculation method for the phonon-only vibrational DOS.",
     )
