@@ -12,8 +12,8 @@ DEFAULT_OUTPUT_DIR = REPO_ROOT.parent / "datadump"
 import numpy as np
 
 import core.constant as CONST
-from core.hkpm import LanczosHKPM, construct_approximator
-from core.projector import IndicesProjector, UnityProjector
+from core.hkpm import LanczosHKPM
+from core.projector import IndicesProjector
 from core.symplectic import full_williamson, get_mode_content, symplecticJ
 
 
@@ -123,8 +123,13 @@ def parse_args():
     )
 
     parser.add_argument(
+        "--batch-size", type=int, required=True,
+        help="Number of phonon-site projectors reconstructed in memory at a time for HKPM IPR.",
+    )
+
+    parser.add_argument(
         "--width", "-w", type=int, default=10,
-        help="Number of phonon sites in each coarse-grained IPR projector.",
+        help="Deprecated for HKPM IPR; retained in result keys for compatibility.",
     )
 
     parser.add_argument(
@@ -139,7 +144,7 @@ def parse_args():
 
     parser.add_argument(
         "--ipr-threshold", type=float, default=1e-1,
-        help="Set reconstructed IPR to zero where the coarse-grained DOS is below this threshold.",
+        help="Set reconstructed IPR to zero where the total local DOS is below this threshold.",
     )
 
     parser.add_argument(
@@ -221,15 +226,22 @@ def _construct_phonon(args):
     return RUN_PHONON._construct_phonon(phonon_params)
 
 
-def _as_numpy_hkpm_result(kpm_result):
+def _as_numpy_array(values):
     try:
         import cupy as cp
     except ImportError:
-        return kpm_result
+        cp = None
 
-    if isinstance(kpm_result.moments, cp.ndarray):
-        kpm_result.moments = cp.asnumpy(kpm_result.moments)
-    return kpm_result
+    if cp is not None and isinstance(values, cp.ndarray):
+        return cp.asnumpy(values)
+    return np.asarray(values)
+
+
+def _as_numpy_ipr_result(ipr_result):
+    return {
+        key: _as_numpy_array(value) if hasattr(value, "shape") else value
+        for key, value in ipr_result.items()
+    }
 
 
 def _as_real_array(values, name):
@@ -287,46 +299,22 @@ def _solve_symplectic_ipr(args, phonon):
     }
 
 
-def _site_projectors(args, H_operator):
-    width = args.width
-    if width <= 0:
-        raise ValueError("--width must be positive")
-
+def _site_projector(args, H_operator):
     phonon_indices = np.arange(H_operator.shape[0] // 2)
-    if len(phonon_indices) % width != 0:
-        raise ValueError(
-            f"--width={width} must evenly divide the number of phonon sites "
-            f"({len(phonon_indices)})"
-        )
-
-    num_grids = len(phonon_indices) // width
-    projectors = []
-    labels = []
-    for grid_index in range(num_grids):
-        start = grid_index * width
-        stop = start + width
-        projectors.append(
-            IndicesProjector(
-                dim=H_operator.shape[0],
-                indices=phonon_indices[start:stop],
-                backend=args.backend,
-            )
-        )
-        labels.append(f"site {grid_index}")
-
-    projectors.append(
-        UnityProjector(
-            dim=H_operator.shape[0],
-            dtype=np.complex128,
-            backend=args.backend,
-        )
+    projector = IndicesProjector(
+        dim=H_operator.shape[0],
+        indices=phonon_indices,
+        backend=args.backend,
     )
-    labels.append("phonon")
 
-    return projectors, labels, {
-        "num_grids": num_grids,
-        "width": width,
+    return projector, "phonon_site", {
+        "num_indices": len(phonon_indices),
+        "width": 1,
     }
+
+
+def _ipr_moment_count(args):
+    return args.max_moment if args.max_moment is not None else args.kpm_moments
 
 
 def _solve_hkpm_ipr(args, phonon):
@@ -335,7 +323,7 @@ def _solve_hkpm_ipr(args, phonon):
         backend=args.backend,
         dtype=np.complex128,
     )
-    projectors, projector_names, coarse_grain = _site_projectors(args, H_operator)
+    projector, projector_names, coarse_grain = _site_projector(args, H_operator)
     J = symplecticJ(
         N=H_operator.shape[0],
         dtype=np.complex128,
@@ -351,7 +339,7 @@ def _solve_hkpm_ipr(args, phonon):
     lanczos_hkpm = LanczosHKPM(
         hessian=H_operator,
         symplecticJ=J,
-        projector=projectors,
+        projector=projector,
         projector_names=projector_names,
         backend=args.backend,
         skip_pd_check=True,
@@ -359,13 +347,17 @@ def _solve_hkpm_ipr(args, phonon):
     )
 
     start = time.time()
-    kpm_result = lanczos_hkpm.compute_moment(
-        M=args.kpm_moments,
+    ipr_result = lanczos_hkpm.compute_ipr(
+        M=_ipr_moment_count(args),
         nvecs=args.nvecs,
+        projector=projector,
         seed=args.seed,
+        batch_size=args.batch_size,
+        grid_size=args.grid_size,
     )
-    kpm_result.runtime["total"] = time.time() - start
-    kpm_result.metadata = {
+    ipr_result = _as_numpy_ipr_result(ipr_result)
+
+    metadata = {
         "backend": args.backend,
         "method": args.method,
         "H_shape": tuple(int(dim) for dim in H_operator.shape),
@@ -378,55 +370,25 @@ def _solve_hkpm_ipr(args, phonon):
         "kpm_moments": args.kpm_moments,
         "nvecs": args.nvecs,
         "seed": args.seed,
-    }
-    kpm_result = _as_numpy_hkpm_result(kpm_result)
-
-    start = time.time()
-    rho_sum = None
-    rho_square_sum = None
-    energy = None
-    for grid_index in range(coarse_grain["num_grids"]):
-        dos = construct_approximator(
-            kpm_result,
-            projector_selection=f"site {grid_index}",
-            max_moment=args.max_moment,
-            grid_size=args.grid_size,
-        )
-        amplitude = _as_real_array(
-            CONST.convert_wavenumber(dos["rho_ph"]),
-            f"site {grid_index} DOS",
-        )
-        if rho_sum is None:
-            energy = _as_real_array(dos["E"], "energy grid")
-            rho_sum = np.zeros_like(amplitude, dtype=np.float64)
-            rho_square_sum = np.zeros_like(amplitude, dtype=np.float64)
-        rho_sum += amplitude
-        rho_square_sum += amplitude**2
-
-    ipr = np.divide(
-        rho_sum**2,
-        rho_square_sum,
-        out=np.zeros_like(rho_sum, dtype=np.float64),
-        where=rho_square_sum > 0,
-    )
-    ipr = np.where(rho_sum < args.ipr_threshold, 0.0, ipr)
-
-    phonon_dos = construct_approximator(
-        kpm_result,
-        projector_selection="phonon",
-        max_moment=args.max_moment,
-        grid_size=args.grid_size,
-    )
-
-    kpm_result.metadata = {
-        **getattr(kpm_result, "metadata", {}),
         "ipr": {
             "coarse_grain": coarse_grain,
             "grid_size": args.grid_size,
+            "batch_size": args.batch_size,
             "max_moment": args.max_moment,
+            "effective_moments": _ipr_moment_count(args),
             "ipr_threshold": args.ipr_threshold,
         },
     }
+    ipr_result["metadata"] = {
+        **ipr_result.get("metadata", {}),
+        **metadata,
+    }
+
+    energy = _as_real_array(ipr_result["E"], "energy grid")
+    rho_sum = _as_real_array(ipr_result["rho_sum"], "rho_sum")
+    rho_square_sum = _as_real_array(ipr_result["rho2_sum"], "rho2_sum")
+    ipr = _as_real_array(ipr_result["ipr"], "ipr")
+    ipr = np.where(rho_sum < args.ipr_threshold, 0.0, ipr)
 
     return {
         "E": energy,
@@ -434,27 +396,13 @@ def _solve_hkpm_ipr(args, phonon):
         "ipr": ipr,
         "rho_site_sum": rho_sum,
         "rho_site_square_sum": rho_square_sum,
-        "phonon_dos": {
-            "rho_ph": _as_real_array(
-                CONST.convert_wavenumber(phonon_dos["rho_ph"]),
-                "phonon DOS",
-            ),
-            "rho_A": _as_real_array(phonon_dos["rho_A"], "phonon rho_A"),
-        },
+        "ipr_result": ipr_result,
         "coarse_grain": coarse_grain,
-        "kpm_result": kpm_result,
         "runtime": {
-            **kpm_result.runtime,
-            "ipr_reconstruction": time.time() - start,
+            **ipr_result["runtime"],
+            "ipr_total": time.time() - start,
         },
-        "metadata": {
-            "method": args.method,
-            "backend": args.backend,
-            "H_shape": tuple(int(dim) for dim in H_operator.shape),
-            "H_type": type(H_operator).__name__,
-            "projector_names": projector_names,
-            "phonon_N": len(phonon),
-        },
+        "metadata": metadata,
     }
 
 

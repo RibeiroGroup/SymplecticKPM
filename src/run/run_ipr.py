@@ -126,6 +126,11 @@ def parse_args():
     )
 
     parser.add_argument(
+        "--batch-size", type=int, required=True,
+        help="Number of phonon-site projectors reconstructed in memory at a time for HKPM IPR.",
+    )
+
+    parser.add_argument(
         "--grid-size", type=int, default=5000,
         help="Frequency grid size for reconstructing HKPM IPR.",
     )
@@ -368,6 +373,7 @@ def _solve_hkpm_ipr(args, phonon, field, field_gpu, g):
         nvecs=args.nvecs,
         projector=projector,
         seed=args.seed,
+        batch_size=args.batch_size,
         grid_size=args.grid_size,
     )
     ipr_result = _as_numpy_ipr_result(ipr_result)
@@ -385,6 +391,7 @@ def _solve_hkpm_ipr(args, phonon, field, field_gpu, g):
         "ipr": {
             "coarse_grain": coarse_grain,
             "grid_size": args.grid_size,
+            "batch_size": args.batch_size,
             "max_moment": args.max_moment,
             "effective_moments": _ipr_moment_count(args),
             "ipr_threshold": args.ipr_threshold,
