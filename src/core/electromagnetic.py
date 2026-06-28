@@ -274,7 +274,7 @@ class BaseField:
             c_m in the above formulas.
         z : xp.ndarray.
             z_m in the above formulas. The spacing between z-points have to be uniform
-            and equal to 2 * np.pi * np.fft.fftfreq(len(z), d=dz)
+            e.g., equal to 2 * np.pi * np.fft.fftfreq(len(z), d=dz)
 
         Returns:
         --------
@@ -325,6 +325,23 @@ class BaseField:
         return len(z) * xp.fft.ifft(values, axis=1) * phase
 
     def _sum_over_atoms_nufft(self, values, z):
+        """
+        Performing sum over atoms using NUFFT. This mean that the k-grid and atom positions
+        need not to be uniform.
+
+        Parameters:
+        -----------
+        values : xp.ndarray with xp depend on backend.
+            c_m in the above formulas. 1-dimensional array.
+        z : xp.ndarray.
+            z_m in the above formulas. The spacing between z-points have to be uniform
+            e.g., equal to 2 * np.pi * np.fft.fftfreq(len(z), d=dz)
+
+        Returns:
+        --------
+        fft_sum : xp.ndarray
+            Fourier transform result
+        """
         values = np.asarray(values)
         z = np.asarray(z, dtype=np.float64)
 
