@@ -1,2 +1,3 @@
 src/cluster_pickle_jar/*
 src/pickle_jar/*
+tests/pickle_jar/*
