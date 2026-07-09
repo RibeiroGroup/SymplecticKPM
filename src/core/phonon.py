@@ -165,8 +165,7 @@ class LinearPhononChain(BasePhonon):
         On-site pinning constants. A float is broadcast to all atoms; an array must have 
         length N.
     padding : float
-        The total distance from the chain to the two edges of the box. This mean that
-        half of this value will be the distance of one edge of the chain to the edge
+        The total distance reserved between the physical chain and the two edges
         of the box in z-direction.
     xy_positons : tuple (float, float)
         The x and y coordinate of the chain
@@ -197,9 +196,7 @@ class LinearPhononChain(BasePhonon):
         self.masses = self._process_array_data(masses, N)
         self.pinning = self._process_array_data(pinning, N)
 
-        N_padded = N+2
-
-        self.atom_indices = np.arange(0, N_padded, 1)
+        self.atom_indices = np.arange(1, N + 1, 1)
 
         if xy_position is None:
             self.Rxy = np.array([Lx / 2, Ly / 2])
@@ -209,18 +206,16 @@ class LinearPhononChain(BasePhonon):
 
         self.atoms_spacing = (Lz - padding) / (N + 1)
 
-        self.Rz = np.zeros(N_padded)
-        self.Rz[1:-1] = self.atom_indices[1:-1] * self.atoms_spacing
-        self.Rz[-1] = Lz
+        self.Rz = self.atom_indices * self.atoms_spacing
 
-        self.u = np.zeros((N+2, 3))
+        self.u = np.zeros((N, 3))
         
         if xy_dipole:
-            self.u[1:-1, :] = self._random_vector_on_unit_sphere(
+            self.u[:, :] = self._random_vector_on_unit_sphere(
                 N, size = 2, pad_to = 3
                 )
         else:
-            self.u[1:-1, :] = self._random_vector_on_unit_sphere(
+            self.u[:, :] = self._random_vector_on_unit_sphere(
                 N, size = 3, pad_to = 3
                 )
 
@@ -311,8 +306,8 @@ class BundleLinearPhononChain2D(BasePhonon):
         )
         self.masses = np.hstack([chain.masses for chain in self.chains])
         self.pinning = np.hstack([chain.pinning for chain in self.chains])
-        self.u = np.vstack([chain.u[1:-1, :] for chain in self.chains])
-        self.R = np.vstack([chain.atom_positions()[1:-1, :] for chain in self.chains])
+        self.u = np.vstack([chain.u for chain in self.chains])
+        self.R = np.vstack([chain.atom_positions() for chain in self.chains])
 
         if inter_chain_spring_constants is None:
             if isinstance(spring_constants, (np.ndarray, list)):

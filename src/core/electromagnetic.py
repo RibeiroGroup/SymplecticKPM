@@ -33,7 +33,6 @@ class BaseField:
             kxy,
             kz,
             ignore_V = False,
-            sum_method = "fft",
             nufft_eps = 1e-9,
             nufft_nthreads = None,
             backend = "numpy",
@@ -59,17 +58,12 @@ class BaseField:
         ignore_V : bool
             Whether to ignore volumn in the scaling of the coupling.
             Useful if V has been included in the Rabi splitting.
-        sum_method : str, ['nufft', 'fft'], default fft
-            Whether to use Non-Uniform Fast Fourier Transform (NUFFT)
-            or Fast Fourier Transform (FFT). Note that FFT require 
-            uniform grid of atoms position and wavevector kz.
         backend : str, ['numpy', 'cupy]
             Computing backend. Choose 'numpy' for CPU and choose 
             'cupy' for GPU. cuFINUFFT is automatically use for the
             latter option.
         """
 
-        self.sum_method = self._normalize_sum_method(sum_method)
         self.nufft_eps = nufft_eps
         self.nufft_nthreads = self._resolve_nthreads(nufft_nthreads)
         self.backend = self._normalize_backend(backend)
@@ -144,21 +138,14 @@ class BaseField:
             return None
         return nthreads if nthreads > 0 else None
 
-    @staticmethod
-    def _normalize_sum_method(method):
-        method = "fft" if method is None else str(method).lower()
-        if method not in {"fft", "nufft"}:
-            raise ValueError("sum method must be either 'fft' or 'nufft'")
-        return method
-
     def _nufft_kwargs(self):
         if self._is_gpu_backend():
             if cufinufft is None:
-                raise ImportError("cufinufft is required for backend='cupy' and sum_method='nufft'")
+                raise ImportError("cufinufft is required for electromagnetic backend='cupy'")
             return {"eps": self.nufft_eps}
 
         if finufft is None:
-            raise ImportError("finufft is required for sum_method='nufft': pip install finufft")
+            raise ImportError("finufft is required for electromagnetic NUFFT sums: pip install finufft")
         kwargs = {"eps": self.nufft_eps}
         if self.nufft_nthreads is not None:
             kwargs["nthreads"] = self.nufft_nthreads
@@ -260,86 +247,21 @@ class BaseField:
             )
         raise ValueError(f"Unsupported Hessian form: {form}")
 
-    def _sum_over_atoms_fft(self, values, z):
-        """
-        Performing sum over atoms using FFT, e.g.
-            \sum_m c_m * exp(1j * k * z_m)
-        Values is assumed to be 1-dimensional.
-        Using the _batch version below for array of coefficients/source.
-        Note that the provided kz have to be uniform.
-
-        Parameters:
-        -----------
-        values : xp.ndarray, xp depend on backend.
-            c_m in the above formulas.
-        z : xp.ndarray.
-            z_m in the above formulas. The spacing between z-points have to be uniform
-            e.g., equal to 2 * np.pi * np.fft.fftfreq(len(z), d=dz)
-
-        Returns:
-        --------
-        fft_sum : xp.ndarray
-            Fourier transform result
-        """
-        values = np.asarray(values)
-        z = np.asarray(z)
-
-        if values.ndim != 1 or values.shape[0] != z.shape[0]:
-            raise ValueError("values must have shape (n_samples,)")
-
-        if len(z) < 2:
-            raise ValueError("At least two z grid points are required for FFT")
-
-        dz = z[1] - z[0]
-        if not np.allclose(np.diff(z), dz):
-            raise ValueError("R[:, 2] must be a uniform grid for FFT")
-
-        fft_kz = 2 * np.pi * np.fft.fftfreq(len(z), d=dz)
-        if len(self.kz) != len(fft_kz) or not np.allclose(self.kz, fft_kz):
-            raise ValueError("self.kz must match 2*pi*np.fft.fftfreq(len(R), d=dz)")
-
-        return len(z) * np.fft.ifft(values) * np.exp(1j * self.kz * z[0])
-
-    def _sum_over_atoms_batch_fft(self, values, z):
-        xp = self.xp
-        values = self._as_backend_array(values)
-        if cp is not None and isinstance(z, cp.ndarray):
-            z = cp.asnumpy(z)
-        z = np.asarray(z)
-
-        if values.ndim != 2 or values.shape[1] != z.shape[0]:
-            raise ValueError("values must have shape (n_terms, n_samples)")
-
-        if len(z) < 2:
-            raise ValueError("At least two z grid points are required for FFT")
-
-        dz = z[1] - z[0]
-        if not np.allclose(np.diff(z), dz):
-            raise ValueError("R[:, 2] must be a uniform grid for FFT")
-
-        fft_kz = 2 * np.pi * np.fft.fftfreq(len(z), d=dz)
-        if len(self.kz) != len(fft_kz) or not np.allclose(self.kz, fft_kz):
-            raise ValueError("self.kz must match 2*pi*np.fft.fftfreq(len(R), d=dz)")
-
-        phase = self._as_backend_array(np.exp(1j * self.kz * z[0])[None, :])
-        return len(z) * xp.fft.ifft(values, axis=1) * phase
-
     def _sum_over_atoms_nufft(self, values, z):
         """
-        Performing sum over atoms using NUFFT. This mean that the k-grid and atom positions
-        need not to be uniform.
+        Performing sum over atoms using Non-Uniform Fast Fourier Transform (NUFFT).
+            s_i = \sum_m c_m  e^{1j * k_i * z_m}
 
         Parameters:
         -----------
         values : xp.ndarray with xp depend on backend.
             c_m in the above formulas. 1-dimensional array.
         z : xp.ndarray.
-            z_m in the above formulas. The spacing between z-points have to be uniform
-            e.g., equal to 2 * np.pi * np.fft.fftfreq(len(z), d=dz)
+            z_m in the above formulas. 
 
         Returns:
         --------
-        fft_sum : xp.ndarray
+        nufft_sum : xp.ndarray
             Fourier transform result
         """
         values = np.asarray(values)
@@ -361,9 +283,27 @@ class BaseField:
             isign=+1,
             **kwargs,
         )
+        # add e^{1j * kz * z_ref} to redo the rescale of z for NUFFT
         return np.exp(1j * self.kz * z_ref) * result
 
     def _sum_over_atoms_batch_nufft(self, values, z):
+        """
+        Similar to _sum_over_atoms_nufft but for batch of values, e.g. values can 
+        be a 2D array.
+            s_{ji} = \sum_m c_{jm}  e^{1j * k_i * z_m}
+
+        Parameters:
+        -----------
+        values : xp.ndarray with xp depend on backend.
+            c_m in the above formulas. 2-dimensional array.
+        z : xp.ndarray.
+            z_m in the above formulas. 
+
+        Returns:
+        --------
+        nufft_sum : xp.ndarray
+            Fourier transform result
+        """
         values = self._as_backend_array(values)
         if cp is not None and isinstance(z, cp.ndarray):
             z = cp.asnumpy(z)
@@ -389,51 +329,9 @@ class BaseField:
         phase = self._as_backend_array(np.exp(1j * self.kz * z_ref)[None, :])
         return phase * result
 
-    def _sum_over_modes_fft(self, coefficients, z):
-        coefficients = np.asarray(coefficients)
-        z = np.asarray(z)
-
-        if coefficients.ndim != 1 or coefficients.shape[0] != len(self.kz):
-            raise ValueError("coefficients must have shape (len(self.kz),)")
-
-        if len(z) < 2:
-            raise ValueError("At least two z grid points are required for FFT")
-
-        dz = z[1] - z[0]
-        if not np.allclose(np.diff(z), dz):
-            raise ValueError("R[:, 2] must be a uniform grid for FFT")
-
-        fft_kz = 2 * np.pi * np.fft.fftfreq(len(z), d=dz)
-        if len(self.kz) != len(fft_kz) or not np.allclose(self.kz, fft_kz):
-            raise ValueError("self.kz must match 2*pi*np.fft.fftfreq(len(R), d=dz)")
-
-        return len(z) * np.fft.ifft(coefficients * np.exp(1j * self.kz * z[0]))
-
-    def _sum_over_modes_batch_fft(self, coefficients, z):
-        xp = self.xp
-        coefficients = self._as_backend_array(coefficients)
-        if cp is not None and isinstance(z, cp.ndarray):
-            z = cp.asnumpy(z)
-        z = np.asarray(z)
-
-        if coefficients.ndim != 2 or coefficients.shape[1] != len(self.kz):
-            raise ValueError("coefficients must have shape (n_terms, len(self.kz))")
-
-        if len(z) < 2:
-            raise ValueError("At least two z grid points are required for FFT")
-
-        dz = z[1] - z[0]
-        if not np.allclose(np.diff(z), dz):
-            raise ValueError("R[:, 2] must be a uniform grid for FFT")
-
-        fft_kz = 2 * np.pi * np.fft.fftfreq(len(z), d=dz)
-        if len(self.kz) != len(fft_kz) or not np.allclose(self.kz, fft_kz):
-            raise ValueError("self.kz must match 2*pi*np.fft.fftfreq(len(R), d=dz)")
-
-        phase = self._as_backend_array(np.exp(1j * self.kz * z[0])[None, :])
-        return len(z) * xp.fft.ifft(coefficients * phase, axis=1)
-
     def _sum_over_modes_nufft(self, coefficients, z):
+        """
+        """
         coefficients = np.asarray(coefficients)
         z = np.asarray(z, dtype=np.float64)
 
@@ -485,30 +383,18 @@ class BaseField:
             **kwargs,
         )
 
-    def _sum_over_atoms(self, values, z, method=None):
-        method = self._normalize_sum_method(self.sum_method if method is None else method)
-        if method == "fft":
-            return self._sum_over_atoms_fft(values, z)
+    def _sum_over_atoms(self, values, z):
         return self._sum_over_atoms_nufft(values, z)
 
-    def _sum_over_modes(self, coefficients, z, method=None):
-        method = self._normalize_sum_method(self.sum_method if method is None else method)
-        if method == "fft":
-            return self._sum_over_modes_fft(coefficients, z)
+    def _sum_over_modes(self, coefficients, z):
         return self._sum_over_modes_nufft(coefficients, z)
 
-    def _sum_over_atoms_batch(self, values, z, method=None):
-        method = self._normalize_sum_method(self.sum_method if method is None else method)
+    def _sum_over_atoms_batch(self, values, z):
         values = self._as_backend_array(values)
-        if method == "fft":
-            return self._sum_over_atoms_batch_fft(values, z)
         return self._sum_over_atoms_batch_nufft(values, z)
 
-    def _sum_over_modes_batch(self, coefficients, z, method=None):
-        method = self._normalize_sum_method(self.sum_method if method is None else method)
+    def _sum_over_modes_batch(self, coefficients, z):
         coefficients = self._as_backend_array(coefficients)
-        if method == "fft":
-            return self._sum_over_modes_batch_fft(coefficients, z)
         return self._sum_over_modes_batch_nufft(coefficients, z)
     
     def _get_block_scale(self, k0, block):
@@ -519,6 +405,28 @@ class BaseField:
         else:
             raise Exception
         return omega_scale
+    
+    def _coupling_sum(
+            self, 
+            Rxy, 
+            Rz, 
+            U, 
+            vector, 
+            block, 
+            precomputed_block=None
+            ):
+        raise NotImplementedError
+    
+    def _coupling_sum_transpose(
+            self,
+            Rxy,
+            Rz,
+            U,
+            vector,
+            block,
+            precomputed_block=None,
+            ):
+        raise NotImplementedError
 
 class WaveGuide(BaseField):
     def __init__(
@@ -529,7 +437,6 @@ class WaveGuide(BaseField):
             kxy,
             kz,
             ignore_V = True,
-            sum_method = "fft",
             nufft_eps = 1e-9,
             nufft_nthreads = None,
             backend = "numpy",
@@ -542,7 +449,6 @@ class WaveGuide(BaseField):
             kxy=kxy,
             kz=kz,
             ignore_V=ignore_V, 
-            sum_method=sum_method, 
             nufft_eps=nufft_eps, 
             nufft_nthreads=nufft_nthreads,
             backend=backend,
@@ -640,7 +546,7 @@ class WaveGuide(BaseField):
             f"({n_chains}, {n_z}, {component_dim})"
         )
 
-    def _fft_sum_precompute(self, Rxy, block):
+    def _coupling_sum_precompute(self, Rxy, block):
         """
         Precompute the block involving X and Y component, which can be reused 
         multiple times.
@@ -705,7 +611,7 @@ class WaveGuide(BaseField):
         Rxy = self._as_rxy_matrix(Rxy)
 
         if precomputed_block is None:
-            precomputed_block = self._fft_sum_precompute(Rxy, block)
+            precomputed_block = self._coupling_sum_precompute(Rxy, block)
         elif precomputed_block.get("block") != block:
             raise ValueError("precomputed_block was generated for a different block")
         elif not np.allclose(precomputed_block.get("Rxy"), Rxy):
@@ -717,7 +623,15 @@ class WaveGuide(BaseField):
             raise ValueError("precomputed_block has incompatible factor shape")
         return precomputed_block
 
-    def _fft_sum(self, Rxy, Rz, U, vector, block, method=None, precomputed_block=None):
+    def _coupling_sum(
+            self, 
+            Rxy, 
+            Rz, 
+            U, 
+            vector, 
+            block, 
+            precomputed_block=None
+            ):
         Rz = np.asarray(Rz, dtype=np.float64)
         if Rz.ndim != 1:
             raise ValueError("Rz must be one-dimensional")
@@ -774,7 +688,6 @@ class WaveGuide(BaseField):
         mode_sums = self._sum_over_modes_batch(
             coeffs,
             Rz,
-            method=method,
         )
 
         #mode_sums = mode_sums.reshape(5, n_blocks, nvecs, len(Rz))
@@ -793,25 +706,13 @@ class WaveGuide(BaseField):
 
         return result.reshape(n_Rxy * len(Rz), nvecs), precomputed_block
 
-    def _nufft_sum(self, Rxy, Rz, U, vector, block, precomputed_block=None):
-        return self._fft_sum(
-            Rxy,
-            Rz,
-            U,
-            vector,
-            block,
-            method="nufft",
-            precomputed_block=precomputed_block,
-        )
-
-    def _fft_sum_transpose(
+    def _coupling_sum_transpose(
             self,
             Rxy,
             Rz,
             U,
             vector,
             block,
-            method=None,
             precomputed_block=None,
             ):
         """
@@ -864,7 +765,6 @@ class WaveGuide(BaseField):
         atom_sums = self._sum_over_atoms_batch(
             atom_values,
             Rz,
-            method=method,
         ).reshape(5, n_Rxy, nvecs, n_kz)
 
         factors = factors[:, :, :, :, None]
@@ -882,25 +782,13 @@ class WaveGuide(BaseField):
 
         return result, precomputed_block
 
-    def _nufft_sum_transpose(self, Rxy, Rz, U, vector, block, precomputed_block=None):
-        return self._fft_sum_transpose(
-            Rxy,
-            Rz,
-            U,
-            vector,
-            block,
-            method="nufft",
-            precomputed_block=precomputed_block,
-        )
-
-
 class FabryPerotCavity(BaseField):
     """
     Fabry-Perot cavity with mirrors normal to the x axis.
 
     The standing cavity direction is x, so the base cavity mode is described by
     k_vectors=[kx, 0, 0].  The z component is kept as the fast summation axis so
-    the FFT/NUFFT coupling helpers can loop over [kx, ky] and transform along z.
+    the NUFFT coupling helpers can loop over [kx, ky] and transform along z.
     """
     def __init__(
             self,
@@ -910,7 +798,6 @@ class FabryPerotCavity(BaseField):
             kxy,
             kz,
             ignore_V = False,
-            sum_method = "fft",
             nufft_eps = 1e-9,
             nufft_nthreads = None,
             backend = "numpy",
@@ -923,7 +810,6 @@ class FabryPerotCavity(BaseField):
             kxy=kxy,
             kz=kz,
             ignore_V=ignore_V,
-            sum_method=sum_method,
             nufft_eps=nufft_eps,
             nufft_nthreads=nufft_nthreads,
             backend=backend,
@@ -1008,7 +894,7 @@ class FabryPerotCavity(BaseField):
 
         return normal_term + parallel_term
 
-    def _fft_sum_precompute(self, Rxy, block):
+    def _coupling_sum_precompute(self, Rxy, block):
         xp = self.xp
         Rxy = WaveGuide._as_rxy_matrix(Rxy)
         Rxy_backend = self._as_backend_array(Rxy)
@@ -1052,14 +938,13 @@ class FabryPerotCavity(BaseField):
             "factors": self._as_backend_contiguous(factors),
         }
 
-    def _fft_sum(
+    def _coupling_sum(
             self,
             Rxy,
             Rz,
             U,
             vector,
             block,
-            method=None,
             precomputed_data=None
             ):
         Rz = np.asarray(Rz, dtype=np.float64)
@@ -1076,7 +961,7 @@ class FabryPerotCavity(BaseField):
         Rxy = WaveGuide._as_rxy_matrix(Rxy)
 
         if precomputed_data is None:
-            precomputed_data = self._fft_sum_precompute(Rxy, block)
+            precomputed_data = self._coupling_sum_precompute(Rxy, block)
         elif precomputed_data.get("block") != block:
             raise ValueError("precomputed_data was generated for a different block")
         elif not np.allclose(precomputed_data.get("Rxy"), Rxy):
@@ -1117,7 +1002,6 @@ class FabryPerotCavity(BaseField):
         mode_sums = self._sum_over_modes_batch(
             coeffs,
             Rz,
-            method=method,
         ).reshape(5, n_Rxy, nvecs, len(Rz))
 
         component_sums = mode_sums.transpose(0, 1, 3, 2)
@@ -1132,33 +1016,13 @@ class FabryPerotCavity(BaseField):
 
         return result.reshape(n_Rxy * len(Rz), nvecs), precomputed_data
 
-    def _nufft_sum(
+    def _coupling_sum_transpose(
             self,
             Rxy,
             Rz,
             U,
             vector,
             block,
-            precomputed_data=None,
-            ):
-        return self._fft_sum(
-            Rxy,
-            Rz,
-            U,
-            vector,
-            block,
-            method="nufft",
-            precomputed_data=precomputed_data,
-        )
-
-    def _fft_sum_transpose(
-            self,
-            Rxy,
-            Rz,
-            U,
-            vector,
-            block,
-            method=None,
             precomputed_data=None,
             ):
         """
@@ -1171,7 +1035,7 @@ class FabryPerotCavity(BaseField):
         Rxy = WaveGuide._as_rxy_matrix(Rxy)
 
         if precomputed_data is None:
-            precomputed_data = self._fft_sum_precompute(Rxy, block)
+            precomputed_data = self._coupling_sum_precompute(Rxy, block)
         elif precomputed_data.get("block") != block:
             raise ValueError("precomputed_data was generated for a different block")
         elif not np.allclose(precomputed_data.get("Rxy"), Rxy):
@@ -1210,7 +1074,6 @@ class FabryPerotCavity(BaseField):
         atom_sums = self._sum_over_atoms_batch(
             atom_values,
             Rz,
-            method=method,
         ).reshape(3, n_Rxy, nvecs, n_kz)
         sum_u0, sum_u1, sum_u2 = atom_sums
 
@@ -1231,26 +1094,6 @@ class FabryPerotCavity(BaseField):
         ])
         
         return result, precomputed_data
-
-    def _nufft_sum_transpose(
-            self,
-            Rxy,
-            Rz,
-            U,
-            vector,
-            block,
-            precomputed_data=None,
-            ):
-        return self._fft_sum_transpose(
-            Rxy,
-            Rz,
-            U,
-            vector,
-            block,
-            method="nufft",
-            precomputed_data=precomputed_data,
-        )
-
 
 def generate_hessian_matrix(frequencies, dtype=np.complex64):
     frequencies = np.asarray(frequencies)

@@ -84,27 +84,16 @@ def _physical_atom_data(phonon):
     u = np.asarray(phonon.u)
     N = len(phonon)
 
-    if R.shape[0] == N + 2 and u.shape[0] == N + 2:
-        return R[1:-1, :], u[1:-1, :], R, u
     if R.shape[0] == N and u.shape[0] == N:
-        return R, u, R, u
+        return R, u
 
     raise ValueError(
-        "phonon atom_positions() and u must contain either N physical atoms "
-        "or N+2 atoms with one FFT padding atom at each end"
+        "phonon atom_positions() and u must contain N physical atoms"
     )
 
 
-def _fft_atom_grid_data(phonon):
-    R, u, R_padded, u_padded = _physical_atom_data(phonon)
-
-    if R_padded.shape[0] == R.shape[0] + 2:
-        return (
-            np.asarray(R_padded[0, :2], dtype=np.float64),
-            np.asarray(R_padded[:, 2], dtype=np.float64),
-            np.asarray(u_padded),
-            True,
-        )
+def _coupling_atom_grid_data(phonon):
+    R, u = _physical_atom_data(phonon)
 
     if hasattr(phonon, "N_bundle") and hasattr(phonon, "N_chain"):
         n_bundle = int(phonon.N_bundle)
@@ -129,15 +118,48 @@ def _fft_atom_grid_data(phonon):
             np.asarray(Rxy, dtype=np.float64),
             np.asarray(Rz, dtype=np.float64),
             U_grid,
-            False,
         )
 
     return (
-        np.asarray(R_padded[0, :2], dtype=np.float64),
-        np.asarray(R_padded[:, 2], dtype=np.float64),
-        np.asarray(u_padded),
-        False,
+        np.asarray(R[0, :2], dtype=np.float64),
+        np.asarray(R[:, 2], dtype=np.float64),
+        np.asarray(u),
     )
+
+
+def _ordered_unique_coordinates(values):
+    unique = []
+    for value in np.asarray(values, dtype=np.float64):
+        if not any(np.isclose(value, stored) for stored in unique):
+            unique.append(float(value))
+    return np.asarray(unique, dtype=np.float64)
+
+
+def _coupling_atom_rx_ryz_data(phonon):
+    R, u = _physical_atom_data(phonon)
+
+    Rx = _ordered_unique_coordinates(R[:, 0])
+    if len(Rx) < 1:
+        raise ValueError("phonon atom_positions() must contain at least one x coordinate")
+
+    Ryz_groups = []
+    U_groups = []
+    for x in Rx:
+        mask = np.isclose(R[:, 0], x)
+        Ryz_groups.append(np.asarray(R[mask, 1:3], dtype=np.float64))
+        U_groups.append(np.asarray(u[mask]))
+
+    Ryz = Ryz_groups[0]
+    for group in Ryz_groups[1:]:
+        if group.shape != Ryz.shape or not np.allclose(group, Ryz):
+            raise ValueError(
+                "Rx/Ryz coupling requires all x slices to share the same Ryz grid"
+            )
+
+    if len(Rx) == 1:
+        return Rx, Ryz, U_groups[0]
+
+    return Rx, Ryz, np.stack(U_groups, axis=0)
 
 
 def get_interaction_matrices(
@@ -151,7 +173,7 @@ def get_interaction_matrices(
     g = coupling_strength
 
     if exclude_edges:
-        R, u, _, _ = _physical_atom_data(matter)
+        R, u = _physical_atom_data(matter)
     else:
         R = np.asarray(matter.atom_positions())
         u = np.asarray(matter.u)
@@ -298,33 +320,48 @@ class HessianDenseCoupling(BaseHessian):
         return self.I_q_phi.T @ q_photon + self.I_q_pi.T @ p_photon
 
 
-class HessianFFTCouplingMixin:
+class HessianNUFFTCouplingMixin:
     """
-    Operator pseudo-Hessian with FFT-evaluated coupling blocks.
+    Operator pseudo-Hessian with NUFFT-evaluated coupling blocks.
+    """
+    @staticmethod
+    def _helper_geometry(helper):
+        parameters = inspect.signature(helper).parameters
+        if "Rx" in parameters and "Ryz" in parameters:
+            return "rx_ryz"
+        if "Rxy" in parameters and "Rz" in parameters:
+            return "rxy_rz"
+        raise TypeError(
+            "field coupling helpers must accept either (Rxy, Rz, U, ...) "
+            "or (Rx, Ryz, U, ...)"
+        )
 
-    The phonon chain may include one padded atom at each end. Those endpoints are
-    kept in the FFT grid, but the physical input/output vectors are zero-padded
-    before the transform and sliced back to the unpadded atoms afterwards.
-    """
-    def _init_fft_coupling(
+    def _init_nufft_coupling(
         self,
         phonon,
         field,
         coupling_strength,
         dtype=np.complex128,
-        sum_method=None,
     ):
-        required = ("_fft_sum", "_fft_sum_transpose")
+        required = ("_coupling_sum", "_coupling_sum_transpose")
         missing = [name for name in required if not hasattr(field, name)]
         if missing:
             raise AttributeError(
-                "field must provide FFT coupling helpers: " + ", ".join(missing)
+                "field must provide NUFFT coupling helpers: " + ", ".join(missing)
             )
 
-        self.Rxy, self.Rz, self.U, self._has_padding = _fft_atom_grid_data(phonon)
-        self.sum_method = sum_method
-        self._fft_sum_cache = {}
-        self._fft_sum_transpose_cache = {}
+        self._coupling_geometry = self._helper_geometry(field._coupling_sum)
+        transpose_geometry = self._helper_geometry(field._coupling_sum_transpose)
+        if transpose_geometry != self._coupling_geometry:
+            raise TypeError("field coupling helpers use incompatible geometry signatures")
+
+        if self._coupling_geometry == "rx_ryz":
+            self.Rx, self.Ryz, self.U = _coupling_atom_rx_ryz_data(phonon)
+        else:
+            self.Rxy, self.Rz, self.U = _coupling_atom_grid_data(phonon)
+
+        self._coupling_sum_cache = {}
+        self._coupling_sum_transpose_cache = {}
 
         self.phonon = phonon
         self.field = field
@@ -383,18 +420,6 @@ class HessianFFTCouplingMixin:
 
         return result
 
-    def _pad_phonon_batch(self, q_phonon):
-        if not self._has_padding:
-            return q_phonon
-        padded = self.xp.zeros((self.N_phonon + 2, q_phonon.shape[1]), dtype=q_phonon.dtype)
-        padded[1:-1, :] = q_phonon
-        return padded
-
-    def _unpad_phonon_batch(self, values):
-        if self._has_padding:
-            return values[1:-1, :]
-        return values
-
     @staticmethod
     def _cache_keyword(helper):
         parameters = inspect.signature(helper).parameters
@@ -405,18 +430,42 @@ class HessianFFTCouplingMixin:
         return None
 
     def _call_field_helper(self, helper, vector, block, cache):
-        kwargs = {"block": block, "method": self.sum_method}
+        """
+        Use to call helper method of electromagnetic class to compute the 
+        the coupling sum, e.g. the fourier sum involving the field mode function.
+
+        Parameters:
+        -----------
+        helper : BaseField._coupling_sum or BaseField.coupling_sum_transpose
+            Method of BaseField class for calculating coupling sum
+        vector : xp.ndarray
+            Vector
+        block : str
+            'Pi' or 'Pi' for computing coupling block q-Pi or q-Phi
+        cache : np.ndarray
+            Precomputed block.
+        """
+        kwargs = {"block": block}
         cache_keyword = self._cache_keyword(helper)
         if cache is not None and cache_keyword is not None:
             kwargs[cache_keyword] = cache
 
-        values, cache = helper(
-            self.Rxy,
-            self.Rz,
-            self.U,
-            vector,
-            **kwargs,
-        )
+        if self._coupling_geometry == "rx_ryz":
+            values, cache = helper(
+                self.Rx,
+                self.Ryz,
+                self.U,
+                vector,
+                **kwargs,
+            )
+        else:
+            values, cache = helper(
+                self.Rxy,
+                self.Rz,
+                self.U,
+                vector,
+                **kwargs,
+            )
         return values, cache
 
     def _project(self, values, projection):
@@ -428,7 +477,7 @@ class HessianFFTCouplingMixin:
 
     def _call_projected_field_helper(self, helper, vector, block, cache, projection):
         """
-        The helper is the field function for computing FFT sum.
+        The helper is the field function for computing a coupling sum.
         """
         if self.xp.iscomplexobj(vector):
             nvecs = vector.shape[1]
@@ -448,42 +497,40 @@ class HessianFFTCouplingMixin:
         return self._project(values, projection), cache
 
     def _phonon_to_photon(self, q_phonon):
-        q_padded = self._pad_phonon_batch(q_phonon)
-
-        phi, self._fft_sum_transpose_cache["phi"] = self._call_projected_field_helper(
-            self.field._fft_sum_transpose,
-            q_padded,
+        phi, self._coupling_sum_transpose_cache["phi"] = self._call_projected_field_helper(
+            self.field._coupling_sum_transpose,
+            q_phonon,
             "phi",
-            self._fft_sum_transpose_cache.get("phi"),
+            self._coupling_sum_transpose_cache.get("phi"),
             "imag",
         )
-        pi, self._fft_sum_transpose_cache["pi"] = self._call_projected_field_helper(
-            self.field._fft_sum_transpose,
-            q_padded,
+        pi, self._coupling_sum_transpose_cache["pi"] = self._call_projected_field_helper(
+            self.field._coupling_sum_transpose,
+            q_phonon,
             "pi",
-            self._fft_sum_transpose_cache.get("pi"),
+            self._coupling_sum_transpose_cache.get("pi"),
             "real",
         )
 
         return self.g * phi, self.g * pi
 
     def _photon_to_phonon(self, q_photon, p_photon):
-        phi, self._fft_sum_cache["phi"] = self._call_projected_field_helper(
-            self.field._fft_sum,
+        phi, self._coupling_sum_cache["phi"] = self._call_projected_field_helper(
+            self.field._coupling_sum,
             q_photon,
             "phi",
-            self._fft_sum_cache.get("phi"),
+            self._coupling_sum_cache.get("phi"),
             "imag",
         )
-        pi, self._fft_sum_cache["pi"] = self._call_projected_field_helper(
-            self.field._fft_sum,
+        pi, self._coupling_sum_cache["pi"] = self._call_projected_field_helper(
+            self.field._coupling_sum,
             p_photon,
             "pi",
-            self._fft_sum_cache.get("pi"),
+            self._coupling_sum_cache.get("pi"),
             "real",
         )
 
-        return self._unpad_phonon_batch(self.g * (phi + pi))
+        return self.g * (phi + pi)
 
     def _matmat(self, X):
         X = self.xp.asarray(X)
@@ -511,12 +558,12 @@ class HessianFFTCouplingMixin:
             x = x[:, 0]
         elif x.ndim != 1:
             raise ValueError(
-                "HessianFFTCoupling._matvec expects a one-dimensional vector "
+                "HessianNUFFTCoupling._matvec expects a one-dimensional vector "
                 f"or a single-column vector, got shape {x.shape}"
             )
         if x.shape[0] != self.shape[1]:
             raise ValueError(
-                f"HessianFFTCoupling._matvec received length {x.shape[0]}; "
+                f"HessianNUFFTCoupling._matvec received length {x.shape[0]}; "
                 f"expected {self.shape[1]}"
             )
 
@@ -532,7 +579,7 @@ class HessianFFTCouplingMixin:
         return self._matmat(X)
 
 
-class HessianFFTCouplingCPU(HessianFFTCouplingMixin, LinearOperator):
+class HessianNUFFTCouplingCPU(HessianNUFFTCouplingMixin, LinearOperator):
     backend = "numpy"
     xp = np
 
@@ -542,20 +589,18 @@ class HessianFFTCouplingCPU(HessianFFTCouplingMixin, LinearOperator):
         field,
         coupling_strength,
         dtype=np.complex128,
-        sum_method=None,
     ):
-        self._init_fft_coupling(
+        self._init_nufft_coupling(
             phonon=phonon,
             field=field,
             coupling_strength=coupling_strength,
             dtype=dtype,
-            sum_method=sum_method,
         )
         super().__init__(shape=(2 * self.N, 2 * self.N), dtype=dtype)
 
 
-class HessianFFTCouplingGPU(
-    HessianFFTCouplingMixin,
+class HessianNUFFTCouplingGPU(
+    HessianNUFFTCouplingMixin,
     CuPyLinearOperator if CuPyLinearOperator is not None else LinearOperator,
 ):
     backend = "cupy"
@@ -566,49 +611,20 @@ class HessianFFTCouplingGPU(
         field,
         coupling_strength,
         dtype=np.complex128,
-        sum_method=None,
     ):
         if cp is None or CuPyLinearOperator is None:
-            raise ImportError("cupy/cupyx is required for HessianFFTCouplingGPU")
+            raise ImportError("cupy/cupyx is required for HessianNUFFTCouplingGPU")
         if getattr(field, "backend", "numpy") != "cupy":
-            raise ValueError("field must be constructed with backend='cupy' for HessianFFTCouplingGPU")
+            raise ValueError("field must be constructed with backend='cupy' for HessianNUFFTCouplingGPU")
 
         self.xp = cp
-        self._init_fft_coupling(
+        self._init_nufft_coupling(
             phonon=phonon,
             field=field,
             coupling_strength=coupling_strength,
             dtype=dtype,
-            sum_method=sum_method,
         )
         super().__init__(shape=(2 * self.N, 2 * self.N), dtype=dtype)
-
-
-def HessianFFTCoupling(
-        phonon,
-        field,
-        coupling_strength,
-        dtype=np.complex128,
-        sum_method=None,
-        backend="numpy",
-        ):
-    if backend == "numpy":
-        return HessianFFTCouplingCPU(
-            phonon=phonon,
-            field=field,
-            coupling_strength=coupling_strength,
-            dtype=dtype,
-            sum_method=sum_method,
-        )
-    if backend == "cupy":
-        return HessianFFTCouplingGPU(
-            phonon=phonon,
-            field=field,
-            coupling_strength=coupling_strength,
-            dtype=dtype,
-            sum_method=sum_method,
-        )
-    raise ValueError("backend must be either 'numpy' or 'cupy'")
 
 
 def HessianNUFFTCoupling(
@@ -618,14 +634,21 @@ def HessianNUFFTCoupling(
         dtype=np.complex128,
         backend="numpy",
         ):
-    return HessianFFTCoupling(
-        phonon=phonon,
-        field=field,
-        coupling_strength=coupling_strength,
-        dtype=dtype,
-        sum_method="nufft",
-        backend=backend,
-    )
+    if backend == "numpy":
+        return HessianNUFFTCouplingCPU(
+            phonon=phonon,
+            field=field,
+            coupling_strength=coupling_strength,
+            dtype=dtype,
+        )
+    if backend == "cupy":
+        return HessianNUFFTCouplingGPU(
+            phonon=phonon,
+            field=field,
+            coupling_strength=coupling_strength,
+            dtype=dtype,
+        )
+    raise ValueError("backend must be either 'numpy' or 'cupy'")
 
 def generate_hessian_matrix(phonon, field, coupling_strength, dtype=np.float64):
     """

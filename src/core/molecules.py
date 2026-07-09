@@ -1,0 +1,283 @@
+import numpy as np
+
+from scipy.sparse.linalg import LinearOperator
+
+from core import constant as CONST
+
+try:
+    from cupyx.scipy.sparse.linalg import LinearOperator as CuPyLinearOperator
+except ImportError:  # pragma: no cover - cupy is optional
+    CuPyLinearOperator = None
+
+
+class EnsembleYzWCO6:
+    """
+    Ensemble of W(CO)6 and W(*CO)6 molecules on a yz plane.
+
+    W(CO)6 and W(*CO)6 have vibrational frequencies of 1980 cm^-1 and
+    1938 cm^-1, respectively.  The reduced masses are 6.86 amu and 7.17 amu.
+    Each molecule contributes three orthogonal dipole-active oscillators at
+    the same position.  The three dipole vectors are randomly rotated as a
+    rigid orthonormal frame for each molecule.
+
+    Parameters
+    ----------
+    dimensions : np.ndarray
+        Simulation-box dimensions with shape (3,), ordered as x, y, z.
+    compositions : np.ndarray or list
+        Number of W(CO)6 and W(*CO)6 molecules, respectively.
+    x_coordinate : float, optional
+        Fixed x coordinate of the yz molecular plane.  If None, use Lx / 2.
+    dipole_moment : float, optional
+        Transition dipole magnitude in Debye.
+    random_seed : int, optional
+        Random seed used for dipole rotations and random positions.
+    random_positions : bool, optional
+        If True, sample molecule positions uniformly in the yz plane at
+        ``x_coordinate``.  If False, place molecules on a deterministic yz grid.
+    """
+
+    species = ("WCO6", "W13CO6")
+    frequencies_cm = np.array([1980.0, 1938.0])
+    reduced_masses_amu = np.array([6.86, 7.17])
+
+    def __init__(
+        self,
+        dimensions,
+        compositions,
+        x_coordinate=None,
+        dipole_moment=1.0,
+        random_seed=None,
+        random_positions=False,
+    ):
+        dimensions = np.asarray(dimensions, dtype=np.float64)
+        if dimensions.shape != (3,):
+            raise ValueError("dimensions must have shape (3,)")
+        if np.any(dimensions <= 0):
+            raise ValueError("dimensions must be positive")
+        self.dimensions = dimensions
+        self.Lx, self.Ly, self.Lz = dimensions
+
+        compositions = np.asarray(compositions, dtype=int)
+        if compositions.shape != (2,):
+            raise ValueError("compositions must contain [n_WCO6, n_W13CO6]")
+        if np.any(compositions < 0):
+            raise ValueError("compositions cannot contain negative counts")
+        if np.sum(compositions) < 1:
+            raise ValueError("at least one molecule is required")
+        self.compositions = compositions
+        self.N_molecule = int(np.sum(compositions))
+        self.rng = np.random.default_rng(seed=random_seed)
+        self.random_positions = bool(random_positions)
+
+        if x_coordinate is None:
+            x_coordinate = self.Lx / 2
+        self.x_coordinate = float(x_coordinate)
+        if self.x_coordinate < 0 or self.x_coordinate > self.Lx:
+            raise ValueError("x_coordinate must lie inside the simulation box")
+
+        self.dipole_moment_debye = float(dipole_moment)
+        if self.dipole_moment_debye < 0:
+            raise ValueError("dipole_moment cannot be negative")
+
+        if self.random_positions:
+            self.molecule_positions = self._generate_random_yz_positions()
+        else:
+            self.molecule_positions = self._generate_yz_positions()
+        self.molecule_species = np.repeat(np.arange(2), compositions)
+
+        self.frequencies = np.repeat(
+            CONST.convert_wavenumber(self.frequencies_cm[self.molecule_species]),
+            3,
+        )
+        self.masses = np.repeat(
+            CONST.convert_mass(self.reduced_masses_amu[self.molecule_species]),
+            3,
+        )
+        self.pinning = self.masses * self.frequencies**2
+
+        self.R = np.repeat(self.molecule_positions, 3, axis=0)
+        self.u = self._generate_dipole_directions()
+        self.dipole_moments = np.full(len(self), self.dipole_moment_debye)
+
+    def __len__(self):
+        return len(self.masses)
+
+    def _generate_yz_positions(self):
+        n_y = int(np.ceil(np.sqrt(self.N_molecule)))
+        n_z = int(np.ceil(self.N_molecule / n_y))
+
+        y = (np.arange(n_y, dtype=np.float64) + 0.5) * self.Ly / n_y
+        z = (np.arange(n_z, dtype=np.float64) + 0.5) * self.Lz / n_z
+        yy, zz = np.meshgrid(y, z, indexing="ij")
+
+        positions = np.column_stack(
+            [
+                np.full(n_y * n_z, self.x_coordinate),
+                yy.ravel(),
+                zz.ravel(),
+            ]
+        )
+        return positions[: self.N_molecule]
+
+    def _generate_random_yz_positions(self):
+        return np.column_stack(
+            [
+                np.full(self.N_molecule, self.x_coordinate),
+                self.rng.uniform(0.0, self.Ly, size=self.N_molecule),
+                self.rng.uniform(0.0, self.Lz, size=self.N_molecule),
+            ]
+        )
+
+    def _random_rotation_matrix(self):
+        matrix = self.rng.normal(size=(3, 3))
+        q, r = np.linalg.qr(matrix)
+        signs = np.sign(np.diag(r))
+        signs[signs == 0.0] = 1.0
+        q = q * signs
+        if np.linalg.det(q) < 0:
+            q[:, 0] *= -1.0
+        return q
+
+    def _generate_dipole_directions(self):
+        rotations = np.stack(
+            [self._random_rotation_matrix() for _ in range(self.N_molecule)],
+            axis=0,
+        )
+        return rotations.transpose(0, 2, 1).reshape(3 * self.N_molecule, 3)
+
+    def atom_positions(self):
+        return self.R.copy()
+
+    def get_hessian(self, form, dtype=np.complex64, backend="numpy"):
+        if form == "matrix":
+            return generate_hessian_matrix(
+                frequencies=self.frequencies,
+                masses=self.masses,
+                dtype=dtype,
+            )
+        if form == "operator":
+            return EnsembleWCO6Hessian(
+                frequencies=self.frequencies,
+                masses=self.masses,
+                dtype=dtype,
+                backend=backend,
+            )
+        raise ValueError(f"Unsupported Hessian form: {form}")
+
+
+class EnsembleWCO6(EnsembleYzWCO6):
+    """Backward-compatible name for the W(CO)6 yz-plane ensemble."""
+
+
+def generate_hessian_matrix(frequencies, masses, dtype=np.complex64):
+    frequencies = np.asarray(frequencies)
+    masses = np.asarray(masses)
+    if frequencies.shape != masses.shape:
+        raise ValueError("frequencies and masses must have the same shape")
+
+    diagonal = np.hstack([masses * frequencies**2, 1.0 / masses])
+    return np.diag(diagonal).astype(dtype, copy=False)
+
+
+class EnsembleWCO6HessianMixin:
+    def _init_ensemble_data(self, frequencies, masses):
+        xp = self.xp
+        frequencies = xp.asarray(frequencies)
+        masses = xp.asarray(masses)
+        if frequencies.shape != masses.shape:
+            raise ValueError("frequencies and masses must have the same shape")
+
+        self.N_half = len(masses)
+        self.frequencies = frequencies
+        self.masses = masses
+        self.pinning = masses * frequencies**2
+
+    def _matvec(self, x):
+        x = self.xp.asarray(x)
+        input_was_column = x.ndim == 2 and x.shape[1] == 1
+        if input_was_column:
+            x = x[:, 0]
+        elif x.ndim != 1:
+            raise ValueError(
+                "EnsembleWCO6Hessian._matvec expects a one-dimensional vector "
+                f"or a single-column vector, got shape {x.shape}."
+            )
+        if x.shape[0] != self.shape[1]:
+            raise ValueError(
+                "EnsembleWCO6Hessian._matvec received a vector with "
+                f"incompatible length {x.shape[0]}; expected {self.shape[1]}."
+            )
+
+        result = self._matmat(x[:, None])[:, 0]
+        if input_was_column:
+            return result[:, None]
+        return result
+
+    def _matmat(self, X):
+        X = self.xp.asarray(X)
+        if X.ndim != 2:
+            raise ValueError(
+                "EnsembleWCO6Hessian._matmat expects a 2D array, "
+                f"got shape {X.shape}."
+            )
+        if X.shape[0] != self.shape[1]:
+            raise ValueError(
+                "EnsembleWCO6Hessian._matmat received an array with "
+                f"incompatible row count {X.shape[0]}; expected {self.shape[1]}."
+            )
+
+        q = X[: self.N_half, :]
+        p = X[self.N_half :, :]
+        return self.xp.vstack(
+            [
+                self.pinning[:, None] * q,
+                (1.0 / self.masses)[:, None] * p,
+            ]
+        ).astype(self.dtype, copy=False)
+
+    def _rmatvec(self, x):
+        return self._matvec(x)
+
+    def _rmatmat(self, X):
+        return self._matmat(X)
+
+
+class EnsembleWCO6HessianCPU(EnsembleWCO6HessianMixin, LinearOperator):
+    def __init__(self, frequencies, masses, dtype=np.complex64):
+        self.xp = np
+        self._init_ensemble_data(frequencies, masses)
+        self.dtype = dtype
+        super().__init__(shape=(2 * self.N_half, 2 * self.N_half), dtype=dtype)
+
+
+class EnsembleWCO6HessianGPU(
+    EnsembleWCO6HessianMixin,
+    CuPyLinearOperator if CuPyLinearOperator is not None else LinearOperator,
+):
+    def __init__(self, frequencies, masses, dtype=np.complex64):
+        if CuPyLinearOperator is None:
+            raise ImportError("cupy/cupyx is required for EnsembleWCO6HessianGPU")
+
+        import cupy as cp
+
+        self.xp = cp
+        self._init_ensemble_data(frequencies, masses)
+        self.dtype = dtype
+        super().__init__(shape=(2 * self.N_half, 2 * self.N_half), dtype=dtype)
+
+
+def EnsembleWCO6Hessian(frequencies, masses, dtype=np.complex64, backend="numpy"):
+    if backend == "numpy":
+        return EnsembleWCO6HessianCPU(
+            frequencies=frequencies,
+            masses=masses,
+            dtype=dtype,
+        )
+    if backend == "cupy":
+        return EnsembleWCO6HessianGPU(
+            frequencies=frequencies,
+            masses=masses,
+            dtype=dtype,
+        )
+    raise ValueError("backend must be either 'numpy' or 'cupy'")
