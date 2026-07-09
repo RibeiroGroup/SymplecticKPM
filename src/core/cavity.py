@@ -19,6 +19,47 @@ class FabryPerotCavity(BaseField):
     This implementation stores modes as the Cartesian product of ``kx`` and
     ``kyz``.  The ``kyz`` axis is the fast mode axis, and coupling contractions
     use 2D NUFFT over ``(ky, kz)`` plus cached dense factors along ``kx``.
+
+    Parameters
+    ----------
+    Lx, Ly, Lz : float
+        Cavity lengths along the x, y, and z axes.
+    kx : array_like, shape (n_kx,)
+        Physical x components of the cavity wavevectors. These are wavevectors
+        such as ``n * pi / Lx``, not integer mode numbers. This axis is assumed
+        to be small and is handled by cached dense factors.
+    kyz : array_like, shape (n_kyz, 2)
+        Physical ``(ky, kz)`` wavevector pairs. These are wavevectors such as
+        ``2 * pi * n / L`` along periodic axes, not integer mode numbers. This
+        axis may be large and is handled by 2D NUFFT contractions.
+    ignore_V : bool, optional
+        If True, use unit mode-volume normalization. If False, use the physical
+        cavity volume ``Lx * Ly * Lz`` in the mode prefactor.
+    nufft_eps : float, optional
+        Requested FINUFFT/cuFINUFFT tolerance for coupling contractions.
+    nufft_nthreads : int or None, optional
+        Number of CPU NUFFT threads. If None, the value is read from
+        ``OMP_NUM_THREADS`` when available.
+    backend : {"numpy", "cupy"}, optional
+        Array backend. ``"numpy"`` uses FINUFFT on CPU, and ``"cupy"`` uses
+        cuFINUFFT on GPU.
+
+    Attributes
+    ----------
+    k_vectors : ndarray, shape (n_kx * n_kyz, 3)
+        Full Cartesian product of ``kx`` and ``kyz`` wavevectors.
+    k, omega : ndarray
+        Wavevector magnitudes and photon frequencies, with ``omega = c * k``.
+    N_photon : int
+        Number of photon canonical coordinates per q or p block, including TE
+        and TM polarizations.
+
+    Notes
+    -----
+    Passing integer mode indices directly as ``kx`` or ``kyz`` can make the
+    rescaled type-3 NUFFT wavevectors enormous and may force FINUFFT into a
+    very large allocation. Convert mode indices to physical wavevectors before
+    constructing the cavity.
     """
 
     def __init__(
@@ -60,18 +101,57 @@ class FabryPerotCavity(BaseField):
     @staticmethod
     def _assemble_kvectors(kx, kyz):
         """
-        Generate all k-vectors from the provided set of kx and kyz
+        Build the full mode list from separable x and yz wavevector grids.
+
+        The returned array is the Cartesian product of ``kx`` and ``kyz``. The
+        ``kyz`` index is the fast axis, matching the reshape convention used by
+        the NUFFT coupling helpers.
+
+        Parameters
+        ----------
+        kx : array_like, shape (n_kx,)
+            Physical x components of the wavevectors.
+        kyz : array_like, shape (n_kyz, 2)
+            Physical ``(ky, kz)`` wavevector pairs.
+
+        Returns
+        -------
+        ndarray, shape (n_kx * n_kyz, 3)
+            Full wavevector list ordered as ``(kx_i, ky_j, kz_j)`` for each
+            ``kx_i`` and each ``kyz_j``.
         """
         kx_column = np.repeat(kx, len(kyz))[:, None]
         kyz_block = np.tile(kyz, (len(kx), 1))
         return np.hstack([kx_column, kyz_block])
 
     def _mode_prefactor(self):
+        """
+        Return the electromagnetic mode normalization prefactor.
+
+        The prefactor is ``1 / sqrt(V)`` for every mode, where ``V`` is either
+        the cavity volume ``Lx * Ly * Lz`` or one when ``ignore_V=True``.
+
+        Returns
+        -------
+        ndarray, shape (n_modes,)
+            Real mode prefactors ordered consistently with ``self.k_vectors``.
+        """
         return self._mode_prefactor_values
 
     def _kappa_unit(self):
         """
-        Calculating the unit vector along the kappa vector (in-plane wavevector)
+        Return the in-plane unit wavevector for each cavity mode.
+
+        For a mode ``k = (kx, ky, kz)``, this returns
+        ``kappa_hat = (0, ky, kz) / sqrt(ky**2 + kz**2)``. Modes with zero
+        in-plane wavevector use ``z_hat`` as a deterministic fallback so that
+        TE/TM polarization vectors remain well defined.
+
+        Returns
+        -------
+        ndarray, shape (n_modes, 3)
+            Unit vectors in the yz plane, ordered consistently with
+            ``self.k_vectors``.
         """
         kappa_unit = np.zeros_like(self.k_vectors, dtype=float)
         nonzero = ~np.isclose(self.kappa, 0.0)
@@ -82,7 +162,19 @@ class FabryPerotCavity(BaseField):
 
     def _eta(self):
         """
-        Calculate the eta vector: q x z with q is the in-plane wavevector (kappa)
+        Return the TE polarization unit vector for each cavity mode.
+
+        The vector is defined as ``eta = kappa_hat cross x_hat`` for
+        ``kappa_hat = (0, ky, kz) / sqrt(ky**2 + kz**2)``. Since ``kappa_hat``
+        lies in the yz plane, ``eta`` also lies in the yz plane and is
+        perpendicular to ``kappa_hat``. The zero-kappa fallback from
+        ``_kappa_unit`` gives ``eta = y_hat``.
+
+        Returns
+        -------
+        ndarray, shape (n_modes, 3)
+            TE polarization vectors ordered consistently with
+            ``self.k_vectors``.
         """
         kappa_unit = self._kappa_unit()
         eta = np.zeros_like(kappa_unit)
@@ -98,11 +190,24 @@ class FabryPerotCavity(BaseField):
                 * exp(1j * (ky * y + kz * z)) * eta,
 
         where eta = kappa_hat cross x_hat, with kappa = (0, ky, kz).
+
+        Parameters:
+        -----------
+        R : np.ndarray
+            Position
+        
+        Returns:
+        --------
+        np.ndarray
+            TE mode profile evaluate at the provide position
         """
         R = self._check_R(R)
 
         prefactor = self._mode_prefactor()
+
+        # phase is exp(i (ky * y + kz * z))
         phase = np.exp(1j * (self._kxR(R, 1) + self._kxR(R, 2)))
+        # standing is sin(kx * x)
         standing = np.sin(self._kxR(R, 0))
 
         eta = self._eta()
@@ -120,6 +225,16 @@ class FabryPerotCavity(BaseField):
                   ],
 
         where kappa_hat is the unit vector along (0, ky, kz).
+
+        Parameters:
+        -----------
+        R : np.ndarray
+            Position
+        
+        Returns:
+        --------
+        np.ndarray
+            TE mode profile evaluate at the provide position
         """
         R = self._check_R(R)
 
@@ -187,6 +302,11 @@ class FabryPerotCavity(BaseField):
         To preserve exp(1j * k * x), the corresponding NUFFT wavevector is
         k_scaled = k / scale and the removed origin shift is restored with
         exp(1j * k * x_ref).
+
+        Parameters:
+        -----------
+        values: 
+
         """
         xp = self.xp
         values = self._as_backend_array(values, dtype=np.float64)
@@ -204,6 +324,22 @@ class FabryPerotCavity(BaseField):
         if out_of_bounds:
             raise ValueError(f"scaled {name} coordinates are outside FINUFFT's [-pi, pi) range")
         return scaled, ref, scale
+
+    def _scaled_wavevectors_for_nufft(self, wavevectors, scale, name):
+        scaled = self._as_backend_array(wavevectors, dtype=np.float64) / scale
+        max_abs = self.xp.max(self.xp.abs(scaled)) if scaled.size else 0.0
+        if self._is_gpu_backend():
+            max_abs = float(cp.asnumpy(max_abs))
+        else:
+            max_abs = float(max_abs)
+        if max_abs > 1e6:
+            raise ValueError(
+                f"scaled {name} wavevectors are too large for FINUFFT "
+                f"(max |k_scaled|={max_abs:.3e}). "
+                "FabryPerotCavity expects physical wavevectors, e.g. "
+                "kx=n*pi/Lx and kyz components=2*pi*n/L."
+            )
+        return self._as_backend_contiguous(scaled, dtype=np.float64)
 
     def _nufft2d(self):
         if self._is_gpu_backend():
@@ -289,8 +425,8 @@ class FabryPerotCavity(BaseField):
         target_z, z_ref, z_scale = self._scaled_axis_for_nufft(z, self.Lz, "z")
 
         # source_yz is the y and z components of the ky and kz
-        source_y = self._as_backend_contiguous(self.kyz[:, 0] / y_scale, dtype=np.float64)
-        source_z = self._as_backend_contiguous(self.kyz[:, 1] / z_scale, dtype=np.float64)
+        source_y = self._scaled_wavevectors_for_nufft(self.kyz[:, 0], y_scale, "ky")
+        source_z = self._scaled_wavevectors_for_nufft(self.kyz[:, 1], z_scale, "kz")
 
         target_y = self._as_backend_contiguous(target_y, dtype=np.float64)
         target_z = self._as_backend_contiguous(target_z, dtype=np.float64)
@@ -327,8 +463,8 @@ class FabryPerotCavity(BaseField):
         source_z, z_ref, z_scale = self._scaled_axis_for_nufft(z, self.Lz, "z")
         source_y = self._as_backend_contiguous(source_y, dtype=np.float64)
         source_z = self._as_backend_contiguous(source_z, dtype=np.float64)
-        target_y = self._as_backend_contiguous(self.kyz[:, 0] / y_scale, dtype=np.float64)
-        target_z = self._as_backend_contiguous(self.kyz[:, 1] / z_scale, dtype=np.float64)
+        target_y = self._scaled_wavevectors_for_nufft(self.kyz[:, 0], y_scale, "ky")
+        target_z = self._scaled_wavevectors_for_nufft(self.kyz[:, 1], z_scale, "kz")
         values = self._as_backend_contiguous(values, dtype=np.complex128)
 
         result = self._nufft2d()(

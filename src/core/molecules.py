@@ -32,9 +32,6 @@ class EnsembleYzWCO6:
         Transition dipole magnitude in Debye.
     random_seed : int, optional
         Random seed used for dipole rotations and random positions.
-    random_positions : bool, optional
-        If True, sample molecule positions uniformly in the yz plane at
-        ``x_coordinate``.  If False, place molecules on a deterministic yz grid.
     """
 
     species = ("WCO6", "W13CO6")
@@ -47,8 +44,7 @@ class EnsembleYzWCO6:
         compositions,
         x_coordinate=None,
         dipole_moment=1.0,
-        random_seed=None,
-        random_positions=False,
+        random_seed=None
     ):
         dimensions = np.asarray(dimensions, dtype=np.float64)
         if dimensions.shape != (3,):
@@ -68,7 +64,6 @@ class EnsembleYzWCO6:
         self.compositions = compositions
         self.N_molecule = int(np.sum(compositions))
         self.rng = np.random.default_rng(seed=random_seed)
-        self.random_positions = bool(random_positions)
 
         if x_coordinate is None:
             x_coordinate = self.Lx / 2
@@ -80,10 +75,7 @@ class EnsembleYzWCO6:
         if self.dipole_moment_debye < 0:
             raise ValueError("dipole_moment cannot be negative")
 
-        if self.random_positions:
-            self.molecule_positions = self._generate_random_yz_positions()
-        else:
-            self.molecule_positions = self._generate_yz_positions()
+        self.molecule_positions = self._generate_random_yz_positions()
         self.molecule_species = np.repeat(np.arange(2), compositions)
 
         self.frequencies = np.repeat(
@@ -102,23 +94,6 @@ class EnsembleYzWCO6:
 
     def __len__(self):
         return len(self.masses)
-
-    def _generate_yz_positions(self):
-        n_y = int(np.ceil(np.sqrt(self.N_molecule)))
-        n_z = int(np.ceil(self.N_molecule / n_y))
-
-        y = (np.arange(n_y, dtype=np.float64) + 0.5) * self.Ly / n_y
-        z = (np.arange(n_z, dtype=np.float64) + 0.5) * self.Lz / n_z
-        yy, zz = np.meshgrid(y, z, indexing="ij")
-
-        positions = np.column_stack(
-            [
-                np.full(n_y * n_z, self.x_coordinate),
-                yy.ravel(),
-                zz.ravel(),
-            ]
-        )
-        return positions[: self.N_molecule]
 
     def _generate_random_yz_positions(self):
         return np.column_stack(
