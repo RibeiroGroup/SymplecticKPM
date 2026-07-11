@@ -730,7 +730,8 @@ class LanczosHKPM(BaseHKPM):
             batch_size = 10000,
             grid_size = 2000,
             eps_min = 0.000001,
-            eps_max = 0.999999):
+            eps_max = 0.999999,
+            group_size = 1):
         r"""
         Compute Inverse Participation Ratio (IPR) from batched local DOS.
 
@@ -745,9 +746,14 @@ class LanczosHKPM(BaseHKPM):
         seed : int
             Random seed.
         batch_size : int
-            Number of projector indices reconstructed in memory at a time.
+            Number of projector groups reconstructed in memory at a time.
         grid_size : int
             Number of points in the reconstructed energy grid.
+        group_size : int
+            Number of adjacent projector indices that define one coarse-grained
+            site. The default ``1`` computes IPR across individual oscillator
+            indices. For molecules with three adjacent dipole oscillators, use
+            ``group_size=3`` to reconstruct one local DOS per molecule.
 
         Returns:
         --------
@@ -757,8 +763,8 @@ class LanczosHKPM(BaseHKPM):
         
         Notes:
         ------
-        The computation of IPR begin with the computation of projected DOS on each provided
-        indices:
+        The computation of IPR begins with the computation of projected DOS on each provided
+        group of indices. With ``group_size=1`` each group contains one index:
             \rho_i(\omega) = \sum_m w_i \delta_(\omega - \omega_m)
         This corresponding to using projector operator \Pi_i that:
             \Pi_i [v_1 ... v_N v_{N+1} ... v_{2N}]^T = [0 ... v_i ... 0 ... v_{i+N} ... 0]^T
@@ -770,6 +776,11 @@ class LanczosHKPM(BaseHKPM):
         This suggests that this can be done in batch by:
             [-v_N ... -v_{2N}] * [a_1 ... a_{N}] + [v_1 ... v_N] * [a_{i+N} ... a_{2N}]
         with * is the element-wise multiplication.
+
+        For ``group_size > 1``, adjacent indices are first summed at the moment
+        level, corresponding to a coarse projector ``Pi_group = sum_i Pi_i``.
+        The IPR numerator then uses ``sum_group rho_group(omega)^2`` rather
+        than the oscillator-level ``sum_i rho_i(omega)^2``.
         """
         if not isinstance(M, int):
             raise TypeError("M must be an integer")
@@ -783,6 +794,10 @@ class LanczosHKPM(BaseHKPM):
             raise TypeError("batch_size must be an integer")
         if batch_size <= 0:
             raise ValueError("batch_size must be positive")
+        if not isinstance(group_size, int):
+            raise TypeError("group_size must be an integer")
+        if group_size <= 0:
+            raise ValueError("group_size must be positive")
         if not hasattr(projector, "indices"):
             raise TypeError("projector must provide an indices attribute")
 
@@ -793,6 +808,10 @@ class LanczosHKPM(BaseHKPM):
         num_indices = int(indices.shape[0])
         if num_indices == 0:
             raise ValueError("projector indices must not be empty")
+        if num_indices % group_size != 0:
+            raise ValueError("number of projector indices must be divisible by group_size")
+        grouped_indices = indices.reshape(num_indices // group_size, group_size)
+        num_groups = int(grouped_indices.shape[0])
 
         # parameters for function reconstructed
         real_dtype = self.xp.float64
@@ -845,11 +864,13 @@ class LanczosHKPM(BaseHKPM):
         alpha_curr = None
         alpha_prev = None
 
-        # The IPR computation is performed in batch to avoid overflow the memory
-        for batch_start in tqdm.tqdm(range(0, num_indices, batch_size)):
-            batch_stop = min(batch_start + batch_size, num_indices)
-            batch_indices = indices[batch_start:batch_stop]
+        # The IPR computation is performed in batch to avoid overflowing memory.
+        # For group_size > 1, batch_width is the number of coarse-grained groups.
+        for batch_start in tqdm.tqdm(range(0, num_groups, batch_size)):
+            batch_stop = min(batch_start + batch_size, num_groups)
+            batch_indices = grouped_indices[batch_start:batch_stop]
             batch_width = int(batch_indices.shape[0])
+            flat_batch_indices = batch_indices.reshape(batch_width * group_size)
 
             moments = self.xp.zeros((M, batch_width), dtype=self.dtype)
 
@@ -858,19 +879,22 @@ class LanczosHKPM(BaseHKPM):
             # moments with same number as the specified indices. i-th moment is the moment
             # produce by running the process with projector on the sole i-th photon/phonon.
             alpha_prev = alpha_ref
-            moments[0, :] = self._ipr_local_moment(alpha_ref, alpha_prev, batch_indices)
+            local_moments = self._ipr_local_moment(alpha_ref, alpha_prev, flat_batch_indices)
+            moments[0, :] = self.xp.sum(local_moments.reshape(batch_width, group_size), axis=1)
 
             alpha_curr = None
             if M > 1:
                 alpha_curr = self._rstep(alpha_prev)
-                moments[1, :] = self._ipr_local_moment(alpha_ref, alpha_curr, batch_indices)
+                local_moments = self._ipr_local_moment(alpha_ref, alpha_curr, flat_batch_indices)
+                moments[1, :] = self.xp.sum(local_moments.reshape(batch_width, group_size), axis=1)
 
             for i in range(2, M):
                 alpha_next = 2 * self._rstep(alpha_curr) - alpha_prev
 
                 alpha_curr, alpha_prev = alpha_next, alpha_curr
 
-                moments[i, :] = self._ipr_local_moment(alpha_ref, alpha_next, batch_indices)
+                local_moments = self._ipr_local_moment(alpha_ref, alpha_next, flat_batch_indices)
+                moments[i, :] = self.xp.sum(local_moments.reshape(batch_width, group_size), axis=1)
 
             rho_batch = (moments.real.astype(real_dtype, copy=False).T @ weighted_T) / denom_w
             rho_batch = rho_batch * rho_scale
@@ -896,6 +920,8 @@ class LanczosHKPM(BaseHKPM):
                 "batch_size" : batch_size,
                 "grid_size" : grid_size,
                 "num_indices" : num_indices,
+                "group_size" : group_size,
+                "num_groups" : num_groups,
             },
         }
 

@@ -97,6 +97,9 @@ class FabryPerotCavity(BaseField):
         self.N_photon = 2 * len(self.k)
 
         self._mode_prefactor_values = np.full(len(self.k), np.sqrt(1 / self.V), dtype=float)
+        self._backend_static_cache = None
+        self._nufft_geometry_cache = None
+        self._kyz_mode_data_cache = {}
 
     @staticmethod
     def _assemble_kvectors(kx, kyz):
@@ -350,6 +353,69 @@ class FabryPerotCavity(BaseField):
             raise ImportError("finufft is required for cavity NUFFT sums: pip install finufft")
         return finufft.nufft2d3
 
+    def _backend_static_arrays(self):
+        if self._backend_static_cache is None:
+            n_kx = len(self.kx)
+            n_kyz = len(self.kyz)
+            kx = self._as_backend_array(self.kx)
+            kyz = self._as_backend_array(self.kyz)
+            self._backend_static_cache = {
+                "kx": kx,
+                "kyz": kyz,
+                "kx_column": kx[:, None],
+                "ky_row": kyz[:, 0][None, :],
+                "kz_row": kyz[:, 1][None, :],
+                "mode_prefactor": self._as_backend_array(
+                    self._mode_prefactor().reshape(n_kx, n_kyz)
+                ),
+            }
+        return self._backend_static_cache
+
+    @staticmethod
+    def _array_cache_key(values):
+        return (
+            id(values),
+            tuple(int(dim) for dim in values.shape),
+            str(values.dtype),
+        )
+
+    def _nufft_geometry(self, Ryz):
+        Ryz = self._as_ryz_matrix(Ryz)
+        key = self._array_cache_key(Ryz)
+        cache = self._nufft_geometry_cache
+        if cache is not None and cache["key"] == key:
+            return cache
+
+        Ryz_backend = self._as_backend_array(Ryz, dtype=np.float64)
+        y = Ryz_backend[:, 0]
+        z = Ryz_backend[:, 1]
+
+        scaled_y, y_ref, y_scale = self._scaled_axis_for_nufft(y, self.Ly, "y")
+        scaled_z, z_ref, z_scale = self._scaled_axis_for_nufft(z, self.Lz, "z")
+        scaled_y = self._as_backend_contiguous(scaled_y, dtype=np.float64)
+        scaled_z = self._as_backend_contiguous(scaled_z, dtype=np.float64)
+
+        scaled_ky = self._scaled_wavevectors_for_nufft(self.kyz[:, 0], y_scale, "ky")
+        scaled_kz = self._scaled_wavevectors_for_nufft(self.kyz[:, 1], z_scale, "kz")
+        kyz = self._backend_static_arrays()["kyz"]
+        phase = self.xp.exp(1j * (kyz[:, 0] * y_ref + kyz[:, 1] * z_ref))
+
+        cache = {
+            "key": key,
+            "Ryz": Ryz,
+            "n_samples": Ryz.shape[0],
+            "source_y": scaled_y,
+            "source_z": scaled_z,
+            "target_y": scaled_y,
+            "target_z": scaled_z,
+            "scaled_ky": scaled_ky,
+            "scaled_kz": scaled_kz,
+            "mode_phase": phase,
+            "atom_phase": phase,
+        }
+        self._nufft_geometry_cache = cache
+        return cache
+
     def _as_rx_vector(self, Rx):
         if cp is not None and isinstance(Rx, cp.ndarray):
             Rx = cp.asnumpy(Rx)
@@ -411,85 +477,59 @@ class FabryPerotCavity(BaseField):
         Ryz : np.ndarray
             y and z target coordinates with shape (n_yz, 2).
         """
-        xp = self.xp
         coefficients = self._as_backend_array(coefficients)
-        Ryz = self._as_backend_array(self._as_ryz_matrix(Ryz), dtype=np.float64)
-        y = Ryz[:, 0]
-        z = Ryz[:, 1]
+        geometry = self._nufft_geometry(Ryz)
 
         if coefficients.ndim != 2 or coefficients.shape[1] != len(self.kyz):
             raise ValueError("coefficients must have shape (n_terms, len(self.kyz))")
 
-        # scale y and z for them to be appropriate for NUFFT
-        target_y, y_ref, y_scale = self._scaled_axis_for_nufft(y, self.Ly, "y")
-        target_z, z_ref, z_scale = self._scaled_axis_for_nufft(z, self.Lz, "z")
-
-        # source_yz is the y and z components of the ky and kz
-        source_y = self._scaled_wavevectors_for_nufft(self.kyz[:, 0], y_scale, "ky")
-        source_z = self._scaled_wavevectors_for_nufft(self.kyz[:, 1], z_scale, "kz")
-
-        target_y = self._as_backend_contiguous(target_y, dtype=np.float64)
-        target_z = self._as_backend_contiguous(target_z, dtype=np.float64)
-
-        kyz = self._as_backend_array(self.kyz)
-        phase = xp.exp(1j * (kyz[:, 0] * y_ref + kyz[:, 1] * z_ref))
         coefficients = self._as_backend_contiguous(
-            coefficients * phase[None, :],
+            coefficients * geometry["mode_phase"][None, :],
             dtype=np.complex128,
         )
         result = self._nufft2d()(
-            source_y,
-            source_z,
+            geometry["scaled_ky"],
+            geometry["scaled_kz"],
             coefficients,
-            target_y,
-            target_z,
+            geometry["target_y"],
+            geometry["target_z"],
             isign=+1,
             **self._nufft_kwargs(),
         )
         return result
 
     def _sum_over_atoms_kyz_batch(self, values, Ryz):
-        xp = self.xp
         values = self._as_backend_array(values)
-        Ryz = self._as_backend_array(self._as_ryz_matrix(Ryz), dtype=np.float64)
-        y = Ryz[:, 0]
-        z = Ryz[:, 1]
+        geometry = self._nufft_geometry(Ryz)
 
-        n_samples = Ryz.shape[0]
-        if values.ndim != 2 or values.shape[1] != n_samples:
+        if values.ndim != 2 or values.shape[1] != geometry["n_samples"]:
             raise ValueError("values must have shape (n_terms, len(Ryz))")
 
-        source_y, y_ref, y_scale = self._scaled_axis_for_nufft(y, self.Ly, "y")
-        source_z, z_ref, z_scale = self._scaled_axis_for_nufft(z, self.Lz, "z")
-        source_y = self._as_backend_contiguous(source_y, dtype=np.float64)
-        source_z = self._as_backend_contiguous(source_z, dtype=np.float64)
-        target_y = self._scaled_wavevectors_for_nufft(self.kyz[:, 0], y_scale, "ky")
-        target_z = self._scaled_wavevectors_for_nufft(self.kyz[:, 1], z_scale, "kz")
         values = self._as_backend_contiguous(values, dtype=np.complex128)
 
         result = self._nufft2d()(
-            source_y,
-            source_z,
+            geometry["source_y"],
+            geometry["source_z"],
             values,
-            target_y,
-            target_z,
+            geometry["scaled_ky"],
+            geometry["scaled_kz"],
             isign=+1,
             **self._nufft_kwargs(),
         )
-        kyz = self._as_backend_array(self.kyz)
-        phase = xp.exp(1j * (kyz[:, 0] * y_ref + kyz[:, 1] * z_ref))
-        return phase[None, :] * result
+        return geometry["atom_phase"][None, :] * result
 
     def _kyz_mode_data(self, block):
         """
         Compute kyz
         """
+        if block in self._kyz_mode_data_cache:
+            return self._kyz_mode_data_cache[block]
+
         xp = self.xp
-        n_kx = len(self.kx)
-        n_kyz = len(self.kyz)
-        kx = self._as_backend_array(self.kx)[:, None]
-        ky = self._as_backend_array(self.kyz[:, 0])[None, :]
-        kz = self._as_backend_array(self.kyz[:, 1])[None, :]
+        static = self._backend_static_arrays()
+        kx = static["kx_column"]
+        ky = static["ky_row"]
+        kz = static["kz_row"]
 
         kappa = xp.sqrt(ky**2 + kz**2)
         k0 = xp.sqrt(kx**2 + kappa**2)
@@ -501,17 +541,16 @@ class FabryPerotCavity(BaseField):
         k0_is_zero = xp.isclose(k0, 0.0)
         k0_safe = xp.where(k0_is_zero, 1.0, k0)
 
-        prefactor = self._as_backend_array(
-            self._mode_prefactor().reshape(n_kx, n_kyz)
-        )
-        mode_base = self._get_block_scale(k0, block) * prefactor
-        return {
+        mode_base = self._get_block_scale(k0, block) * static["mode_prefactor"]
+        data = {
             "mode_base": mode_base,
             "kappa_unit_y": kappa_unit_y,
             "kappa_unit_z": kappa_unit_z,
             "kappa_over_k0": xp.where(k0_is_zero, 0.0, kappa / k0_safe),
             "kx_over_k0": xp.where(k0_is_zero, 0.0, kx / k0_safe),
         }
+        self._kyz_mode_data_cache[block] = data
+        return data
 
     def _coupling_sum_precompute(self, Rx, block):
         """

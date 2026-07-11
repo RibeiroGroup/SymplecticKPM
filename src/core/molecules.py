@@ -66,7 +66,7 @@ class EnsembleYzWCO6:
         self.rng = np.random.default_rng(seed=random_seed)
 
         if x_coordinate is None:
-            x_coordinate = self.Lx / 2
+            x_coordinate = self.Lx * self.rng.uniform(low = 0, high = 1)
         self.x_coordinate = float(x_coordinate)
         if self.x_coordinate < 0 or self.x_coordinate > self.Lx:
             raise ValueError("x_coordinate must lie inside the simulation box")

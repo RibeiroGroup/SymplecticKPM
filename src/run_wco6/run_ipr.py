@@ -170,6 +170,15 @@ def parse_args():
         help="Set reconstructed IPR to zero where the total local DOS is below this threshold.",
     )
     parser.add_argument(
+        "--ipr-group-size",
+        type=int,
+        default=1,
+        help=(
+            "Number of adjacent matter oscillator indices grouped into one IPR site. "
+            "Use 3 for molecule-level W(CO)6 delocalization."
+        ),
+    )
+    parser.add_argument(
         "--symplectic-threshold",
         type=float,
         default=1e-2,
@@ -255,6 +264,19 @@ def _inverse_participation_ratio(weights):
     )
 
 
+def _group_site_weights(weights, group_size):
+    if not isinstance(group_size, int):
+        raise TypeError("--ipr-group-size must be an integer")
+    if group_size <= 0:
+        raise ValueError("--ipr-group-size must be positive")
+    if weights.shape[-1] % group_size != 0:
+        raise ValueError("number of matter oscillators must be divisible by --ipr-group-size")
+    if group_size == 1:
+        return weights
+    grouped_shape = (*weights.shape[:-1], weights.shape[-1] // group_size, group_size)
+    return np.sum(weights.reshape(grouped_shape), axis=-1)
+
+
 def _as_numpy_array(values):
     try:
         import cupy as cp
@@ -294,8 +316,12 @@ def _solve_symplectic_ipr(args, matter, field, g):
 
     mode_content = result["mode_content"]
     matter_content_by_site = np.real(mode_content[:, :len(matter)])
-    matter_weight = np.sum(matter_content_by_site, axis=1)
-    ipr = _inverse_participation_ratio(matter_content_by_site)
+    grouped_matter_content = _group_site_weights(
+        matter_content_by_site,
+        args.ipr_group_size,
+    )
+    matter_weight = np.sum(grouped_matter_content, axis=1)
+    ipr = _inverse_participation_ratio(grouped_matter_content)
     ipr = np.where(matter_weight < args.symplectic_threshold, 0.0, ipr)
 
     return {
@@ -316,6 +342,8 @@ def _solve_symplectic_ipr(args, matter, field, g):
             "matter_N": len(matter),
             "matter_R_shape": RUN._shape_of(getattr(matter, "R", None)),
             "composition": RUN._composition_tuple(args),
+            "ipr_group_size": args.ipr_group_size,
+            "num_ipr_groups": grouped_matter_content.shape[1],
         },
     }
 
@@ -377,6 +405,7 @@ def _solve_hkpm_ipr(args, matter, field, field_gpu, g):
         seed=args.seed,
         batch_size=args.batch_size,
         grid_size=args.grid_size,
+        group_size=args.ipr_group_size,
     )
     ipr_result = _as_numpy_ipr_result(ipr_result)
 
@@ -394,6 +423,7 @@ def _solve_hkpm_ipr(args, matter, field, field_gpu, g):
             "coarse_grain": coarse_grain,
             "grid_size": args.grid_size,
             "batch_size": args.batch_size,
+            "group_size": args.ipr_group_size,
             "max_moment": args.max_moment,
             "effective_moments": _ipr_moment_count(args),
             "ipr_threshold": args.ipr_threshold,

@@ -7,6 +7,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 DEFAULT_OUTPUT_DIR = REPO_ROOT.parent / "datadump"
+DEFAULT_NUFFT_EPS = 1e-9
 
 import numpy as np
 
@@ -50,14 +51,28 @@ def parse_args():
         default="numpy",
         help="Execution backend for Lanczos HKPM recurrence. GPU support is only for lanczos-fft.",
     )
-
+    parser.add_argument(
+        "--N-yz", "--n-yz", "-N",
+        dest="N_yz",
+        type=int,
+        default=None,
+        help="Initial square-grid size for ky/kz integer indices, as in molecules.ipynb.",
+    )
     parser.add_argument(
         "--composition", "-c",
         nargs=2,
         type=int,
-        required=True,
         metavar=("N_WCO6", "N_W13CO6"),
-        help="Number of W(CO)6 and W(13CO)6 molecules.",
+        help=(
+            "Number of W(CO)6 and W(13CO)6 molecules. If omitted, both counts "
+            "are calculated from the trimmed k-vector count and --dipole-kvec-ratio."
+        ),
+    )
+    parser.add_argument(
+        "--dipole-kvec-ratio", "-r",
+        type=float,
+        default=1.0,
+        help="Ratio used when deriving molecule counts from the trimmed k-vector count.",
     )
     parser.add_argument("--seed", "-s", type=int, required=True)
     parser.add_argument(
@@ -83,13 +98,22 @@ def parse_args():
         "--field-freq", "-ff",
         type=float,
         default=1930.0,
-        help="Base cavity frequency in cm^-1.",
+        help="Lower/base cavity frequency in cm^-1, used to set Lx.",
     )
     parser.add_argument(
         "--max-field-freq",
         type=float,
         default=3000.0,
-        help="Maximum cavity frequency used to set the y/z box length.",
+        help="Upper generated-grid cavity frequency in cm^-1, used to set the y/z box length.",
+    )
+    parser.add_argument(
+        "--cavity-freq-cutoff",
+        type=float,
+        default=None,
+        help=(
+            "Maximum retained cavity frequency in cm^-1. Defaults to --max-field-freq. "
+            "Modes at or above this frequency are trimmed before molecule counts are derived."
+        ),
     )
     parser.add_argument(
         "--field-dim",
@@ -137,6 +161,12 @@ def parse_args():
         default=True,
         help="Use unit mode-volume normalization.",
     )
+    parser.add_argument(
+        "--nufft-eps",
+        type=float,
+        default=DEFAULT_NUFFT_EPS,
+        help="Requested FINUFFT/cuFINUFFT tolerance for cavity coupling contractions.",
+    )
 
     parser.add_argument("--kpm-moments", type=int, default=3000)
     parser.add_argument("--nvecs", type=int, default=16)
@@ -145,7 +175,10 @@ def parse_args():
 
 
 def _composition_tuple(args):
-    composition = tuple(int(value) for value in args.composition)
+    if args.composition is None:
+        composition = _composition_from_kvectors(args)
+    else:
+        composition = tuple(int(value) for value in args.composition)
     if len(composition) != 2 or min(composition) < 0 or sum(composition) < 1:
         raise ValueError("--composition must contain two non-negative counts with nonzero total")
     return composition
@@ -155,7 +188,22 @@ def _matter_oscillator_count(args):
     return 3 * sum(_composition_tuple(args))
 
 
+def _frequency_cutoff(args):
+    cutoff = getattr(args, "cavity_freq_cutoff", None)
+    return args.max_field_freq if cutoff is None else cutoff
+
+
+def _nufft_eps(args):
+    return getattr(args, "nufft_eps", DEFAULT_NUFFT_EPS)
+
+
+def _field_dim(args):
+    return 2 if getattr(args, "N_yz", None) is not None else args.field_dim
+
+
 def _n_kyz(args):
+    if getattr(args, "N_yz", None) is not None:
+        return _field_layout(args)["n_kyz"]
     if args.n_kyz is not None:
         if args.n_kyz < 1:
             raise ValueError("--n-kyz must be positive")
@@ -177,7 +225,92 @@ def _kyz_indices(args):
     return [(i, j) for i in range(n_ky) for j in range(n_kz)][:n_kyz]
 
 
+def _field_layout(args):
+    if args.field_freq <= 0:
+        raise ValueError("--field-freq must be positive")
+    if args.max_field_freq <= args.field_freq:
+        raise ValueError("--max-field-freq must be larger than --field-freq")
+    if _nufft_eps(args) <= 0:
+        raise ValueError("--nufft-eps must be positive")
+
+    cutoff = _frequency_cutoff(args)
+    if cutoff <= args.field_freq:
+        raise ValueError("--cavity-freq-cutoff must be larger than --field-freq")
+
+    Lx = CONST.calculate_cavity_length(args.field_freq)
+    nx = np.array([args.kx_index], dtype=np.float64)
+    kx = nx * np.pi / Lx
+
+    N_yz = getattr(args, "N_yz", None)
+    if N_yz is None:
+        nyz = np.array([[i, j] for i, j in _kyz_indices(args)], dtype=np.float64)
+        max_ny = np.max(nyz[:, 0])
+        max_nz = np.max(nyz[:, 1])
+        max_nyz = np.sqrt(max_ny**2 + max_nz**2)
+    else:
+        if N_yz < 1:
+            raise ValueError("--N-yz must be positive")
+        nyz = np.array(
+            [[i, j] for j in range(N_yz) for i in range(N_yz)],
+            dtype=np.float64,
+        )
+        max_nyz = np.sqrt(2 * N_yz**2)
+
+    if np.isclose(max_nyz, 0.0):
+        raise ValueError(
+            "Cannot infer Lyz when all generated ky/kz indices are zero. "
+            "Increase --N-yz/--n-kyz or choose a nonzero --ky-index/--kz-index."
+        )
+
+    Lyz = CONST.calculate_cavity_Lx(
+        args.max_field_freq,
+        args.field_freq,
+        max_nyz,
+    )
+    kyz = nyz * 2 * np.pi / Lyz
+    k_vectors = FabryPerotCavity._assemble_kvectors(kx, kyz)
+    omega_cm = CONST.to_cm(np.linalg.norm(k_vectors, axis=1) * CONST.c)
+    keep = omega_cm < cutoff
+    if not np.any(keep):
+        raise ValueError(
+            "No cavity k-vectors remain after applying --cavity-freq-cutoff. "
+            "Increase the cutoff or adjust the generated grid."
+        )
+
+    return {
+        "Lx": Lx,
+        "Lyz": Lyz,
+        "kx": kx,
+        "kyz": kyz[keep],
+        "k_vectors": k_vectors[keep],
+        "omega_cm": omega_cm[keep],
+        "n_kyz_initial": int(len(kyz)),
+        "n_kyz": int(np.count_nonzero(keep)),
+        "N_yz": N_yz,
+        "cavity_freq_cutoff": cutoff,
+    }
+
+
+def _composition_from_kvectors(args):
+    if getattr(args, "N_yz", None) is None:
+        raise ValueError("--composition is required unless --N-yz is provided")
+    if getattr(args, "dipole_kvec_ratio", 1.0) <= 0:
+        raise ValueError("--dipole-kvec-ratio must be positive")
+    n_each = int(_field_layout(args)["n_kyz"] * 2 / 3 * getattr(args, "dipole_kvec_ratio", 1.0))
+    if n_each < 1:
+        raise ValueError(
+            "Derived molecule count is zero. Increase --N-yz, increase "
+            "--cavity-freq-cutoff, or increase --dipole-kvec-ratio."
+        )
+    return (n_each, n_each)
+
+
 def _result_keys(args):
+    layout = _field_layout(args)
+    use_notebook_grid_key = (
+        getattr(args, "N_yz", None) is not None
+        or getattr(args, "cavity_freq_cutoff", None) is not None
+    )
     setup_key = (
         "wco6",
         _composition_tuple(args),
@@ -186,14 +319,38 @@ def _result_keys(args):
         args.coupling_strength_cm,
         args.dipole_moment,
     )
+    if not np.isclose(_nufft_eps(args), DEFAULT_NUFFT_EPS):
+        setup_key = (*setup_key, _nufft_eps(args))
     run_key = (
         _n_kyz(args),
-        args.field_dim,
+        _field_dim(args),
         args.field_axis,
         args.kx_index,
         args.ky_index,
         args.kz_index,
     )
+    if use_notebook_grid_key:
+        setup_key = (
+            "wco6",
+            _composition_tuple(args),
+            args.field_freq,
+            args.max_field_freq,
+            layout["cavity_freq_cutoff"],
+            args.coupling_strength_cm,
+            args.dipole_moment,
+        )
+        if not np.isclose(_nufft_eps(args), DEFAULT_NUFFT_EPS):
+            setup_key = (*setup_key, _nufft_eps(args))
+        run_key = (
+            layout["n_kyz"],
+            layout["n_kyz_initial"],
+            getattr(args, "N_yz", None),
+            _field_dim(args),
+            args.field_axis,
+            args.kx_index,
+            args.ky_index,
+            args.kz_index,
+        )
     return setup_key, run_key, args.seed
 
 
@@ -267,41 +424,16 @@ def _process_field_parameters(args):
     if args.kx_index < 1:
         raise ValueError("--kx-index must be positive")
 
-    nx = np.array([args.kx_index], dtype=np.float64)
-
-    nyz = np.array(
-        [[i,j] for i, j in _kyz_indices(args)],
-        dtype=np.float64,
-    )
-
-    Lx = CONST.calculate_cavity_length(args.field_freq)
-
-    max_ny = np.max(nyz[:,0])
-    max_nz = np.max(nyz[:,1])
-    max_nyz = np.sqrt(max_ny**2 + max_nz**2)
-    if np.isclose(max_nyz, 0.0):
-        raise ValueError(
-            "Cannot infer Lyz when all generated ky/kz indices are zero. "
-            "Increase --n-kyz or choose a nonzero --ky-index/--kz-index."
-        )
-
-    Lyz = CONST.calculate_cavity_Lx(
-        args.max_field_freq,
-        args.field_freq,
-        max_nyz,
-    )
-
-    kx = nx * np.pi / Lx
-
-    kyz = nyz * 2 * np.pi / Lyz
+    layout = _field_layout(args)
 
     return {
-        "Lx": Lx,
-        "Ly": Lyz,
-        "Lz": Lyz,
-        "kx": kx,
-        "kyz": kyz,
+        "Lx": layout["Lx"],
+        "Ly": layout["Lyz"],
+        "Lz": layout["Lyz"],
+        "kx": layout["kx"],
+        "kyz": layout["kyz"],
         "ignore_V": args.ignore_V,
+        "nufft_eps": _nufft_eps(args),
     }
 
 
@@ -394,6 +526,7 @@ def _hkpm_metadata(args, matter, field, H_operator, projector, J):
         projector_types = [type(Pi).__name__ for Pi in projector]
     else:
         projector_types = type(projector).__name__
+    layout = _field_layout(args)
 
     return {
         "system": "wco6",
@@ -404,12 +537,20 @@ def _hkpm_metadata(args, matter, field, H_operator, projector, J):
         "J_type": type(J).__name__,
         "projector_type": projector_types,
         "field_N_photon": getattr(field, "N_photon", None),
+        "field_k_vectors": np.asarray(getattr(field, "k_vectors", layout["k_vectors"])),
+        "field_k": np.asarray(getattr(field, "k", np.linalg.norm(layout["k_vectors"], axis=1))),
+        "field_omega_cm": np.asarray(CONST.to_cm(getattr(field, "omega", CONST.convert_wavenumber(layout["omega_cm"])))),
         "field_k_vectors_shape": _shape_of(getattr(field, "k_vectors", None)),
         "field_k_shape": _shape_of(getattr(field, "k", None)),
         "field_freq": args.field_freq,
         "max_field_freq": args.max_field_freq,
+        "cavity_freq_cutoff": layout["cavity_freq_cutoff"],
+        "nufft_eps": _nufft_eps(args),
+        "N_yz": layout["N_yz"],
+        "n_kyz_initial": layout["n_kyz_initial"],
         "n_kyz": _n_kyz(args),
-        "field_dim": args.field_dim,
+        "dipole_kvec_ratio": getattr(args, "dipole_kvec_ratio", None),
+        "field_dim": _field_dim(args),
         "field_axis": args.field_axis,
         "kx_index": args.kx_index,
         "ky_index": args.ky_index,
@@ -420,6 +561,40 @@ def _hkpm_metadata(args, matter, field, H_operator, projector, J):
         "dipole_moment": args.dipole_moment,
         "kpm_moments": args.kpm_moments,
         "nvecs": args.nvecs,
+        "seed": args.seed,
+        "coupling_strength_cm": args.coupling_strength_cm,
+    }
+
+
+def _symplectic_metadata(args, matter, field):
+    layout = _field_layout(args)
+    return {
+        "system": "wco6",
+        "backend": "numpy",
+        "method": args.method,
+        "field_N_photon": getattr(field, "N_photon", None),
+        "field_k_vectors": np.asarray(getattr(field, "k_vectors", layout["k_vectors"])),
+        "field_k": np.asarray(getattr(field, "k", np.linalg.norm(layout["k_vectors"], axis=1))),
+        "field_omega_cm": np.asarray(CONST.to_cm(getattr(field, "omega", CONST.convert_wavenumber(layout["omega_cm"])))),
+        "field_k_vectors_shape": _shape_of(getattr(field, "k_vectors", None)),
+        "field_k_shape": _shape_of(getattr(field, "k", None)),
+        "field_freq": args.field_freq,
+        "max_field_freq": args.max_field_freq,
+        "cavity_freq_cutoff": layout["cavity_freq_cutoff"],
+        "nufft_eps": _nufft_eps(args),
+        "N_yz": layout["N_yz"],
+        "n_kyz_initial": layout["n_kyz_initial"],
+        "n_kyz": layout["n_kyz"],
+        "dipole_kvec_ratio": getattr(args, "dipole_kvec_ratio", None),
+        "field_dim": _field_dim(args),
+        "field_axis": args.field_axis,
+        "kx_index": args.kx_index,
+        "ky_index": args.ky_index,
+        "kz_index": args.kz_index,
+        "composition": _composition_tuple(args),
+        "matter_N": len(matter),
+        "matter_R_shape": _shape_of(getattr(matter, "R", None)),
+        "dipole_moment": args.dipole_moment,
         "seed": args.seed,
         "coupling_strength_cm": args.coupling_strength_cm,
     }
@@ -523,6 +698,7 @@ if __name__ == "__main__":
 
     if args.method == "symplectic":
         result = _solve_with_symplectic(matter, field, g)
+        result["metadata"] = _symplectic_metadata(args, matter, field)
     else:
         H_operator = _construct_hessian_operator(
             args,
