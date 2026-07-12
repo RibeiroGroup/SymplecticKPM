@@ -170,6 +170,16 @@ def parse_args():
 
     parser.add_argument("--kpm-moments", type=int, default=3000)
     parser.add_argument("--nvecs", type=int, default=16)
+    parser.add_argument(
+        "--sqrt-lanczos-process",
+        choices=["batch", "single"],
+        default="batch",
+        help=(
+            "How LanczosApproxSqrtMatrix applies sqrt(K) to HKPM probes. "
+            "'batch' is faster but stores all probe Krylov bases at once; "
+            "'single' processes one probe at a time to reduce memory."
+        ),
+    )
 
     return parser.parse_args()
 
@@ -561,6 +571,7 @@ def _hkpm_metadata(args, matter, field, H_operator, projector, J):
         "dipole_moment": args.dipole_moment,
         "kpm_moments": args.kpm_moments,
         "nvecs": args.nvecs,
+        "sqrt_lanczos_process": args.sqrt_lanczos_process,
         "seed": args.seed,
         "coupling_strength_cm": args.coupling_strength_cm,
     }
@@ -624,6 +635,7 @@ def _solve_with_hkpm(args, field, matter, H_operator, projector, projector_names
     hkpm_params = {
         "lanczos_deg": 80,
         "lanczos_tol": 1e-8,
+        "lanczos_process": args.sqrt_lanczos_process,
         "power_iteration_param": {"max_iter": 200, "tol": 1e-5},
     }
     lanczos_hkpm = LanczosHKPM(

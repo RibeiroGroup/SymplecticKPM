@@ -613,6 +613,7 @@ class LanczosHKPM(BaseHKPM):
             backend = "numpy",
             lanczos_deg = 100,
             lanczos_tol = 1e-5,
+            lanczos_process = "batch",
             lanczos_dtype = np.float64,
             pad=1.1, 
             power_iteration_param={ "max_iter": 1000,"tol": 1e-5 },
@@ -632,6 +633,7 @@ class LanczosHKPM(BaseHKPM):
             )
         
         self.lanczos_deg = lanczos_deg
+        self.lanczos_process = lanczos_process
         self.K = hessian
 
         if not skip_pd_check:
@@ -656,6 +658,7 @@ class LanczosHKPM(BaseHKPM):
             tol = lanczos_tol,
             dtype = self.dtype,
             work_dtype = lanczos_dtype,
+            lanczos_process = lanczos_process,
             backend = self.backend
         )
 

@@ -53,6 +53,7 @@ class LanczosApproxSqrtMatrixMixin:
             check_tol = 10,
             dtype = np.complex64,
             work_dtype = np.float64,
+            lanczos_process = "batch",
             xp = np
             ):
         
@@ -62,6 +63,10 @@ class LanczosApproxSqrtMatrixMixin:
         self.lanczos_deg = lanczos_deg
 
         self.operator_dim = operator.shape[0]   
+
+        if lanczos_process not in ("batch", "single"):
+            raise ValueError("lanczos_process must be either 'batch' or 'single'")
+        self.lanczos_process = lanczos_process
 
         if not isinstance(check_tol, int) or check_tol <= 0:
             raise ValueError("check_tol must be a positive integer")
@@ -221,6 +226,88 @@ class LanczosApproxSqrtMatrixMixin:
 
         return alpha_list, beta_list, allq_list, vec_norm
 
+    def _lanczos_process(self, vec, lanczos_deg):
+        """
+        Build a Krylov basis for one probe vector.
+
+        This is the low-memory alternative to _batch_lanczos_process.  It
+        stores Q with shape (lanczos_deg + 1, operator_dim) for a single vector
+        and should be used when the batched Q tensor would exceed device memory.
+        """
+        xp = self.xp
+        vec = self._as_work_array(vec)
+        if vec.ndim == 2 and vec.shape[1] == 1:
+            vec = vec[:, 0]
+        if vec.ndim != 1:
+            raise ValueError(
+                "LanczosApproxSqrtMatrix._lanczos_process expects one vector, "
+                f"got shape {vec.shape}."
+            )
+
+        Mdim = vec.shape[0]
+        assert Mdim == self.operator_dim
+
+        alpha_list = xp.full(lanczos_deg, xp.nan, dtype=self.work_dtype)
+        beta_list = xp.full(lanczos_deg, xp.nan, dtype=self.work_dtype)
+        allq_list = xp.full(
+                (lanczos_deg + 1, Mdim),
+                xp.nan,
+                dtype=self.work_dtype
+                )
+
+        vec_norm = xp.linalg.norm(vec)
+        if self._scalar(xp.isclose(vec_norm, 0.0, atol=1e-14)):
+            raise ValueError("LanczosApproxSqrtMatrix cannot normalize a zero input vector")
+
+        q_prev = xp.zeros(vec.shape, dtype=self.work_dtype)
+        q_curr = vec / vec_norm
+        allq_list[0, :] = q_curr
+        beta_curr = xp.asarray(0.0, dtype=self.work_dtype)
+
+        prev_output = None
+
+        for i in range(lanczos_deg):
+            q_next = self._M(q_curr[:, None])[:, 0] - beta_curr * q_prev
+            q_next = self._as_work_array(q_next)
+
+            alpha_curr = xp.vdot(q_curr, q_next)
+            q_next = q_next - alpha_curr * q_curr
+            beta_next = xp.linalg.norm(q_next)
+
+            alpha_list[i] = alpha_curr
+
+            if self._scalar(xp.isclose(beta_next, 0.0, atol=1e-10)):
+                break
+
+            beta_list[i] = beta_next
+            q_next = q_next / beta_next
+            allq_list[i + 1, :] = q_next
+
+            q_curr, q_prev, beta_curr = q_next, q_curr, beta_next
+
+            if i % self.check_tol == 0:
+                curr_output = self._compute_single_output(
+                        alpha=alpha_list[:i + 1],
+                        beta=beta_list[:i + 1],
+                        allq=allq_list[:i + 2],
+                        vec_norm=vec_norm,
+                        )
+
+                if prev_output is None:
+                    prev_output = curr_output
+                    continue
+
+                rmsd = xp.sqrt(xp.mean(xp.abs(curr_output - prev_output)**2))
+                rmsd_value = self._scalar(rmsd)
+                print(f"Lanczos iteration # {i}, RMSD = ", rmsd_value)
+
+                if rmsd_value < self.tol:
+                    break
+
+                prev_output = curr_output
+
+        return alpha_list, beta_list, allq_list, vec_norm
+
     def _compute_single_output(self, alpha, beta, allq, vec_norm):
         xp = self.xp
 
@@ -283,6 +370,25 @@ class LanczosApproxSqrtMatrixMixin:
 
         X = self._as_work_array(X)
 
+        if self.lanczos_process == "single":
+            xp = self.xp
+            output = xp.zeros(X.shape, dtype=self.work_dtype)
+            for i in range(X.shape[1]):
+                lanczos_result = self._lanczos_process(X[:, i], self.lanczos_deg)
+                alpha_list, beta_list, allq_list, vec_norm = lanczos_result
+
+                alpha_count = int(self._scalar(xp.sum(~xp.isnan(alpha_list))))
+                beta_count = int(self._scalar(xp.sum(~xp.isnan(beta_list))))
+                q_count = int(self._scalar(xp.sum(xp.any(~xp.isnan(allq_list), axis=1))))
+
+                output[:, i] = self._compute_single_output(
+                        alpha_list[:alpha_count],
+                        beta_list[:beta_count],
+                        allq_list[:q_count],
+                        vec_norm,
+                        )
+            return output
+
         lanczos_result = self._batch_lanczos_process(X, self.lanczos_deg)
         alpha_list, beta_list, allq_list, vec_norm = lanczos_result
 
@@ -316,7 +422,8 @@ class LanczosApproxSqrtMatrixCPU(LanczosApproxSqrtMatrixMixin, LinearOperator):
             tol = 1e-5,
             check_tol = 10,
             dtype = np.complex64,
-            work_dtype = np.float64
+            work_dtype = np.float64,
+            lanczos_process = "batch",
             ):
         if not (
                 isinstance(operator, LinearOperator)
@@ -331,6 +438,7 @@ class LanczosApproxSqrtMatrixCPU(LanczosApproxSqrtMatrixMixin, LinearOperator):
                 check_tol=check_tol,
                 dtype=dtype,
                 work_dtype=work_dtype,
+                lanczos_process=lanczos_process,
                 xp=np,
                 )
         super().__init__(shape=(self.operator_dim, self.operator_dim), dtype=dtype)
@@ -347,7 +455,8 @@ class LanczosApproxSqrtMatrixGPU(
             tol = 1e-5,
             check_tol = 10,
             dtype = np.complex64,
-            work_dtype = np.float64
+            work_dtype = np.float64,
+            lanczos_process = "batch",
             ):
         if CuPyLinearOperator is None:
             raise ImportError("cupy/cupyx is required for LanczosApproxSqrtMatrixGPU")
@@ -363,6 +472,7 @@ class LanczosApproxSqrtMatrixGPU(
                 check_tol=check_tol,
                 dtype=dtype,
                 work_dtype=work_dtype,
+                lanczos_process=lanczos_process,
                 xp=cp,
                 )
         super().__init__(shape=(self.operator_dim, self.operator_dim), dtype=dtype)
@@ -376,6 +486,7 @@ def LanczosApproxSqrtMatrix(
         dtype = np.complex64,
         work_dtype = np.float64,
         backend = "numpy",
+        lanczos_process = "batch",
         ):
     if backend == "numpy":
         return LanczosApproxSqrtMatrixCPU(
@@ -385,6 +496,7 @@ def LanczosApproxSqrtMatrix(
                 check_tol=check_tol,
                 dtype=dtype,
                 work_dtype=work_dtype,
+                lanczos_process=lanczos_process,
                 )
     if backend == "cupy":
         return LanczosApproxSqrtMatrixGPU(
@@ -394,5 +506,6 @@ def LanczosApproxSqrtMatrix(
                 check_tol=check_tol,
                 dtype=dtype,
                 work_dtype=work_dtype,
+                lanczos_process=lanczos_process,
                 )
     raise ValueError("backend must be either 'numpy' or 'cupy'")

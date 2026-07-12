@@ -92,6 +92,22 @@ def _physical_atom_data(phonon):
     )
 
 
+def _scaled_atom_data(phonon):
+    if not hasattr(phonon, "scaled_atom_positions"):
+        return _physical_atom_data(phonon)
+
+    R = np.asarray(phonon.scaled_atom_positions())
+    u = np.asarray(phonon.u)
+    N = len(phonon)
+
+    if R.shape[0] == N and u.shape[0] == N:
+        return R, u
+
+    raise ValueError(
+        "phonon scaled_atom_positions() and u must contain N scaled atoms"
+    )
+
+
 def _coupling_atom_grid_data(phonon):
     R, u = _physical_atom_data(phonon)
 
@@ -136,11 +152,11 @@ def _ordered_unique_coordinates(values):
 
 
 def _coupling_atom_rx_ryz_data(phonon):
-    R, u = _physical_atom_data(phonon)
+    R, u = _scaled_atom_data(phonon)
 
     Rx = _ordered_unique_coordinates(R[:, 0])
     if len(Rx) < 1:
-        raise ValueError("phonon atom_positions() must contain at least one x coordinate")
+        raise ValueError("phonon scaled atom positions must contain at least one x coordinate")
 
     Ryz_groups = []
     U_groups = []
@@ -173,12 +189,30 @@ def get_interaction_matrices(
     g = coupling_strength
 
     if exclude_edges:
-        R, u = _physical_atom_data(matter)
+        if hasattr(matter, "scaled_atom_positions"):
+            R = np.asarray(matter.scaled_atom_positions())
+            u = np.asarray(matter.u)
+            eval_scaled = True
+        else:
+            R, u = _physical_atom_data(matter)
+            eval_scaled = False
     else:
-        R = np.asarray(matter.atom_positions())
         u = np.asarray(matter.u)
+        if hasattr(matter, "scaled_atom_positions"):
+            R = np.asarray(matter.scaled_atom_positions())
+            eval_scaled = True
+        else:
+            R = np.asarray(matter.atom_positions())
+            eval_scaled = False
 
-    fTE, fTM = field.eval_mode_function(R)
+    if eval_scaled:
+        try:
+            fTE, fTM = field.eval_mode_function(R, scaled=True)
+        except TypeError:
+            R = np.asarray(matter.atom_positions())
+            fTE, fTM = field.eval_mode_function(R)
+    else:
+        fTE, fTM = field.eval_mode_function(R)
     q_fTE = np.einsum('kni,ni->kn', fTE, u)
     q_fTM = np.einsum('kni,ni->kn', fTM, u)
     q_f = np.vstack([q_fTE, q_fTM])

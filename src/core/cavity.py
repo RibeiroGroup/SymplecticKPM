@@ -78,28 +78,86 @@ class FabryPerotCavity(BaseField):
         self.nufft_nthreads = self._resolve_nthreads(nufft_nthreads)
         self.backend = self._normalize_backend(backend)
         self.xp = np if self.backend == "numpy" else cp
+        if self.backend == "numpy" and self.nufft_nthreads is None:
+            self.nufft_nthreads = 1
 
         self.Lx, self.Ly, self.Lz = Lx, Ly, Lz
         self.V = 1 if ignore_V else Lx * Ly * Lz
 
-        self.kx = np.asarray(kx, dtype=np.float64)
-        self.kyz = np.asarray(kyz, dtype=np.float64)
-        if self.kx.ndim != 1:
+        kx = np.asarray(kx, dtype=np.float64)
+        kyz = np.asarray(kyz, dtype=np.float64)
+        if kx.ndim != 1:
             raise ValueError("kx must be one-dimensional")
-        if self.kyz.ndim != 2 or self.kyz.shape[1] != 2:
+        if kyz.ndim != 2 or kyz.shape[1] != 2:
             raise ValueError("kyz must have shape (n_modes, 2)")
 
-        self.k_vectors = self._assemble_kvectors(self.kx, self.kyz)
-        self.k = np.sqrt(np.einsum("ki,ki->k", self.k_vectors, self.k_vectors))
-        self.kc = np.sqrt(self.k_vectors[:, 0] ** 2 + self.k_vectors[:, 1] ** 2)
-        self.kappa = np.sqrt(self.k_vectors[:, 1] ** 2 + self.k_vectors[:, 2] ** 2)
+        self._kx_wavevector_scale = self._wavevector_scale(self.Lx)
+        self._kyz_wavevector_scale = np.array(
+            [self._wavevector_scale(self.Ly), self._wavevector_scale(self.Lz)],
+            dtype=np.float64,
+        )
+        self._scaled_kx = self._scale_kx(kx)
+        self._scaled_kyz = self._scale_kyz(kyz)
+
+        k_vectors = self._assemble_kvectors(kx, kyz)
+        self.k = np.sqrt(np.einsum("ki,ki->k", k_vectors, k_vectors))
+        self.kc = np.sqrt(k_vectors[:, 0] ** 2 + k_vectors[:, 1] ** 2)
+        self.kappa = np.sqrt(k_vectors[:, 1] ** 2 + k_vectors[:, 2] ** 2)
         self.omega = self.k * CONST.c
         self.N_photon = 2 * len(self.k)
 
         self._mode_prefactor_values = np.full(len(self.k), np.sqrt(1 / self.V), dtype=float)
         self._backend_static_cache = None
-        self._nufft_geometry_cache = None
         self._kyz_mode_data_cache = {}
+
+    @staticmethod
+    def _wavevector_scale(length):
+        return 2.0 * np.pi / (length * (1.0 + 1e-12))
+
+    def _scale_kx(self, kx):
+        return np.asarray(kx, dtype=np.float64) / self._kx_wavevector_scale
+
+    def _scale_kyz(self, kyz):
+        return np.asarray(kyz, dtype=np.float64) / self._kyz_wavevector_scale[None, :]
+
+    def scaled_to_original_wavevectors(self, scaled_kx=None, scaled_kyz=None):
+        """
+        Convert scaled cavity wavevectors back to physical wavevectors.
+        """
+        if scaled_kx is None:
+            scaled_kx = self._scaled_kx
+        if scaled_kyz is None:
+            scaled_kyz = self._scaled_kyz
+        kx = np.asarray(scaled_kx, dtype=np.float64) * self._kx_wavevector_scale
+        kyz = np.asarray(scaled_kyz, dtype=np.float64) * self._kyz_wavevector_scale[None, :]
+        return kx, kyz
+
+    @property
+    def scaled_kx(self):
+        return self._scaled_kx
+
+    @property
+    def scaled_kyz(self):
+        return self._scaled_kyz
+
+    @property
+    def scaled_k_vectors(self):
+        return self._assemble_kvectors(self._scaled_kx, self._scaled_kyz)
+
+    @property
+    def kx(self):
+        kx, _ = self.scaled_to_original_wavevectors()
+        return kx
+
+    @property
+    def kyz(self):
+        _, kyz = self.scaled_to_original_wavevectors()
+        return kyz
+
+    @property
+    def k_vectors(self):
+        kx, kyz = self.scaled_to_original_wavevectors()
+        return self._assemble_kvectors(kx, kyz)
 
     @staticmethod
     def _assemble_kvectors(kx, kyz):
@@ -185,41 +243,80 @@ class FabryPerotCavity(BaseField):
         eta[:, 2] = -kappa_unit[:, 1]
         return eta
 
+    def _scaled_position_offset(self):
+        return 0.5 * np.array([self.Lx, self.Ly, self.Lz]) * np.array(
+            [
+                self._kx_wavevector_scale,
+                self._kyz_wavevector_scale[0],
+                self._kyz_wavevector_scale[1],
+            ]
+        )
+
+    def _scale_positions(self, R):
+        R = self._check_R(R)
+        scale = np.array(
+            [
+                self._kx_wavevector_scale,
+                self._kyz_wavevector_scale[0],
+                self._kyz_wavevector_scale[1],
+            ]
+        )
+        ref = 0.5 * np.array([self.Lx, self.Ly, self.Lz])
+        return (R - ref[None, :]) * scale[None, :]
+
+    def _scaled_kxR(self, R, index=None):
+        """
+        Compute k dot R from scaled coordinates.
+
+        ``R`` must already be scaled as ``scale * (R_original - L / 2)``.
+        The stored wavevectors are scaled as ``k_original / scale``.  The
+        removed origin shift is added back here so the returned phase argument
+        is exactly ``k_original * R_original``.
+        """
+        R = self._check_R(R)
+        scaled_k_vectors = self.scaled_k_vectors
+        offset = self._scaled_position_offset()
+        if index is None:
+            return np.einsum("ki,mi->km", scaled_k_vectors, R) + np.einsum(
+                "ki,i->k",
+                scaled_k_vectors,
+                offset,
+            )[:, None]
+        if not isinstance(index, int) or index < 0 or index >= 3:
+            raise ValueError("index must be an integer in [0, 2]")
+        return (
+            np.einsum("k,m->km", scaled_k_vectors[:, index], R[:, index])
+            + scaled_k_vectors[:, index, None] * offset[index]
+        )
+
     def _eval_mode_function_TE(self, R):
         """
-        Evaluate the TE mode profile:
+        Evaluate the TE mode profile from scaled positions.
+
+        ``R`` is expected to have shape ``(n_samples, 3)`` and to be scaled as
+        ``scale * (R_original - L / 2)`` for each axis.  Use
+        :meth:`eval_mode_function` with ``scaled=False`` for physical positions.
 
             f_TE(k, R) = prefactor * sin(kx * x)
                 * exp(1j * (ky * y + kz * z)) * eta,
 
         where eta = kappa_hat cross x_hat, with kappa = (0, ky, kz).
-
-        Parameters:
-        -----------
-        R : np.ndarray
-            Position
-        
-        Returns:
-        --------
-        np.ndarray
-            TE mode profile evaluate at the provide position
         """
         R = self._check_R(R)
-
         prefactor = self._mode_prefactor()
-
-        # phase is exp(i (ky * y + kz * z))
-        phase = np.exp(1j * (self._kxR(R, 1) + self._kxR(R, 2)))
-        # standing is sin(kx * x)
-        standing = np.sin(self._kxR(R, 0))
-
+        phase = np.exp(1j * (self._scaled_kxR(R, 1) + self._scaled_kxR(R, 2)))
+        standing = np.sin(self._scaled_kxR(R, 0))
         eta = self._eta()
         scalar = (prefactor[:, None] * standing * phase)[:, :, None]
         return scalar * eta[:, None, :]
 
     def _eval_mode_function_TM(self, R):
         """
-        Evaluate the TM mode profile:
+        Evaluate the TM mode profile from scaled positions.
+
+        ``R`` is expected to have shape ``(n_samples, 3)`` and to be scaled as
+        ``scale * (R_original - L / 2)`` for each axis.  Use
+        :meth:`eval_mode_function` with ``scaled=False`` for physical positions.
 
             f_TM(k, R) = prefactor * exp(1j * (ky * y + kz * z))
                 * [
@@ -228,23 +325,12 @@ class FabryPerotCavity(BaseField):
                   ],
 
         where kappa_hat is the unit vector along (0, ky, kz).
-
-        Parameters:
-        -----------
-        R : np.ndarray
-            Position
-        
-        Returns:
-        --------
-        np.ndarray
-            TE mode profile evaluate at the provide position
         """
         R = self._check_R(R)
-
         prefactor = self._mode_prefactor()
-        phase = np.exp(1j * (self._kxR(R, 1) + self._kxR(R, 2)))
-        standing_sin = np.sin(self._kxR(R, 0))
-        standing_cos = np.cos(self._kxR(R, 0))
+        phase = np.exp(1j * (self._scaled_kxR(R, 1) + self._scaled_kxR(R, 2)))
+        standing_sin = np.sin(self._scaled_kxR(R, 0))
+        standing_cos = np.cos(self._scaled_kxR(R, 0))
 
         kappa_unit = self._kappa_unit()
         kx = self.k_vectors[:, 0]
@@ -281,6 +367,33 @@ class FabryPerotCavity(BaseField):
         )
         return normal_term + parallel_term
 
+    def eval_mode_function(self, R, scaled=False):
+        """
+        Evaluate TE/TM mode functions.
+
+        Parameters
+        ----------
+        R : ndarray, shape (n_samples, 3)
+            Positions. By default these are physical positions in the cavity
+            box. If ``scaled=True``, they must already be scaled as
+            ``scale * (R_original - L / 2)`` on every axis.
+        scaled : bool, optional
+            Set to True when passing positions from
+            ``EnsembleYzWCO6.scaled_atom_positions()``.
+        """
+        if not scaled:
+            R = self._scale_positions(R)
+        return self._eval_mode_function_TE(R), self._eval_mode_function_TM(R)
+
+    def eval_mode_function_scaled(self, R):
+        """
+        Evaluate TE/TM mode functions for already scaled positions.
+
+        ``R`` must be scaled as ``scale * (R_original - L / 2)``. This is the
+        coordinate convention used by the NUFFT coupling helpers.
+        """
+        return self.eval_mode_function(R, scaled=True)
+
     def get_hessian(self, form, dtype=np.complex64, backend=None):
         backend = self.backend if backend is None else self._normalize_backend(backend)
         frequencies = np.tile(self.omega, 2)
@@ -291,58 +404,6 @@ class FabryPerotCavity(BaseField):
                 return ElectromagneticFieldHessianGPU(frequencies=frequencies, dtype=dtype)
             return ElectromagneticFieldHessian(frequencies=frequencies, dtype=dtype)
         raise ValueError(f"Unsupported Hessian form: {form}")
-
-    def _scaled_axis_for_nufft(self, values, length, name):
-        """
-        Map physical coordinates to FINUFFT's valid source/target range.
-
-        For a coordinate x in a box of length L,
-
-            x_scaled = scale * (x - x_ref),
-            x_ref = L / 2,
-            scale = 2 * pi / (L * (1 + 1e-12)).
-
-        To preserve exp(1j * k * x), the corresponding NUFFT wavevector is
-        k_scaled = k / scale and the removed origin shift is restored with
-        exp(1j * k * x_ref).
-
-        Parameters:
-        -----------
-        values: 
-
-        """
-        xp = self.xp
-        values = self._as_backend_array(values, dtype=np.float64)
-        if values.ndim != 1:
-            raise ValueError(f"{name} must be one-dimensional")
-
-        ref = 0.5 * length
-        scale = 2.0 * np.pi / (length * (1.0 + 1e-12))
-        scaled = scale * (values - ref)
-        out_of_bounds = xp.any((scaled < -np.pi) | (scaled >= np.pi))
-        if self._is_gpu_backend():
-            out_of_bounds = bool(cp.asnumpy(out_of_bounds))
-        else:
-            out_of_bounds = bool(out_of_bounds)
-        if out_of_bounds:
-            raise ValueError(f"scaled {name} coordinates are outside FINUFFT's [-pi, pi) range")
-        return scaled, ref, scale
-
-    def _scaled_wavevectors_for_nufft(self, wavevectors, scale, name):
-        scaled = self._as_backend_array(wavevectors, dtype=np.float64) / scale
-        max_abs = self.xp.max(self.xp.abs(scaled)) if scaled.size else 0.0
-        if self._is_gpu_backend():
-            max_abs = float(cp.asnumpy(max_abs))
-        else:
-            max_abs = float(max_abs)
-        if max_abs > 1e6:
-            raise ValueError(
-                f"scaled {name} wavevectors are too large for FINUFFT "
-                f"(max |k_scaled|={max_abs:.3e}). "
-                "FabryPerotCavity expects physical wavevectors, e.g. "
-                "kx=n*pi/Lx and kyz components=2*pi*n/L."
-            )
-        return self._as_backend_contiguous(scaled, dtype=np.float64)
 
     def _nufft2d(self):
         if self._is_gpu_backend():
@@ -355,66 +416,51 @@ class FabryPerotCavity(BaseField):
 
     def _backend_static_arrays(self):
         if self._backend_static_cache is None:
-            n_kx = len(self.kx)
-            n_kyz = len(self.kyz)
-            kx = self._as_backend_array(self.kx)
-            kyz = self._as_backend_array(self.kyz)
+            n_kx = len(self._scaled_kx)
+            n_kyz = len(self._scaled_kyz)
+            scaled_kx = self._as_backend_array(self._scaled_kx)
+            scaled_kyz = self._as_backend_array(self._scaled_kyz)
             self._backend_static_cache = {
-                "kx": kx,
-                "kyz": kyz,
-                "kx_column": kx[:, None],
-                "ky_row": kyz[:, 0][None, :],
-                "kz_row": kyz[:, 1][None, :],
+                "scaled_kx": scaled_kx,
+                "scaled_kyz": scaled_kyz,
                 "mode_prefactor": self._as_backend_array(
                     self._mode_prefactor().reshape(n_kx, n_kyz)
                 ),
             }
         return self._backend_static_cache
 
-    @staticmethod
-    def _array_cache_key(values):
-        return (
-            id(values),
-            tuple(int(dim) for dim in values.shape),
-            str(values.dtype),
-        )
-
     def _nufft_geometry(self, Ryz):
         Ryz = self._as_ryz_matrix(Ryz)
-        key = self._array_cache_key(Ryz)
-        cache = self._nufft_geometry_cache
-        if cache is not None and cache["key"] == key:
-            return cache
-
         Ryz_backend = self._as_backend_array(Ryz, dtype=np.float64)
-        y = Ryz_backend[:, 0]
-        z = Ryz_backend[:, 1]
+        source_y = self._as_backend_contiguous(Ryz_backend[:, 0], dtype=np.float64)
+        source_z = self._as_backend_contiguous(Ryz_backend[:, 1], dtype=np.float64)
 
-        scaled_y, y_ref, y_scale = self._scaled_axis_for_nufft(y, self.Ly, "y")
-        scaled_z, z_ref, z_scale = self._scaled_axis_for_nufft(z, self.Lz, "z")
-        scaled_y = self._as_backend_contiguous(scaled_y, dtype=np.float64)
-        scaled_z = self._as_backend_contiguous(scaled_z, dtype=np.float64)
+        static = self._backend_static_arrays()
+        scaled_kyz = static["scaled_kyz"]
+        scaled_ky = self._as_backend_contiguous(scaled_kyz[:, 0], dtype=np.float64)
+        scaled_kz = self._as_backend_contiguous(scaled_kyz[:, 1], dtype=np.float64)
+        kyz_scale = self._as_backend_array(self._kyz_wavevector_scale, dtype=np.float64)
+        phase_offset = 0.5 * self._as_backend_array(
+            np.array([self.Ly, self.Lz], dtype=np.float64)
+        ) * kyz_scale
+        phase = self.xp.exp(
+            1j * (
+                scaled_kyz[:, 0] * phase_offset[0]
+                + scaled_kyz[:, 1] * phase_offset[1]
+            )
+        )
 
-        scaled_ky = self._scaled_wavevectors_for_nufft(self.kyz[:, 0], y_scale, "ky")
-        scaled_kz = self._scaled_wavevectors_for_nufft(self.kyz[:, 1], z_scale, "kz")
-        kyz = self._backend_static_arrays()["kyz"]
-        phase = self.xp.exp(1j * (kyz[:, 0] * y_ref + kyz[:, 1] * z_ref))
-
-        cache = {
-            "key": key,
-            "Ryz": Ryz,
+        return {
             "n_samples": Ryz.shape[0],
-            "source_y": scaled_y,
-            "source_z": scaled_z,
-            "target_y": scaled_y,
-            "target_z": scaled_z,
+            "source_y": source_y,
+            "source_z": source_z,
+            "target_y": source_y,
+            "target_z": source_z,
             "scaled_ky": scaled_ky,
             "scaled_kz": scaled_kz,
             "mode_phase": phase,
             "atom_phase": phase,
         }
-        self._nufft_geometry_cache = cache
-        return cache
 
     def _as_rx_vector(self, Rx):
         if cp is not None and isinstance(Rx, cp.ndarray):
@@ -480,7 +526,7 @@ class FabryPerotCavity(BaseField):
         coefficients = self._as_backend_array(coefficients)
         geometry = self._nufft_geometry(Ryz)
 
-        if coefficients.ndim != 2 or coefficients.shape[1] != len(self.kyz):
+        if coefficients.ndim != 2 or coefficients.shape[1] != len(self._scaled_kyz):
             raise ValueError("coefficients must have shape (n_terms, len(self.kyz))")
 
         coefficients = self._as_backend_contiguous(
@@ -527,9 +573,11 @@ class FabryPerotCavity(BaseField):
 
         xp = self.xp
         static = self._backend_static_arrays()
-        kx = static["kx_column"]
-        ky = static["ky_row"]
-        kz = static["kz_row"]
+        kx = (static["scaled_kx"] * self._kx_wavevector_scale)[:, None]
+        kyz_scale = self._as_backend_array(self._kyz_wavevector_scale, dtype=np.float64)
+        kyz = static["scaled_kyz"] * kyz_scale[None, :]
+        ky = kyz[:, 0][None, :]
+        kz = kyz[:, 1][None, :]
 
         kappa = xp.sqrt(ky**2 + kz**2)
         k0 = xp.sqrt(kx**2 + kappa**2)
@@ -560,7 +608,9 @@ class FabryPerotCavity(BaseField):
         Rx = self._as_rx_vector(Rx)
         Rx_backend = self._as_backend_array(Rx)
 
-        x = Rx_backend[:, None] * self._as_backend_array(self.kx)[None, :]
+        phase_offset = 0.5 * self.Lx * self._kx_wavevector_scale
+        x = Rx_backend[:, None] * self._as_backend_array(self._scaled_kx)[None, :]
+        x = x + phase_offset * self._as_backend_array(self._scaled_kx)[None, :]
 
         return {
             "block": block,
@@ -578,7 +628,7 @@ class FabryPerotCavity(BaseField):
         elif not np.allclose(precomputed_data.get("Rx"), Rx):
             raise ValueError("precomputed_data was generated for a different Rx")
 
-        expected_shape = (Rx.shape[0], len(self.kx))
+        expected_shape = (Rx.shape[0], len(self._scaled_kx))
         if precomputed_data["sin_x"].shape != expected_shape:
             raise ValueError("precomputed_data has incompatible sin_x shape")
         if precomputed_data["cos_x"].shape != expected_shape:
@@ -614,8 +664,8 @@ class FabryPerotCavity(BaseField):
         Rx = precomputed_data["Rx"]
         n_Rx = Rx.shape[0]
         n_Ryz = Ryz.shape[0]
-        n_kx = len(self.kx)
-        n_kyz = len(self.kyz)
+        n_kx = len(self._scaled_kx)
+        n_kyz = len(self._scaled_kyz)
         nvecs = vector.shape[1]
         
         # ensure that the dipole array U has the shape (n_Rx, nRyz, 3)
@@ -683,8 +733,8 @@ class FabryPerotCavity(BaseField):
         Rx = precomputed_data["Rx"]
         n_Rx = Rx.shape[0]
         n_Ryz = Ryz.shape[0]
-        n_kx = len(self.kx)
-        n_kyz = len(self.kyz)
+        n_kx = len(self._scaled_kx)
+        n_kyz = len(self._scaled_kyz)
 
         U = self._as_backend_array(
             self._as_rx_ryz_vector_data(U, n_Rx, n_Ryz, 3, "U")

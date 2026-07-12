@@ -66,16 +66,21 @@ class EnsembleYzWCO6:
         self.rng = np.random.default_rng(seed=random_seed)
 
         if x_coordinate is None:
-            x_coordinate = self.Lx * self.rng.uniform(low = 0, high = 1)
-        self.x_coordinate = float(x_coordinate)
-        if self.x_coordinate < 0 or self.x_coordinate > self.Lx:
+            x_coordinate = self.Lx * self.rng.uniform(low=0, high=1)
+        x_coordinate = float(x_coordinate)
+        if x_coordinate < 0 or x_coordinate > self.Lx:
             raise ValueError("x_coordinate must lie inside the simulation box")
+        self._position_ref = 0.5 * self.dimensions
+        self._position_scale = 2.0 * np.pi / (self.dimensions * (1.0 + 1e-12))
+        self._scaled_x_coordinate = self._scale_positions(
+            np.array([[x_coordinate, 0.0, 0.0]], dtype=np.float64)
+        )[0, 0]
 
         self.dipole_moment_debye = float(dipole_moment)
         if self.dipole_moment_debye < 0:
             raise ValueError("dipole_moment cannot be negative")
 
-        self.molecule_positions = self._generate_random_yz_positions()
+        self.scaled_molecule_positions = self._generate_random_yz_positions()
         self.molecule_species = np.repeat(np.arange(2), compositions)
 
         self.frequencies = np.repeat(
@@ -88,7 +93,7 @@ class EnsembleYzWCO6:
         )
         self.pinning = self.masses * self.frequencies**2
 
-        self.R = np.repeat(self.molecule_positions, 3, axis=0)
+        self._scaled_R = np.repeat(self.scaled_molecule_positions, 3, axis=0)
         self.u = self._generate_dipole_directions()
         self.dipole_moments = np.full(len(self), self.dipole_moment_debye)
 
@@ -98,11 +103,45 @@ class EnsembleYzWCO6:
     def _generate_random_yz_positions(self):
         return np.column_stack(
             [
-                np.full(self.N_molecule, self.x_coordinate),
-                self.rng.uniform(0.0, self.Ly, size=self.N_molecule),
-                self.rng.uniform(0.0, self.Lz, size=self.N_molecule),
+                np.full(self.N_molecule, self._scaled_x_coordinate),
+                self.rng.uniform(
+                    -0.5 * self.Ly * self._position_scale[1],
+                    0.5 * self.Ly * self._position_scale[1],
+                    size=self.N_molecule,
+                ),
+                self.rng.uniform(
+                    -0.5 * self.Lz * self._position_scale[2],
+                    0.5 * self.Lz * self._position_scale[2],
+                    size=self.N_molecule,
+                ),
             ]
         )
+
+    def _scale_positions(self, positions):
+        positions = np.asarray(positions, dtype=np.float64)
+        return (positions - self._position_ref[None, :]) * self._position_scale[None, :]
+
+    def scaled_to_original_positions(self, scaled_positions=None):
+        if scaled_positions is None:
+            scaled_positions = self.scaled_molecule_positions
+        scaled_positions = np.asarray(scaled_positions, dtype=np.float64)
+        return scaled_positions / self._position_scale[None, :] + self._position_ref[None, :]
+
+    @property
+    def x_coordinate(self):
+        scaled = np.array([[self._scaled_x_coordinate, 0.0, 0.0]], dtype=np.float64)
+        return float(self.scaled_to_original_positions(scaled)[0, 0])
+
+    @property
+    def molecule_positions(self):
+        return self.scaled_to_original_positions()
+
+    @property
+    def R(self):
+        return self.scaled_to_original_positions(self._scaled_R)
+
+    def scaled_atom_positions(self):
+        return self._scaled_R.copy()
 
     def _random_rotation_matrix(self):
         matrix = self.rng.normal(size=(3, 3))

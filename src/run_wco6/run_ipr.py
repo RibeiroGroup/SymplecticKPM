@@ -146,6 +146,16 @@ def parse_args():
     parser.add_argument("--kpm-moments", type=int, default=3000)
     parser.add_argument("--nvecs", type=int, default=16)
     parser.add_argument(
+        "--sqrt-lanczos-process",
+        choices=["batch", "single"],
+        default="batch",
+        help=(
+            "How LanczosApproxSqrtMatrix applies sqrt(K) to HKPM probes. "
+            "'batch' is faster but stores all probe Krylov bases at once; "
+            "'single' processes one probe at a time to reduce memory."
+        ),
+    )
+    parser.add_argument(
         "--batch-size",
         type=int,
         required=True,
@@ -385,6 +395,7 @@ def _solve_hkpm_ipr(args, matter, field, field_gpu, g):
     hkpm_params = {
         "lanczos_deg": 80,
         "lanczos_tol": 1e-8,
+        "lanczos_process": args.sqrt_lanczos_process,
         "power_iteration_param": {"max_iter": 200, "tol": 1e-5},
     }
     lanczos_hkpm = RUN.LanczosHKPM(
