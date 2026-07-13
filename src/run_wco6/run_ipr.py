@@ -55,14 +55,28 @@ def parse_args():
         default="numpy",
         help="Execution backend for Lanczos HKPM recurrence. GPU support is only for lanczos-fft.",
     )
-
+    parser.add_argument(
+        "--N-yz", "--n-yz", "-N",
+        dest="N_yz",
+        type=int,
+        default=None,
+        help="Initial square-grid size for ky/kz integer indices, as in molecules.ipynb.",
+    )
     parser.add_argument(
         "--composition", "-c",
         nargs=2,
         type=int,
-        required=True,
         metavar=("N_WCO6", "N_W13CO6"),
-        help="Number of W(CO)6 and W(13CO)6 molecules.",
+        help=(
+            "Number of W(CO)6 and W(13CO)6 molecules. If omitted, both counts "
+            "are calculated from the trimmed k-vector count and --dipole-kvec-ratio."
+        ),
+    )
+    parser.add_argument(
+        "--dipole-kvec-ratio", "-r",
+        type=float,
+        default=1.0,
+        help="Ratio used when deriving molecule counts from the trimmed k-vector count.",
     )
     parser.add_argument("--seed", "-s", type=int, required=True)
     parser.add_argument(
@@ -95,6 +109,15 @@ def parse_args():
         type=float,
         default=3000.0,
         help="Maximum cavity frequency used to set the y/z box length.",
+    )
+    parser.add_argument(
+        "--cavity-freq-cutoff",
+        type=float,
+        default=None,
+        help=(
+            "Maximum retained cavity frequency in cm^-1. Defaults to --max-field-freq. "
+            "Modes at or above this frequency are trimmed before molecule counts are derived."
+        ),
     )
     parser.add_argument(
         "--field-dim",
@@ -141,6 +164,12 @@ def parse_args():
         action=argparse.BooleanOptionalAction,
         default=True,
         help="Use unit mode-volume normalization.",
+    )
+    parser.add_argument(
+        "--nufft-eps",
+        type=float,
+        default=RUN.DEFAULT_NUFFT_EPS,
+        help="Requested FINUFFT/cuFINUFFT tolerance for cavity coupling contractions.",
     )
 
     parser.add_argument("--kpm-moments", type=int, default=3000)
