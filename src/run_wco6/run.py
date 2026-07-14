@@ -181,7 +181,10 @@ def parse_args():
         ),
     )
 
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.N_yz is not None and args.field_dim == 2:
+        parser.error("--N-yz cannot be provided with --field-dim 2")
+    return args
 
 
 def _composition_tuple(args):

@@ -32,6 +32,42 @@ class EnsembleYzWCO6:
         Transition dipole magnitude in Debye.
     random_seed : int, optional
         Random seed used for dipole rotations and random positions.
+
+    Attributes
+    ----------
+    species : tuple of str
+        Species labels ordered consistently with ``compositions``.
+    frequencies_cm : np.ndarray
+        Bare vibrational frequencies for each species in cm^-1.
+    reduced_masses_amu : np.ndarray
+        Reduced masses for each species in atomic mass units.
+    dimensions : np.ndarray
+        Simulation-box dimensions with shape (3,), ordered as x, y, z.
+    Lx, Ly, Lz : float
+        Simulation-box side lengths along x, y, and z.
+    compositions : np.ndarray
+        Molecule counts for W(CO)6 and W(*CO)6.
+    N_molecule : int
+        Total number of molecules in the ensemble.
+    rng : numpy.random.Generator
+        Random-number generator used for positions and dipole orientations.
+    dipole_moment_debye : float
+        Transition dipole magnitude in Debye.
+    scaled_molecule_positions : np.ndarray
+        Scaled molecule-center coordinates with shape ``(N_molecule, 3)``.
+    molecule_species : np.ndarray
+        Species index for each molecule.
+    frequencies : np.ndarray
+        Oscillator frequencies in atomic units, repeated three times per
+        molecule.
+    masses : np.ndarray
+        Oscillator masses in atomic units, repeated three times per molecule.
+    pinning : np.ndarray
+        Harmonic pinning constants ``masses * frequencies**2``.
+    u : np.ndarray
+        Unit dipole directions with shape ``(3 * N_molecule, 3)``.
+    dipole_moments : np.ndarray
+        Transition dipole magnitudes for each oscillator.
     """
 
     species = ("WCO6", "W13CO6")
