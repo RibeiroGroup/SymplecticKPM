@@ -355,6 +355,7 @@ def _solve_symplectic_ipr(args, matter, field, g):
 
     mode_content = result["mode_content"]
     matter_content_by_site = np.real(mode_content[:, :len(matter)])
+    photon_weight = np.real(np.sum(mode_content[:, len(matter):], axis=1))
     grouped_matter_content = _group_site_weights(
         matter_content_by_site,
         args.ipr_group_size,
@@ -368,6 +369,20 @@ def _solve_symplectic_ipr(args, matter, field, g):
         "omega_cm": CONST.to_cm(result["omega"]),
         "ipr": ipr,
         "matter_weight": matter_weight,
+        "vibrational_weight": matter_weight,
+        "photon_weight": photon_weight,
+        "vibrational_dos": {
+            "omega": result["omega"],
+            "omega_cm": CONST.to_cm(result["omega"]),
+            "weight": matter_weight,
+            "representation": "discrete_delta",
+        },
+        "photon_dos": {
+            "omega": result["omega"],
+            "omega_cm": CONST.to_cm(result["omega"]),
+            "weight": photon_weight,
+            "representation": "discrete_delta",
+        },
         "runtime": {
             **result["runtime"],
             "ipr": time.time() - start,
@@ -383,6 +398,7 @@ def _solve_symplectic_ipr(args, matter, field, g):
             "composition": RUN._composition_tuple(args),
             "ipr_group_size": args.ipr_group_size,
             "num_ipr_groups": grouped_matter_content.shape[1],
+            "dos_representation": "discrete_delta",
         },
     }
 

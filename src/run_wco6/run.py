@@ -18,7 +18,7 @@ from core.hessian import HessianDenseCoupling, HessianNUFFTCoupling
 from core.hkpm import LanczosHKPM
 from core.molecules import EnsembleYzWCO6
 from core.projector import OperatorProjector
-from core.symplectic import full_williamson, get_mode_content, get_photon_content, symplecticJ
+from core.symplectic import full_williamson, get_mode_content, symplecticJ
 
 
 """
@@ -180,11 +180,17 @@ def parse_args():
             "'single' processes one probe at a time to reduce memory."
         ),
     )
+    parser.add_argument(
+        "--full-mode-content",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help=(
+            "For --method symplectic, include the full mode-content matrix in "
+            "the output pickle. Disabled by default because the matrix can be large."
+        ),
+    )
 
-    args = parser.parse_args()
-    if args.N_yz is not None and args.field_dim == 2:
-        parser.error("--N-yz cannot be provided with --field-dim 2")
-    return args
+    return parser.parse_args()
 
 
 def _composition_tuple(args):
@@ -611,6 +617,7 @@ def _symplectic_metadata(args, matter, field):
         "dipole_moment": args.dipole_moment,
         "seed": args.seed,
         "coupling_strength_cm": args.coupling_strength_cm,
+        "full_mode_content": getattr(args, "full_mode_content", False),
     }
 
 
@@ -682,18 +689,15 @@ def _solve_with_symplectic(matter, field, g, full_mode_content=False):
         H_operator.N_phonon,
         H_operator.N_phonon + H_operator.N_photon,
     )
-    if full_mode_content:
-        return {
-            "omega": omega,
-            "mode_content": np.real(get_mode_content(H_dense, S)),
-            "runtime": runtime,
-        }
-
-    return {
+    mode_content = np.real(get_mode_content(H_dense, S))
+    result = {
         "omega": omega,
-        "photon_weight": np.real(get_photon_content(H_dense, S, qf_slice=q_photon_slice)),
+        "photon_weight": np.real(np.sum(mode_content[:, q_photon_slice], axis=1)),
         "runtime": runtime,
     }
+    if full_mode_content:
+        result["mode_content"] = mode_content
+    return result
 
 
 if __name__ == "__main__":
@@ -712,7 +716,12 @@ if __name__ == "__main__":
     matter, field, field_gpu, g = _construct_system(args)
 
     if args.method == "symplectic":
-        result = _solve_with_symplectic(matter, field, g)
+        result = _solve_with_symplectic(
+            matter,
+            field,
+            g,
+            full_mode_content=args.full_mode_content,
+        )
         result["metadata"] = _symplectic_metadata(args, matter, field)
     else:
         H_operator = _construct_hessian_operator(

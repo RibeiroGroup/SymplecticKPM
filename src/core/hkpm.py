@@ -1032,3 +1032,36 @@ def jackson_kernel(M: int) -> np.ndarray:
     g = ((N - m + 1) * np.cos(np.pi * m / (N + 1)) +
          np.sin(np.pi * (m + 1) / (N + 1)) / np.tan(np.pi / (N + 1))) / (N + 1)
     return g
+
+
+class DeltaKernel:
+    r"""
+    Approximate the PDOS : rho(\omega) = \sum_m w_m * delta(\omega - \omega_m).
+    
+    ``HKPM.construct_approximator`` expects ``Hw_scalar`` to be the inverse
+    frequency scale used to map physical frequencies into Chebyshev eps.
+    Frequencies are kept in atomic units here, matching ``result["omega"]``.
+    """
+    def __init__(self, omega, weights, num_moments=3000, pad=1.1):
+        omega = np.asarray(omega, dtype=float)
+        weights = np.asarray(weights, dtype=float)
+        if omega.shape != weights.shape:
+            raise ValueError("omega and weights must have the same shape")
+        if np.any(omega < 0):
+            raise ValueError("omega must be non-negative")
+
+        self.Hw_scalar = 1.0 / (np.max(omega) * pad)
+        self.omega_scaled = omega * self.Hw_scalar
+    
+        self.moments = np.zeros(num_moments)
+
+        T_prev = np.ones(len(self.omega_scaled))
+        self.moments[0] = np.sum(weights * T_prev)
+
+        T_curr = self.omega_scaled
+        self.moments[1] = np.sum(weights * T_curr)
+
+        for i in range(2, num_moments):
+            T_next = 2 * self.omega_scaled * T_curr - T_prev
+            self.moments[i] = np.sum(weights * T_next)
+            T_prev, T_curr = T_curr, T_next
