@@ -315,7 +315,7 @@ def _composition_from_kvectors(args):
         raise ValueError("--composition is required unless --N-yz is provided")
     if getattr(args, "dipole_kvec_ratio", 1.0) <= 0:
         raise ValueError("--dipole-kvec-ratio must be positive")
-    n_each = int(_field_layout(args)["n_kyz"] * 2 / 3 * getattr(args, "dipole_kvec_ratio", 1.0))
+    n_each = int(_field_layout(args)["n_kyz"] * 1 / 3 * getattr(args, "dipole_kvec_ratio", 1.0))
     if n_each < 1:
         raise ValueError(
             "Derived molecule count is zero. Increase --N-yz, increase "

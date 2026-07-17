@@ -1,18 +1,208 @@
+/fire/ribeiro/tngu464/symplectic_MQED/src/core/electromagnetic.py:251: SyntaxWarning: invalid escape sequence '\s'
+  """
+/fire/ribeiro/tngu464/symplectic_MQED/src/core/electromagnetic.py:290: SyntaxWarning: invalid escape sequence '\s'
+  """
+[setup_spreader]: warning, increasing tol=1e-09 to eps_mach=1.19e-07.
 Traceback (most recent call last):
-  File "/fire/ribeiro/tngu464/symplectic_MQED/src/run/run.py", line 408, in <module>
-    result = _solve_with_hkpm(args, matter, field, g, field_gpu=field_gpu)
-  File "/fire/ribeiro/tngu464/symplectic_MQED/src/run/run.py", line 325, in _solve_with_hkpm
-    OperatorProjector(operator=H_operator_gpu, projection='photon', backend="cupy"),
-    ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/projector.py", line 199, in OperatorProjector
-    return OperatorProjectorGPU(operator=operator, projection=projection, dtype=dtype)
-  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/projector.py", line 176, in __init__
-    super().__init__(dim=operator_dim, indices=indices, dtype=dtype)
-    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/projector.py", line 132, in __init__
-    indices, keep_mask = _indices_mask(dim, indices, dtype)
-                         ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
-  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/projector.py", line 28, in _indices_mask
-    indices = np.asarray(indices, dtype=int)
-  File "cupy/_core/core.pyx", line 1699, in cupy._core.core._ndarray_base.__array__
-TypeError: Implicit conversion to a NumPy array is not allowed. Please use `.get()` to construct a NumPy array explicitly.
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/run_wco6/run.py", line 738, in <module>
+    result = _solve_with_hkpm(
+        args=args,
+    ...<5 lines>...
+        field_gpu=field_gpu,
+    )
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/run_wco6/run.py", line 651, in _solve_with_hkpm
+    lanczos_hkpm = LanczosHKPM(
+        hessian=H_operator,
+    ...<5 lines>...
+        **hkpm_params,
+    )
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hkpm.py", line 624, in __init__
+    super().__init__(
+    ~~~~~~~~~~~~~~~~^
+        hessian = hessian,
+        ^^^^^^^^^^^^^^^^^^
+    ...<6 lines>...
+        backend = backend,
+        ^^^^^^^^^^^^^^^^^^
+        )
+        ^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hkpm.py", line 216, in __init__
+    highest_freq = symplectic_power_iteration(
+        K = hessian,
+    ...<3 lines>...
+        **power_iteration_param
+        )
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/utils.py", line 58, in symplectic_power_iteration
+    Ab = - J @ (K @ (J @ (K @ b_curr)))
+                          ~~^~~~~~~~
+  File "/firechk/ribeiro/tngu464/miniconda3/envs/polariton_mm/lib/python3.13/site-packages/cupyx/scipy/sparse/linalg/_interface.py", line 197, in __matmul__
+    return self.__mul__(other)
+           ~~~~~~~~~~~~^^^^^^^
+  File "/firechk/ribeiro/tngu464/miniconda3/envs/polariton_mm/lib/python3.13/site-packages/cupyx/scipy/sparse/linalg/_interface.py", line 175, in __mul__
+    return self.dot(x)
+           ~~~~~~~~^^^
+  File "/firechk/ribeiro/tngu464/miniconda3/envs/polariton_mm/lib/python3.13/site-packages/cupyx/scipy/sparse/linalg/_interface.py", line 186, in dot
+    return self.matvec(x)
+           ~~~~~~~~~~~^^^
+  File "/firechk/ribeiro/tngu464/miniconda3/envs/polariton_mm/lib/python3.13/site-packages/cupyx/scipy/sparse/linalg/_interface.py", line 91, in matvec
+    y = self._matvec(x)
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 604, in _matvec
+    result = self._matmat(x[:, None])[:, 0]
+             ~~~~~~~~~~~~^^^^^^^^^^^^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 581, in _matmat
+    q_photon_from_phonon, p_photon_from_phonon = self._phonon_to_photon(q_phonon)
+                                                 ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 534, in _phonon_to_photon
+    phi, self._coupling_sum_transpose_cache["phi"] = self._call_projected_field_helper(
+                                                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
+        self.field._coupling_sum_transpose,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<3 lines>...
+        "imag",
+        ^^^^^^^
+    )
+    ^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 518, in _call_projected_field_helper
+    values, cache = self._call_field_helper(
+                    ~~~~~~~~~~~~~~~~~~~~~~~^
+        helper,
+        ^^^^^^^
+    ...<2 lines>...
+        cache,
+        ^^^^^^
+    )
+    ^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 488, in _call_field_helper
+    values, cache = helper(
+                    ~~~~~~^
+        self.Rx,
+        ^^^^^^^^
+    ...<3 lines>...
+        **kwargs,
+        ^^^^^^^^^
+    )
+    ^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/cavity.py", line 853, in _coupling_sum_transpose
+    atom_sums = self._sum_over_atoms_kyz_batch(
+                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
+        atom_values,
+        ^^^^^^^^^^^^
+        Ryz,
+        ^^^^
+    ).reshape(3, nvecs, n_kyz).transpose(0, 2, 1)
+    ^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/cavity.py", line 640, in _sum_over_atoms_kyz_batch
+    result = self._execute_nufft_plan("sum_over_atoms", geometry, values)
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/cavity.py", line 490, in _execute_nufft_plan
+    plan = self._get_nufft_plan(direction, geometry, values.shape[0])
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/cavity.py", line 471, in _get_nufft_plan
+    plan = self._new_nufft_plan(nvecs)
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/cavity.py", line 450, in _new_nufft_plan
+    return cufinufft.Plan(3, 2, **self._nufft_plan_options(nvecs))
+           ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/firechk/ribeiro/tngu464/miniconda3/envs/polariton_mm/lib/python3.13/site-packages/cufinufft/_plan.py", line 152, in __init__
+    self._init_plan()
+    ~~~~~~~~~~~~~~~^^
+  File "/firechk/ribeiro/tngu464/miniconda3/envs/polariton_mm/lib/python3.13/site-packages/cufinufft/_plan.py", line 219, in _init_plan
+    raise RuntimeError('Error creating plan.')
+RuntimeError: Error creating plan.
+[setup_spreader]: warning, increasing tol=1e-09 to eps_mach=1.19e-07.
+Traceback (most recent call last):
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/run_wco6/run_ipr.py", line 533, in <module>
+    result = _solve_hkpm_ipr(args, matter, field, field_gpu, g)
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/run_wco6/run_ipr.py", line 446, in _solve_hkpm_ipr
+    lanczos_hkpm = RUN.LanczosHKPM(
+        hessian=H_operator,
+    ...<5 lines>...
+        **hkpm_params,
+    )
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hkpm.py", line 624, in __init__
+    super().__init__(
+    ~~~~~~~~~~~~~~~~^
+        hessian = hessian,
+        ^^^^^^^^^^^^^^^^^^
+    ...<6 lines>...
+        backend = backend,
+        ^^^^^^^^^^^^^^^^^^
+        )
+        ^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hkpm.py", line 216, in __init__
+    highest_freq = symplectic_power_iteration(
+        K = hessian,
+    ...<3 lines>...
+        **power_iteration_param
+        )
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/utils.py", line 58, in symplectic_power_iteration
+    Ab = - J @ (K @ (J @ (K @ b_curr)))
+                          ~~^~~~~~~~
+  File "/firechk/ribeiro/tngu464/miniconda3/envs/polariton_mm/lib/python3.13/site-packages/cupyx/scipy/sparse/linalg/_interface.py", line 197, in __matmul__
+    return self.__mul__(other)
+           ~~~~~~~~~~~~^^^^^^^
+  File "/firechk/ribeiro/tngu464/miniconda3/envs/polariton_mm/lib/python3.13/site-packages/cupyx/scipy/sparse/linalg/_interface.py", line 175, in __mul__
+    return self.dot(x)
+           ~~~~~~~~^^^
+  File "/firechk/ribeiro/tngu464/miniconda3/envs/polariton_mm/lib/python3.13/site-packages/cupyx/scipy/sparse/linalg/_interface.py", line 186, in dot
+    return self.matvec(x)
+           ~~~~~~~~~~~^^^
+  File "/firechk/ribeiro/tngu464/miniconda3/envs/polariton_mm/lib/python3.13/site-packages/cupyx/scipy/sparse/linalg/_interface.py", line 91, in matvec
+    y = self._matvec(x)
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 604, in _matvec
+    result = self._matmat(x[:, None])[:, 0]
+             ~~~~~~~~~~~~^^^^^^^^^^^^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 581, in _matmat
+    q_photon_from_phonon, p_photon_from_phonon = self._phonon_to_photon(q_phonon)
+                                                 ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 534, in _phonon_to_photon
+    phi, self._coupling_sum_transpose_cache["phi"] = self._call_projected_field_helper(
+                                                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
+        self.field._coupling_sum_transpose,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<3 lines>...
+        "imag",
+        ^^^^^^^
+    )
+    ^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 518, in _call_projected_field_helper
+    values, cache = self._call_field_helper(
+                    ~~~~~~~~~~~~~~~~~~~~~~~^
+        helper,
+        ^^^^^^^
+    ...<2 lines>...
+        cache,
+        ^^^^^^
+    )
+    ^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 488, in _call_field_helper
+    values, cache = helper(
+                    ~~~~~~^
+        self.Rx,
+        ^^^^^^^^
+    ...<3 lines>...
+        **kwargs,
+        ^^^^^^^^^
+    )
+    ^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/cavity.py", line 853, in _coupling_sum_transpose
+    atom_sums = self._sum_over_atoms_kyz_batch(
+                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
+        atom_values,
+        ^^^^^^^^^^^^
+        Ryz,
+        ^^^^
+    ).reshape(3, nvecs, n_kyz).transpose(0, 2, 1)
+    ^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/cavity.py", line 640, in _sum_over_atoms_kyz_batch
+    result = self._execute_nufft_plan("sum_over_atoms", geometry, values)
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/cavity.py", line 490, in _execute_nufft_plan
+    plan = self._get_nufft_plan(direction, geometry, values.shape[0])
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/cavity.py", line 471, in _get_nufft_plan
+    plan = self._new_nufft_plan(nvecs)
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/cavity.py", line 450, in _new_nufft_plan
+    return cufinufft.Plan(3, 2, **self._nufft_plan_options(nvecs))
+           ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/firechk/ribeiro/tngu464/miniconda3/envs/polariton_mm/lib/python3.13/site-packages/cufinufft/_plan.py", line 152, in __init__
+    self._init_plan()
+    ~~~~~~~~~~~~~~~^^
+  File "/firechk/ribeiro/tngu464/miniconda3/envs/polariton_mm/lib/python3.13/site-packages/cufinufft/_plan.py", line 219, in _init_plan
+    raise RuntimeError('Error creating plan.')
+RuntimeError: Error creating plan.

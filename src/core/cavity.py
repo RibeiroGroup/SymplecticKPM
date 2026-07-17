@@ -108,6 +108,8 @@ class FabryPerotCavity(BaseField):
 
         self._mode_prefactor_values = np.full(len(self.k), np.sqrt(1 / self.V), dtype=float)
         self._backend_static_cache = None
+        self._nufft_geometry_cache = {}
+        self._nufft_plan_cache = {}
         self._kyz_mode_data_cache = {}
 
     @staticmethod
@@ -395,6 +397,9 @@ class FabryPerotCavity(BaseField):
         return self.eval_mode_function(R, scaled=True)
 
     def get_hessian(self, form, dtype=np.complex64, backend=None):
+        """
+        Generate Hessian matrix/operator of the bare cavity field.
+        """
         backend = self.backend if backend is None else self._normalize_backend(backend)
         frequencies = np.tile(self.omega, 2)
         if form == "matrix":
@@ -406,6 +411,9 @@ class FabryPerotCavity(BaseField):
         raise ValueError(f"Unsupported Hessian form: {form}")
 
     def _nufft2d(self):
+        """
+        Return the one-shot NUFFT callable for legacy callers.
+        """
         if self._is_gpu_backend():
             if cufinufft is None:
                 raise ImportError("cufinufft is required for cavity backend='cupy'")
@@ -414,7 +422,86 @@ class FabryPerotCavity(BaseField):
             raise ImportError("finufft is required for cavity NUFFT sums: pip install finufft")
         return finufft.nufft2d3
 
+    def _plan_nufft2d(self, Ryz, nvecs):
+        """
+        Build reusable 2D type-3 NUFFT plans for the current ``Ryz`` grid.
+        """
+        geometry = self._nufft_geometry(Ryz)
+        self.nufft_plan = {
+            "sum_over_modes": self._get_nufft_plan("sum_over_modes", geometry, nvecs),
+            "sum_over_atoms": self._get_nufft_plan("sum_over_atoms", geometry, nvecs),
+        }
+        return self.nufft_plan
+
+    def _nufft_plan_options(self, nvecs):
+        options = {
+            "n_trans": int(nvecs),
+            "eps": self.nufft_eps,
+            "isign": +1,
+            "dtype": "complex128",
+        }
+        if not self._is_gpu_backend() and self.nufft_nthreads is not None:
+            options["nthreads"] = self.nufft_nthreads
+        return options
+
+    def _new_nufft_plan(self, nvecs):
+        if self._is_gpu_backend():
+            if cufinufft is None:
+                raise ImportError("cufinufft is required for cavity backend='cupy'")
+            try:
+                return cufinufft.Plan(3, 2, **self._nufft_plan_options(nvecs))
+            except RuntimeError as exc:
+                raise RuntimeError(
+                    "cufinufft failed to create a 2D type-3 reusable plan "
+                    f"with n_trans={int(nvecs)}, eps={self.nufft_eps}, "
+                    "dtype='complex128'"
+                ) from exc
+        if finufft is None:
+            raise ImportError("finufft is required for cavity NUFFT sums: pip install finufft")
+        return finufft.Plan(3, 2, **self._nufft_plan_options(nvecs))
+
+    def _get_nufft_plan(self, direction, geometry, nvecs):
+        """
+        Return a cached plan for one NUFFT direction and batch size.
+
+        FINUFFT/cuFINUFFT plans bind both source and target points. The Hessian
+        path calls the same transforms repeatedly for fixed ``Ryz`` while only
+        the coefficient arrays change, so cache by geometry identity and
+        ``n_trans``.
+        """
+        if direction not in {"sum_over_modes", "sum_over_atoms"}:
+            raise ValueError("direction must be 'sum_over_modes' or 'sum_over_atoms'")
+
+        key = (direction, geometry["cache_key"], int(nvecs))
+        if key in self._nufft_plan_cache:
+            return self._nufft_plan_cache[key]
+
+        plan = self._new_nufft_plan(nvecs)
+        if direction == "sum_over_modes":
+            plan.setpts(
+                geometry["scaled_ky"],
+                geometry["scaled_kz"],
+                s=geometry["target_y"],
+                t=geometry["target_z"],
+            )
+        else:
+            plan.setpts(
+                geometry["source_y"],
+                geometry["source_z"],
+                s=geometry["scaled_ky"],
+                t=geometry["scaled_kz"],
+            )
+        self._nufft_plan_cache[key] = plan
+        return plan
+
+    def _execute_nufft_plan(self, direction, geometry, values):
+        plan = self._get_nufft_plan(direction, geometry, values.shape[0])
+        return plan.execute(values)
+
     def _backend_static_arrays(self):
+        """
+        Return cavity arrays copied to the active backend.
+        """
         if self._backend_static_cache is None:
             n_kx = len(self._scaled_kx)
             n_kyz = len(self._scaled_kyz)
@@ -431,6 +518,15 @@ class FabryPerotCavity(BaseField):
 
     def _nufft_geometry(self, Ryz):
         Ryz = self._as_ryz_matrix(Ryz)
+        cache_key = (
+            self.backend,
+            id(Ryz),
+            tuple(Ryz.shape),
+            str(Ryz.dtype),
+        )
+        if cache_key in self._nufft_geometry_cache:
+            return self._nufft_geometry_cache[cache_key]
+
         Ryz_backend = self._as_backend_array(Ryz, dtype=np.float64)
         source_y = self._as_backend_contiguous(Ryz_backend[:, 0], dtype=np.float64)
         source_z = self._as_backend_contiguous(Ryz_backend[:, 1], dtype=np.float64)
@@ -450,7 +546,9 @@ class FabryPerotCavity(BaseField):
             )
         )
 
-        return {
+        geometry = {
+            "cache_key": cache_key,
+            "Ryz_ref": Ryz,
             "n_samples": Ryz.shape[0],
             "source_y": source_y,
             "source_z": source_z,
@@ -461,6 +559,8 @@ class FabryPerotCavity(BaseField):
             "mode_phase": phase,
             "atom_phase": phase,
         }
+        self._nufft_geometry_cache[cache_key] = geometry
+        return geometry
 
     def _as_rx_vector(self, Rx):
         if cp is not None and isinstance(Rx, cp.ndarray):
@@ -533,15 +633,7 @@ class FabryPerotCavity(BaseField):
             coefficients * geometry["mode_phase"][None, :],
             dtype=np.complex128,
         )
-        result = self._nufft2d()(
-            geometry["scaled_ky"],
-            geometry["scaled_kz"],
-            coefficients,
-            geometry["target_y"],
-            geometry["target_z"],
-            isign=+1,
-            **self._nufft_kwargs(),
-        )
+        result = self._execute_nufft_plan("sum_over_modes", geometry, coefficients)
         return result
 
     def _sum_over_atoms_kyz_batch(self, values, Ryz):
@@ -553,15 +645,7 @@ class FabryPerotCavity(BaseField):
 
         values = self._as_backend_contiguous(values, dtype=np.complex128)
 
-        result = self._nufft2d()(
-            geometry["source_y"],
-            geometry["source_z"],
-            values,
-            geometry["scaled_ky"],
-            geometry["scaled_kz"],
-            isign=+1,
-            **self._nufft_kwargs(),
-        )
+        result = self._execute_nufft_plan("sum_over_atoms", geometry, values)
         return geometry["atom_phase"][None, :] * result
 
     def _kyz_mode_data(self, block):

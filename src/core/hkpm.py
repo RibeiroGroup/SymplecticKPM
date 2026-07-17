@@ -808,12 +808,15 @@ class LanczosHKPM(BaseHKPM):
         indices = self.xp.asarray(projector.indices, dtype=int)
         if indices.ndim != 1:
             raise ValueError("projector indices must be one-dimensional")
+        
         num_indices = int(indices.shape[0])
         if num_indices == 0:
             raise ValueError("projector indices must not be empty")
         if num_indices % group_size != 0:
             raise ValueError("number of projector indices must be divisible by group_size")
+        
         grouped_indices = indices.reshape(num_indices // group_size, group_size)
+        
         num_groups = int(grouped_indices.shape[0])
 
         # parameters for function reconstructed
