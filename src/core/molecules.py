@@ -30,8 +30,14 @@ class EnsembleYzWCO6:
         Fixed x coordinate of the yz molecular plane.  If None, use Lx / 2.
     dipole_moment : float, optional
         Transition dipole magnitude in Debye.
+    frequency_disorder_std_cm : float, optional
+        Standard deviation of molecule-level frequency disorder in cm^-1.
+        Each molecule receives one normal-distributed frequency shift that is
+        shared by its three dipole-active oscillators.  The default 0.0 keeps
+        the bare species frequencies unchanged.
     random_seed : int, optional
-        Random seed used for dipole rotations and random positions.
+        Random seed used for random positions, dipole rotations, and frequency
+        disorder.
 
     Attributes
     ----------
@@ -57,6 +63,10 @@ class EnsembleYzWCO6:
         Scaled molecule-center coordinates with shape ``(N_molecule, 3)``.
     molecule_species : np.ndarray
         Species index for each molecule.
+    molecule_frequencies_cm : np.ndarray
+        Disordered molecule frequencies in cm^-1 with shape ``(N_molecule,)``.
+    frequency_offsets_cm : np.ndarray
+        Molecule-level frequency shifts in cm^-1 with shape ``(N_molecule,)``.
     frequencies : np.ndarray
         Oscillator frequencies in atomic units, repeated three times per
         molecule.
@@ -80,7 +90,8 @@ class EnsembleYzWCO6:
         compositions,
         x_coordinate=None,
         dipole_moment=1.0,
-        random_seed=None
+        frequency_disorder_std_cm=0.0,
+        random_seed=None,
     ):
         dimensions = np.asarray(dimensions, dtype=np.float64)
         if dimensions.shape != (3,):
@@ -116,11 +127,19 @@ class EnsembleYzWCO6:
         if self.dipole_moment_debye < 0:
             raise ValueError("dipole_moment cannot be negative")
 
+        self.frequency_disorder_std_cm = float(frequency_disorder_std_cm)
+        if self.frequency_disorder_std_cm < 0:
+            raise ValueError("frequency_disorder_std_cm cannot be negative")
+
         self.scaled_molecule_positions = self._generate_random_yz_positions()
         self.molecule_species = np.repeat(np.arange(2), compositions)
 
+        self.molecule_frequencies_cm = self._generate_molecule_frequencies_cm()
+        self.frequency_offsets_cm = (
+            self.molecule_frequencies_cm - self.frequencies_cm[self.molecule_species]
+        )
         self.frequencies = np.repeat(
-            CONST.convert_wavenumber(self.frequencies_cm[self.molecule_species]),
+            CONST.convert_wavenumber(self.molecule_frequencies_cm),
             3,
         )
         self.masses = np.repeat(
@@ -152,6 +171,24 @@ class EnsembleYzWCO6:
                 ),
             ]
         )
+
+    def _generate_molecule_frequencies_cm(self):
+        frequencies_cm = np.asarray(
+            self.frequencies_cm[self.molecule_species],
+            dtype=np.float64,
+        )
+        if self.frequency_disorder_std_cm == 0.0:
+            return frequencies_cm
+
+        offsets_cm = self.rng.normal(
+            loc=0.0,
+            scale=self.frequency_disorder_std_cm,
+            size=self.N_molecule,
+        )
+        frequencies_cm = frequencies_cm + offsets_cm
+        if np.any(frequencies_cm <= 0):
+            raise ValueError("frequency disorder produced non-positive frequencies")
+        return frequencies_cm
 
     def _scale_positions(self, positions):
         positions = np.asarray(positions, dtype=np.float64)

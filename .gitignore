@@ -1,4 +1,5 @@
 src/cluster_pkljar_wco6/*
+src/_cluster_pkljar_wco6/*
 datadump/*
 src/pickle_jar/*
 tests/pickle_jar/*

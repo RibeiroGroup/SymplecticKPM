@@ -79,6 +79,48 @@ def _n_photon(field):
     return len(_field_frequencies(field))
 
 
+def _phonon_frequencies(phonon):
+    if hasattr(phonon, "frequencies"):
+        return np.asarray(phonon.frequencies, dtype=np.float64)
+    if hasattr(phonon, "pinning") and hasattr(phonon, "masses"):
+        masses = np.asarray(phonon.masses, dtype=np.float64)
+        pinning = np.asarray(phonon.pinning, dtype=np.float64)
+        return np.sqrt(pinning / masses)
+    raise AttributeError(
+        "phonon must provide frequencies, or pinning and masses, "
+        "to compute coupling strength from rabi_splitting_cm"
+    )
+
+
+def _resolve_coupling_strength(phonon, coupling_strength, rabi_splitting_cm):
+    if coupling_strength is not None and rabi_splitting_cm is not None:
+        raise ValueError("provide either coupling_strength or rabi_splitting_cm, not both")
+    if rabi_splitting_cm is None:
+        if coupling_strength is None:
+            raise ValueError("coupling_strength or rabi_splitting_cm is required")
+        coupling = coupling_strength
+    else:
+        if not hasattr(phonon, "masses"):
+            raise AttributeError("phonon must provide masses to compute coupling strength")
+
+        coupling = CONST.compute_coupling_strength(
+            rabi_splitting_cm,
+            N=len(phonon),
+            masses=np.asarray(phonon.masses, dtype=np.float64),
+            frequencies_au=_phonon_frequencies(phonon),
+        )
+
+    coupling = np.asarray(coupling, dtype=np.float64)
+    if coupling.ndim == 0:
+        return float(coupling)
+    if coupling.shape != (len(phonon),):
+        raise ValueError(
+            "coupling_strength must be scalar or have shape "
+            f"({len(phonon)},), got {coupling.shape}"
+        )
+    return coupling
+
+
 def _physical_atom_data(phonon):
     R = np.asarray(phonon.atom_positions())
     u = np.asarray(phonon.u)
@@ -226,10 +268,21 @@ def get_interaction_matrices(
     return I_q_phi.astype(dtype, copy=False), I_q_pi.astype(dtype, copy=False)
 
 class BaseHessian(LinearOperator):
-    def __init__(self, phonon, field, coupling_strength, dtype=np.complex128):
+    def __init__(
+        self,
+        phonon,
+        field,
+        coupling_strength=None,
+        dtype=np.complex128,
+        rabi_splitting_cm=None,
+    ):
         self.phonon = phonon
         self.field = field
-        self.g = coupling_strength
+        self.g = _resolve_coupling_strength(
+            phonon,
+            coupling_strength=coupling_strength,
+            rabi_splitting_cm=rabi_splitting_cm,
+        )
         self.N_phonon = len(phonon)
         self.N_photon = _n_photon(field)
         self.N = self.N_phonon + self.N_photon
@@ -274,9 +327,11 @@ class BaseHessian(LinearOperator):
         return result
 
     def _phonon_to_photon(self, q_phonon):
+        # Map phonon coordinates into the field q/p coupling blocks.
         raise NotImplementedError
 
     def _photon_to_phonon(self, q_photon, p_photon):
+        # Apply the transpose coupling blocks back onto phonon coordinates.
         raise NotImplementedError
 
     def _matmat(self, X):
@@ -331,13 +386,26 @@ class HessianDenseCoupling(BaseHessian):
     Operator pseudo-Hessian with phonon/field blocks as operators and dense
     coupling blocks from core.interaction.Interaction.
     """
-    def __init__(self, phonon, field, coupling_strength, dtype=np.complex128):
-        super().__init__(phonon, field, coupling_strength, dtype=dtype)
+    def __init__(
+        self,
+        phonon,
+        field,
+        coupling_strength=None,
+        dtype=np.complex128,
+        rabi_splitting_cm=None,
+    ):
+        super().__init__(
+            phonon,
+            field,
+            coupling_strength=coupling_strength,
+            dtype=dtype,
+            rabi_splitting_cm=rabi_splitting_cm,
+        )
 
         self.I_q_phi, self.I_q_pi = get_interaction_matrices(
             matter=phonon,
             field=field,
-            coupling_strength=coupling_strength,
+            coupling_strength=self.g,
             exclude_edges=True,
             dtype=dtype,
         )
@@ -348,9 +416,11 @@ class HessianDenseCoupling(BaseHessian):
             raise ValueError("I_q_pi has an unexpected shape")
 
     def _phonon_to_photon(self, q_phonon):
+        # Dense interaction matrices store the q-phonon to q/p-photon blocks.
         return self.I_q_phi @ q_phonon, self.I_q_pi @ q_phonon
 
     def _photon_to_phonon(self, q_photon, p_photon):
+        # Use the transpose blocks so the off-diagonal coupling is symmetric.
         return self.I_q_phi.T @ q_photon + self.I_q_pi.T @ p_photon
 
 
@@ -374,8 +444,9 @@ class HessianNUFFTCouplingMixin:
         self,
         phonon,
         field,
-        coupling_strength,
+        coupling_strength=None,
         dtype=np.complex128,
+        rabi_splitting_cm=None,
     ):
         required = ("_coupling_sum", "_coupling_sum_transpose")
         missing = [name for name in required if not hasattr(field, name)]
@@ -399,7 +470,13 @@ class HessianNUFFTCouplingMixin:
 
         self.phonon = phonon
         self.field = field
-        self.g = coupling_strength
+        self.g = _resolve_coupling_strength(
+            phonon,
+            coupling_strength=coupling_strength,
+            rabi_splitting_cm=rabi_splitting_cm,
+        )
+        if not np.isscalar(self.g):
+            self.g = self.xp.asarray(self.g)
         self.N_phonon = len(phonon)
         self.N_photon = _n_photon(field)
         self.N = self.N_phonon + self.N_photon
@@ -530,7 +607,15 @@ class HessianNUFFTCouplingMixin:
         values, cache = self._call_field_helper(helper, vector, block, cache)
         return self._project(values, projection), cache
 
+    def _scale_phonon_rows(self, values):
+        if np.isscalar(self.g):
+            return self.g * values
+        return self.g[:, None] * values
+
     def _phonon_to_photon(self, q_phonon):
+        # The transpose field helper sums atom-side phonon amplitudes into
+        # photon phi/pi blocks; imag(phi) and real(pi) match the dense path.
+        q_phonon = self._scale_phonon_rows(q_phonon)
         phi, self._coupling_sum_transpose_cache["phi"] = self._call_projected_field_helper(
             self.field._coupling_sum_transpose,
             q_phonon,
@@ -546,9 +631,11 @@ class HessianNUFFTCouplingMixin:
             "real",
         )
 
-        return self.g * phi, self.g * pi
+        return phi, pi
 
     def _photon_to_phonon(self, q_photon, p_photon):
+        # The forward field helper applies photon phi/pi blocks to atoms, then
+        # adds both projections into the phonon coordinate block.
         phi, self._coupling_sum_cache["phi"] = self._call_projected_field_helper(
             self.field._coupling_sum,
             q_photon,
@@ -564,7 +651,7 @@ class HessianNUFFTCouplingMixin:
             "real",
         )
 
-        return self.g * (phi + pi)
+        return self._scale_phonon_rows(phi + pi)
 
     def _matmat(self, X):
         X = self.xp.asarray(X)
@@ -621,14 +708,16 @@ class HessianNUFFTCouplingCPU(HessianNUFFTCouplingMixin, LinearOperator):
         self,
         phonon,
         field,
-        coupling_strength,
+        coupling_strength=None,
         dtype=np.complex128,
+        rabi_splitting_cm=None,
     ):
         self._init_nufft_coupling(
             phonon=phonon,
             field=field,
             coupling_strength=coupling_strength,
             dtype=dtype,
+            rabi_splitting_cm=rabi_splitting_cm,
         )
         super().__init__(shape=(2 * self.N, 2 * self.N), dtype=dtype)
 
@@ -643,8 +732,9 @@ class HessianNUFFTCouplingGPU(
         self,
         phonon,
         field,
-        coupling_strength,
+        coupling_strength=None,
         dtype=np.complex128,
+        rabi_splitting_cm=None,
     ):
         if cp is None or CuPyLinearOperator is None:
             raise ImportError("cupy/cupyx is required for HessianNUFFTCouplingGPU")
@@ -657,6 +747,7 @@ class HessianNUFFTCouplingGPU(
             field=field,
             coupling_strength=coupling_strength,
             dtype=dtype,
+            rabi_splitting_cm=rabi_splitting_cm,
         )
         super().__init__(shape=(2 * self.N, 2 * self.N), dtype=dtype)
 
@@ -664,9 +755,10 @@ class HessianNUFFTCouplingGPU(
 def HessianNUFFTCoupling(
         phonon,
         field,
-        coupling_strength,
+        coupling_strength=None,
         dtype=np.complex128,
         backend="numpy",
+        rabi_splitting_cm=None,
         ):
     if backend == "numpy":
         return HessianNUFFTCouplingCPU(
@@ -674,6 +766,7 @@ def HessianNUFFTCoupling(
             field=field,
             coupling_strength=coupling_strength,
             dtype=dtype,
+            rabi_splitting_cm=rabi_splitting_cm,
         )
     if backend == "cupy":
         return HessianNUFFTCouplingGPU(
@@ -681,10 +774,17 @@ def HessianNUFFTCoupling(
             field=field,
             coupling_strength=coupling_strength,
             dtype=dtype,
+            rabi_splitting_cm=rabi_splitting_cm,
         )
     raise ValueError("backend must be either 'numpy' or 'cupy'")
 
-def generate_hessian_matrix(phonon, field, coupling_strength, dtype=np.float64):
+def generate_hessian_matrix(
+    phonon,
+    field,
+    coupling_strength=None,
+    dtype=np.float64,
+    rabi_splitting_cm=None,
+):
     """
     Build the dense pseudo-Hessian in [q_phonon, q_photon, p_phonon, p_photon]
     ordering. Padded endpoint atoms, when present, are excluded from the
@@ -693,6 +793,11 @@ def generate_hessian_matrix(phonon, field, coupling_strength, dtype=np.float64):
     N_phonon = len(phonon)
     N_photon = _n_photon(field)
     N = N_phonon + N_photon
+    g = _resolve_coupling_strength(
+        phonon,
+        coupling_strength=coupling_strength,
+        rabi_splitting_cm=rabi_splitting_cm,
+    )
 
     phonon_hessian = _as_hessian_matrix(phonon, "phonon", dtype)
     field_hessian = _as_hessian_matrix(field, "field", dtype)
@@ -705,7 +810,7 @@ def generate_hessian_matrix(phonon, field, coupling_strength, dtype=np.float64):
     I_q_phi, I_q_pi = get_interaction_matrices(
         matter=phonon,
         field=field,
-        coupling_strength=coupling_strength,
+        coupling_strength=g,
         exclude_edges=True,
         dtype=dtype,
     )

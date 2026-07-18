@@ -82,6 +82,15 @@ def parse_args():
         help="Transition dipole magnitude passed to EnsembleYzWCO6.",
     )
     parser.add_argument(
+        "--frequency-disorder-std-cm",
+        type=float,
+        default=0.0,
+        help=(
+            "Standard deviation in cm^-1 for molecule-level normal frequency "
+            "disorder. The default 0 keeps bare molecular frequencies."
+        ),
+    )
+    parser.add_argument(
         "--x-coordinate",
         type=float,
         default=None,
@@ -324,70 +333,38 @@ def _composition_from_kvectors(args):
     return (n_each, n_each)
 
 
-def _result_keys(args):
+def _result_key(args):
     layout = _field_layout(args)
-    use_notebook_grid_key = (
-        getattr(args, "N_yz", None) is not None
-        or getattr(args, "cavity_freq_cutoff", None) is not None
-    )
-    setup_key = (
+    frequency_disorder_std_cm = getattr(args, "frequency_disorder_std_cm", 0.0)
+    key = (
         "wco6",
+        args.method,
+        args.backend,
         _composition_tuple(args),
+        args.seed,
+        layout["N_yz"],
+        layout["n_kyz"],
+        layout["cavity_freq_cutoff"],
         args.field_freq,
         args.max_field_freq,
         args.coupling_strength_cm,
-        args.dipole_moment,
     )
-    if not np.isclose(_nufft_eps(args), DEFAULT_NUFFT_EPS):
-        setup_key = (*setup_key, _nufft_eps(args))
-    run_key = (
-        _n_kyz(args),
-        _field_dim(args),
-        args.field_axis,
-        args.kx_index,
-        args.ky_index,
-        args.kz_index,
-    )
-    if use_notebook_grid_key:
-        setup_key = (
-            "wco6",
-            _composition_tuple(args),
-            args.field_freq,
-            args.max_field_freq,
-            layout["cavity_freq_cutoff"],
-            args.coupling_strength_cm,
-            args.dipole_moment,
-        )
-        if not np.isclose(_nufft_eps(args), DEFAULT_NUFFT_EPS):
-            setup_key = (*setup_key, _nufft_eps(args))
-        run_key = (
-            layout["n_kyz"],
-            layout["n_kyz_initial"],
-            getattr(args, "N_yz", None),
-            _field_dim(args),
-            args.field_axis,
-            args.kx_index,
-            args.ky_index,
-            args.kz_index,
-        )
-    return setup_key, run_key, args.seed
+    if not np.isclose(frequency_disorder_std_cm, 0.0):
+        key = (*key, frequency_disorder_std_cm)
+    return key
+
+
+def _result_keys(args):
+    """Compatibility name for callers; returns the simplified flat key."""
+    return _result_key(args)
 
 
 def _result_dictionary(args, result):
-    setup_key, run_key, seed_key = _result_keys(args)
-    return {
-        setup_key: {
-            run_key: {seed_key: result}
-        }
-    }
+    return {_result_key(args): result}
 
 
 def _update_existing_result(exist_result, result_dict):
-    for setup_key, setup_result in result_dict.items():
-        exist_setup = exist_result.setdefault(setup_key, {})
-        for run_key, run_result in setup_result.items():
-            exist_run = exist_setup.setdefault(run_key, {})
-            exist_run.update(run_result)
+    exist_result.update(result_dict)
     return exist_result
 
 
@@ -430,12 +407,7 @@ def _result_exists(args):
     with output_path.open("rb") as handle:
         existing_result = pickle.load(handle)
 
-    setup_key, run_key, seed_key = _result_keys(args)
-    exists = (
-        setup_key in existing_result
-        and run_key in existing_result[setup_key]
-        and seed_key in existing_result[setup_key][run_key]
-    )
+    exists = _result_key(args) in existing_result
     return exists, output_path
 
 
@@ -462,6 +434,11 @@ def _process_molecule_parameters(args, Lx, Ly, Lz):
         "compositions": np.array(_composition_tuple(args), dtype=int),
         "x_coordinate": args.x_coordinate,
         "dipole_moment": args.dipole_moment,
+        "frequency_disorder_std_cm": getattr(
+            args,
+            "frequency_disorder_std_cm",
+            0.0,
+        ),
         "random_seed": args.seed,
     }
 
@@ -490,31 +467,26 @@ def _construct_system(args):
     if args.backend == "cupy":
         field_gpu = _construct_field(field_params, backend="cupy")
     matter = _construct_matter(molecule_params)
-    g = _coupling_strength(args, matter)
-    return matter, field, field_gpu, g
+    return matter, field, field_gpu
 
 
-def _construct_hessian(method, matter, field, g, backend="numpy"):
+def _construct_hessian(method, matter, field, rabi_splitting_cm, backend="numpy"):
     if method == "lanczos-dense":
         if backend != "numpy":
             raise ValueError("lanczos-dense is CPU-only; use --backend numpy")
-        return HessianDenseCoupling(phonon=matter, field=field, coupling_strength=g)
+        return HessianDenseCoupling(
+            phonon=matter,
+            field=field,
+            rabi_splitting_cm=rabi_splitting_cm,
+        )
     if method == "lanczos-fft":
         return HessianNUFFTCoupling(
             phonon=matter,
             field=field,
-            coupling_strength=g,
+            rabi_splitting_cm=rabi_splitting_cm,
             backend=backend,
         )
     raise ValueError(f"Unsupported HKPM method: {method}")
-
-
-def _coupling_strength(args, matter):
-    return CONST.calculate_rabi_splitting(
-        CONST.convert_wavenumber(args.coupling_strength_cm),
-        N=len(matter),
-        masses=matter.masses,
-    )
 
 
 def _as_numpy_hkpm_result(kpm_result):
@@ -578,6 +550,17 @@ def _hkpm_metadata(args, matter, field, H_operator, projector, J):
         "matter_N": len(matter),
         "matter_R_shape": _shape_of(getattr(matter, "R", None)),
         "dipole_moment": args.dipole_moment,
+        "frequency_disorder_std_cm": getattr(
+            args,
+            "frequency_disorder_std_cm",
+            0.0,
+        ),
+        "frequency_offsets_cm": np.asarray(
+            getattr(matter, "frequency_offsets_cm", [])
+        ),
+        "molecule_frequencies_cm": np.asarray(
+            getattr(matter, "molecule_frequencies_cm", [])
+        ),
         "kpm_moments": args.kpm_moments,
         "nvecs": args.nvecs,
         "sqrt_lanczos_process": args.sqrt_lanczos_process,
@@ -615,13 +598,24 @@ def _symplectic_metadata(args, matter, field):
         "matter_N": len(matter),
         "matter_R_shape": _shape_of(getattr(matter, "R", None)),
         "dipole_moment": args.dipole_moment,
+        "frequency_disorder_std_cm": getattr(
+            args,
+            "frequency_disorder_std_cm",
+            0.0,
+        ),
+        "frequency_offsets_cm": np.asarray(
+            getattr(matter, "frequency_offsets_cm", [])
+        ),
+        "molecule_frequencies_cm": np.asarray(
+            getattr(matter, "molecule_frequencies_cm", [])
+        ),
         "seed": args.seed,
         "coupling_strength_cm": args.coupling_strength_cm,
         "full_mode_content": getattr(args, "full_mode_content", False),
     }
 
 
-def _construct_hessian_operator(args, matter, field, g, field_gpu=None):
+def _construct_hessian_operator(args, matter, field, field_gpu=None):
     if args.backend == "cupy" and args.method != "lanczos-fft":
         raise ValueError("--backend cupy is only supported for --method lanczos-fft")
 
@@ -632,11 +626,17 @@ def _construct_hessian_operator(args, matter, field, g, field_gpu=None):
             args.method,
             matter,
             field_gpu,
-            g,
+            args.coupling_strength_cm,
             backend="cupy",
         )
 
-    return _construct_hessian(args.method, matter, field, g, backend="numpy")
+    return _construct_hessian(
+        args.method,
+        matter,
+        field,
+        args.coupling_strength_cm,
+        backend="numpy",
+    )
 
 
 def _solve_with_hkpm(args, field, matter, H_operator, projector, projector_names, field_gpu=None):
@@ -674,8 +674,12 @@ def _solve_with_hkpm(args, field, matter, H_operator, projector, projector_names
     return _as_numpy_hkpm_result(kpm_result)
 
 
-def _solve_with_symplectic(matter, field, g, full_mode_content=False):
-    H_operator = HessianDenseCoupling(phonon=matter, field=field, coupling_strength=g)
+def _solve_with_symplectic(matter, field, rabi_splitting_cm, full_mode_content=False):
+    H_operator = HessianDenseCoupling(
+        phonon=matter,
+        field=field,
+        rabi_splitting_cm=rabi_splitting_cm,
+    )
     H_dense = np.real_if_close(H_operator @ np.eye(H_operator.shape[0]))
     H_dense = np.asarray(H_dense, dtype=np.float64)
 
@@ -713,13 +717,13 @@ if __name__ == "__main__":
     if exists and args.force:
         print(f"Force rewriting existing {args.method} result in {output_path}")
 
-    matter, field, field_gpu, g = _construct_system(args)
+    matter, field, field_gpu = _construct_system(args)
 
     if args.method == "symplectic":
         result = _solve_with_symplectic(
             matter,
             field,
-            g,
+            args.coupling_strength_cm,
             full_mode_content=args.full_mode_content,
         )
         result["metadata"] = _symplectic_metadata(args, matter, field)
@@ -728,7 +732,6 @@ if __name__ == "__main__":
             args,
             matter=matter,
             field=field,
-            g=g,
             field_gpu=field_gpu,
         )
         projector = [

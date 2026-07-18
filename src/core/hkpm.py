@@ -743,7 +743,8 @@ class LanczosHKPM(BaseHKPM):
         M : int 
             Number of Chebyshev moment
         nvecs : int
-            Number of random probe vectors
+            Number of random probe vectors per independent probe set. The IPR
+            path uses two sets, so the total number of probes is ``2 * nvecs``.
         projector : IndicesProjectorCPU | IndicesProjectorGPU
             Projector containing the q-half indices used for the local DOS.
         seed : int
@@ -784,6 +785,10 @@ class LanczosHKPM(BaseHKPM):
         level, corresponding to a coarse projector ``Pi_group = sum_i Pi_i``.
         The IPR numerator then uses ``sum_group rho_group(omega)^2`` rather
         than the oscillator-level ``sum_i rho_i(omega)^2``.
+
+        The squared local DOS term is estimated with a cross product of two
+        independent stochastic estimates. This avoids the ``Var(rho_i)`` bias
+        from squaring one noisy estimate directly.
         """
         if not isinstance(M, int):
             raise TypeError("M must be an integer")
@@ -846,18 +851,26 @@ class LanczosHKPM(BaseHKPM):
             0.0,
         )
 
-        # Start to compute the moments. Start with generating random probes.
-        probes = generate_stochastic_probes(
+        # Start to compute the moments with two independent probe sets.  The
+        # cross product removes the positive bias in squared local DOS estimates.
+        probes_a = generate_stochastic_probes(
             hessian_shape=self.hessian_shape,
             nvecs=nvecs,
             seed=seed,
             dtype=self.dtype
             )
+        probes_b = generate_stochastic_probes(
+            hessian_shape=self.hessian_shape,
+            nvecs=nvecs,
+            seed=seed + 1,
+            dtype=self.dtype
+            )
 
         start = time.time()
 
-        transformed_probes = self._init_transform_probes(probes)
-        print("Finish transforming probe, take ", time.time() - start, " s")
+        transformed_probes_a = self._init_transform_probes(probes_a)
+        transformed_probes_b = self._init_transform_probes(probes_b)
+        print("Finish transforming probe sets, take ", time.time() - start, " s")
 
         init_time = time.time() - start
         start = time.time()
@@ -866,9 +879,12 @@ class LanczosHKPM(BaseHKPM):
         rho_sum = self.xp.zeros(grid_size, dtype=real_dtype)
         rho2_sum = self.xp.zeros(grid_size, dtype=real_dtype)
 
-        alpha_ref = self.xp.asarray(transformed_probes)
-        alpha_curr = None
-        alpha_prev = None
+        alpha_ref_a = self.xp.asarray(transformed_probes_a)
+        alpha_ref_b = self.xp.asarray(transformed_probes_b)
+        alpha_curr_a = None
+        alpha_prev_a = None
+        alpha_curr_b = None
+        alpha_prev_b = None
 
         # The IPR computation is performed in batch to avoid overflowing memory.
         # For group_size > 1, batch_width is the number of coarse-grained groups.
@@ -878,37 +894,51 @@ class LanczosHKPM(BaseHKPM):
             batch_width = int(batch_indices.shape[0])
             flat_batch_indices = batch_indices.reshape(batch_width * group_size)
 
-            moments = self.xp.zeros((M, batch_width), dtype=self.dtype)
+            moments_a = self.xp.zeros((M, batch_width), dtype=self.dtype)
+            moments_b = self.xp.zeros((M, batch_width), dtype=self.dtype)
 
             # from here is the regular recurrence to compute the moment of the Chebyshev
             # except the _ipr_local_moment is used. This method will produce the multiple
             # moments with same number as the specified indices. i-th moment is the moment
             # produce by running the process with projector on the sole i-th photon/phonon.
-            alpha_prev = alpha_ref
-            local_moments = self._ipr_local_moment(alpha_ref, alpha_prev, flat_batch_indices)
-            moments[0, :] = self.xp.sum(local_moments.reshape(batch_width, group_size), axis=1)
+            alpha_prev_a = alpha_ref_a
+            alpha_prev_b = alpha_ref_b
+            local_moments_a = self._ipr_local_moment(alpha_ref_a, alpha_prev_a, flat_batch_indices)
+            local_moments_b = self._ipr_local_moment(alpha_ref_b, alpha_prev_b, flat_batch_indices)
+            moments_a[0, :] = self.xp.sum(local_moments_a.reshape(batch_width, group_size), axis=1)
+            moments_b[0, :] = self.xp.sum(local_moments_b.reshape(batch_width, group_size), axis=1)
 
-            alpha_curr = None
+            alpha_curr_a = None
+            alpha_curr_b = None
             if M > 1:
-                alpha_curr = self._rstep(alpha_prev)
-                local_moments = self._ipr_local_moment(alpha_ref, alpha_curr, flat_batch_indices)
-                moments[1, :] = self.xp.sum(local_moments.reshape(batch_width, group_size), axis=1)
+                alpha_curr_a = self._rstep(alpha_prev_a)
+                alpha_curr_b = self._rstep(alpha_prev_b)
+                local_moments_a = self._ipr_local_moment(alpha_ref_a, alpha_curr_a, flat_batch_indices)
+                local_moments_b = self._ipr_local_moment(alpha_ref_b, alpha_curr_b, flat_batch_indices)
+                moments_a[1, :] = self.xp.sum(local_moments_a.reshape(batch_width, group_size), axis=1)
+                moments_b[1, :] = self.xp.sum(local_moments_b.reshape(batch_width, group_size), axis=1)
 
             for i in range(2, M):
-                alpha_next = 2 * self._rstep(alpha_curr) - alpha_prev
+                alpha_next_a = 2 * self._rstep(alpha_curr_a) - alpha_prev_a
+                alpha_next_b = 2 * self._rstep(alpha_curr_b) - alpha_prev_b
 
-                alpha_curr, alpha_prev = alpha_next, alpha_curr
+                alpha_curr_a, alpha_prev_a = alpha_next_a, alpha_curr_a
+                alpha_curr_b, alpha_prev_b = alpha_next_b, alpha_curr_b
 
-                local_moments = self._ipr_local_moment(alpha_ref, alpha_next, flat_batch_indices)
-                moments[i, :] = self.xp.sum(local_moments.reshape(batch_width, group_size), axis=1)
+                local_moments_a = self._ipr_local_moment(alpha_ref_a, alpha_next_a, flat_batch_indices)
+                local_moments_b = self._ipr_local_moment(alpha_ref_b, alpha_next_b, flat_batch_indices)
+                moments_a[i, :] = self.xp.sum(local_moments_a.reshape(batch_width, group_size), axis=1)
+                moments_b[i, :] = self.xp.sum(local_moments_b.reshape(batch_width, group_size), axis=1)
 
-            rho_batch = (moments.real.astype(real_dtype, copy=False).T @ weighted_T) / denom_w
-            rho_batch = rho_batch * rho_scale
+            rho_batch_a = (moments_a.real.astype(real_dtype, copy=False).T @ weighted_T) / denom_w
+            rho_batch_b = (moments_b.real.astype(real_dtype, copy=False).T @ weighted_T) / denom_w
+            rho_batch_a = rho_batch_a * rho_scale
+            rho_batch_b = rho_batch_b * rho_scale
 
-            rho_sum += self.xp.sum(rho_batch, axis=0)
-            rho2_sum += self.xp.sum(rho_batch * rho_batch, axis=0)
+            rho_sum += 0.5 * self.xp.sum(rho_batch_a + rho_batch_b, axis=0)
+            rho2_sum += self.xp.sum(rho_batch_a * rho_batch_b, axis=0)
 
-        self.alpha_curr, self.alpha_prev = alpha_curr, alpha_prev
+        self.alpha_curr, self.alpha_prev = alpha_curr_a, alpha_prev_a
 
         cheb_time = time.time() - start
         runtime = {'init' : init_time, 'cheb' : cheb_time}
@@ -923,6 +953,7 @@ class LanczosHKPM(BaseHKPM):
             "metadata" : {
                 "M" : M,
                 "nvecs" : nvecs,
+                "probe_sets" : 2,
                 "batch_size" : batch_size,
                 "grid_size" : grid_size,
                 "num_indices" : num_indices,

@@ -86,6 +86,15 @@ def parse_args():
         help="Transition dipole magnitude passed to EnsembleYzWCO6.",
     )
     parser.add_argument(
+        "--frequency-disorder-std-cm",
+        type=float,
+        default=0.0,
+        help=(
+            "Standard deviation in cm^-1 for molecule-level normal frequency "
+            "disorder. The default 0 keeps bare molecular frequencies."
+        ),
+    )
+    parser.add_argument(
         "--x-coordinate",
         type=float,
         default=None,
@@ -227,17 +236,17 @@ def parse_args():
     return parser.parse_args()
 
 
+def _result_key(args):
+    return RUN._result_key(args)
+
+
 def _result_keys(args):
-    return RUN._result_keys(args)
+    """Compatibility name for callers; returns the simplified flat key."""
+    return _result_key(args)
 
 
 def _result_dictionary(args, result):
-    setup_key, run_key, seed_key = _result_keys(args)
-    return {
-        setup_key: {
-            run_key: {seed_key: result}
-        }
-    }
+    return {_result_key(args): result}
 
 
 def _output_path(args):
@@ -279,12 +288,7 @@ def _result_exists(args):
     with output_path.open("rb") as handle:
         existing_result = pickle.load(handle)
 
-    setup_key, run_key, seed_key = _result_keys(args)
-    exists = (
-        setup_key in existing_result
-        and run_key in existing_result[setup_key]
-        and seed_key in existing_result[setup_key][run_key]
-    )
+    exists = _result_key(args) in existing_result
     return exists, output_path
 
 
@@ -344,12 +348,12 @@ def _as_numpy_ipr_result(ipr_result):
     }
 
 
-def _solve_symplectic_ipr(args, matter, field, g):
+def _solve_symplectic_ipr(args, matter, field):
     start = time.time()
     result = RUN._solve_with_symplectic(
         matter,
         field,
-        g,
+        args.coupling_strength_cm,
         full_mode_content=True,
     )
 
@@ -393,6 +397,17 @@ def _solve_symplectic_ipr(args, matter, field, g):
             "backend": args.backend,
             "symplectic_threshold": args.symplectic_threshold,
             "coupling_strength_cm": args.coupling_strength_cm,
+            "frequency_disorder_std_cm": getattr(
+                args,
+                "frequency_disorder_std_cm",
+                0.0,
+            ),
+            "frequency_offsets_cm": np.asarray(
+                getattr(matter, "frequency_offsets_cm", [])
+            ),
+            "molecule_frequencies_cm": np.asarray(
+                getattr(matter, "molecule_frequencies_cm", [])
+            ),
             "matter_N": len(matter),
             "matter_R_shape": RUN._shape_of(getattr(matter, "R", None)),
             "composition": RUN._composition_tuple(args),
@@ -426,12 +441,11 @@ def _ipr_moment_count(args):
     return args.max_moment if args.max_moment is not None else args.kpm_moments
 
 
-def _solve_hkpm_ipr(args, matter, field, field_gpu, g):
+def _solve_hkpm_ipr(args, matter, field, field_gpu):
     H_operator = RUN._construct_hessian_operator(
         args,
         matter=matter,
         field=field,
-        g=g,
         field_gpu=field_gpu,
     )
     projector, projector_names, coarse_grain = _matter_projector(args, H_operator)
@@ -483,6 +497,7 @@ def _solve_hkpm_ipr(args, matter, field, field_gpu, g):
             "max_moment": args.max_moment,
             "effective_moments": _ipr_moment_count(args),
             "ipr_threshold": args.ipr_threshold,
+            "probe_sets": ipr_result.get("metadata", {}).get("probe_sets"),
         },
     }
     ipr_result["metadata"] = {
@@ -525,12 +540,12 @@ if __name__ == "__main__":
     if exists and args.force:
         print(f"Force rewriting existing {args.method} IPR result in {output_path}")
 
-    matter, field, field_gpu, g = _construct_system(args)
+    matter, field, field_gpu = _construct_system(args)
 
     if args.method == "symplectic":
-        result = _solve_symplectic_ipr(args, matter, field, g)
+        result = _solve_symplectic_ipr(args, matter, field)
     else:
-        result = _solve_hkpm_ipr(args, matter, field, field_gpu, g)
+        result = _solve_hkpm_ipr(args, matter, field, field_gpu)
 
     result_dict = _result_dictionary(args, result)
     output_path = _write_result(args, result_dict)

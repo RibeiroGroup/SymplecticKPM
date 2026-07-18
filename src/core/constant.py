@@ -37,11 +37,16 @@ def calculate_cavity_Lx(maximum_freq, base_freq, max_nx):
 def convert_freq_to_spring_const(freq_au, mass = 1):
     return mass * freq_au**2
 
-def calculate_rabi_splitting(coupling_strength_au, N, masses):
+def compute_coupling_strength(rabi_splitting_cm, N, masses, frequencies_au):
 
-    coupling_strength = float(coupling_strength_au)
-    mean_mass = float(np.mean(np.asarray(masses, dtype=np.float64)))
-    omega_r = float(coupling_strength * np.sqrt(mean_mass) / np.sqrt(N))
+    coupling_strength = float(convert_wavenumber(rabi_splitting_cm))
+
+    for array in [masses, frequencies_au]:
+        assert isinstance(array, float) or \
+            (isinstance(array, np.ndarray) and len(array) == N)
+
+    omega_r = coupling_strength * np.sqrt(masses) / np.sqrt(N)
+    #omega_r *= np.sqrt(frequencies_au) 
 
     return omega_r
 
