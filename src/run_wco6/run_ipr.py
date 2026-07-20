@@ -12,6 +12,7 @@ DEFAULT_OUTPUT_DIR = REPO_ROOT.parent / "datadump"
 import numpy as np
 
 import core.constant as CONST
+import core.hkpm as HKPM
 from core.projector import IndicesProjector
 
 
@@ -320,6 +321,45 @@ def _group_site_weights(weights, group_size):
     return np.sum(weights.reshape(grouped_shape), axis=-1)
 
 
+def _symplectic_pdos_ipr(args, omega, site_weights):
+    num_moments = _ipr_moment_count(args)
+    grid_size = args.grid_size
+    rho_site = np.zeros((site_weights.shape[1], grid_size), dtype=np.float64)
+    energy = None
+
+    for site_index in range(site_weights.shape[1]):
+        pdos = HKPM.construct_approximator(
+            HKPM.DeltaKernel(
+                omega,
+                site_weights[:, site_index],
+                num_moments=num_moments,
+            ),
+            grid_size=grid_size,
+        )
+        if energy is None:
+            energy = pdos["E"]
+        rho_site[site_index, :] = np.real(pdos["rho_A"])
+
+    rho_sum = np.sum(rho_site, axis=0)
+    rho_square_sum = np.sum(rho_site**2, axis=0)
+    ipr = np.divide(
+        rho_sum**2,
+        rho_square_sum,
+        out=np.zeros_like(rho_sum, dtype=np.float64),
+        where=rho_square_sum > 0.0,
+    )
+    ipr = np.where(rho_sum < args.ipr_threshold, 0.0, ipr)
+
+    return {
+        "E": energy,
+        "E_cm": CONST.to_cm(energy),
+        "ipr": ipr,
+        "rho_site": rho_site,
+        "rho_site_sum": rho_sum,
+        "rho_site_square_sum": rho_square_sum,
+    }
+
+
 def _as_numpy_array(values):
     try:
         import cupy as cp
@@ -365,13 +405,24 @@ def _solve_symplectic_ipr(args, matter, field):
         args.ipr_group_size,
     )
     matter_weight = np.sum(grouped_matter_content, axis=1)
-    ipr = _inverse_participation_ratio(grouped_matter_content)
-    ipr = np.where(matter_weight < args.symplectic_threshold, 0.0, ipr)
+    mode_ipr = _inverse_participation_ratio(grouped_matter_content)
+    mode_ipr = np.where(matter_weight < args.symplectic_threshold, 0.0, mode_ipr)
+    pdos_ipr = _symplectic_pdos_ipr(
+        args,
+        result["omega"],
+        grouped_matter_content,
+    )
 
     return {
+        "E": pdos_ipr["E"],
+        "E_cm": pdos_ipr["E_cm"],
+        "ipr": pdos_ipr["ipr"],
+        "rho_site": pdos_ipr["rho_site"],
+        "rho_site_sum": pdos_ipr["rho_site_sum"],
+        "rho_site_square_sum": pdos_ipr["rho_site_square_sum"],
         "omega": result["omega"],
         "omega_cm": CONST.to_cm(result["omega"]),
-        "ipr": ipr,
+        "mode_ipr": mode_ipr,
         "matter_weight": matter_weight,
         "vibrational_weight": matter_weight,
         "photon_weight": photon_weight,
@@ -413,7 +464,12 @@ def _solve_symplectic_ipr(args, matter, field):
             "composition": RUN._composition_tuple(args),
             "ipr_group_size": args.ipr_group_size,
             "num_ipr_groups": grouped_matter_content.shape[1],
-            "dos_representation": "discrete_delta",
+            "grid_size": args.grid_size,
+            "max_moment": args.max_moment,
+            "effective_moments": _ipr_moment_count(args),
+            "ipr_threshold": args.ipr_threshold,
+            "dos_representation": "delta_kernel_grid",
+            "mode_dos_representation": "discrete_delta",
         },
     }
 

@@ -221,31 +221,21 @@ def _coupling_atom_rx_ryz_data(phonon):
 
 
 def get_interaction_matrices(
-        matter, 
+        matter,
         field,
         coupling_strength : float,
-        exclude_edges = True,
         dtype = np.complex128,
         ):
 
     g = coupling_strength
 
-    if exclude_edges:
-        if hasattr(matter, "scaled_atom_positions"):
-            R = np.asarray(matter.scaled_atom_positions())
-            u = np.asarray(matter.u)
-            eval_scaled = True
-        else:
-            R, u = _physical_atom_data(matter)
-            eval_scaled = False
-    else:
+    if hasattr(matter, "scaled_atom_positions"):
+        R = np.asarray(matter.scaled_atom_positions())
         u = np.asarray(matter.u)
-        if hasattr(matter, "scaled_atom_positions"):
-            R = np.asarray(matter.scaled_atom_positions())
-            eval_scaled = True
-        else:
-            R = np.asarray(matter.atom_positions())
-            eval_scaled = False
+        eval_scaled = True
+    else:
+        R, u = _physical_atom_data(matter)
+        eval_scaled = False
 
     if eval_scaled:
         try:
@@ -266,6 +256,7 @@ def get_interaction_matrices(
     I_q_pi = np.real(q_f) * g
 
     return I_q_phi.astype(dtype, copy=False), I_q_pi.astype(dtype, copy=False)
+
 
 class BaseHessian(LinearOperator):
     def __init__(
@@ -320,6 +311,10 @@ class BaseHessian(LinearOperator):
         field_result = self._field_hessian.matmat(np.vstack([q_photon, p_photon]))
 
         result[: self.N_phonon, :] = phonon_result[: self.N_phonon, :]
+        if np.isscalar(self.g):
+            result[: self.N_phonon, :] += (self.g ** 2) * q_phonon
+        else:
+            result[: self.N_phonon, :] += (self.g[:, None] ** 2) * q_phonon
         result[self.N : self.N + self.N_phonon, :] = phonon_result[self.N_phonon :, :]
         result[self.N_phonon : self.N, :] = field_result[: self.N_photon, :]
         result[self.N + self.N_phonon :, :] = field_result[self.N_photon :, :]
@@ -406,7 +401,6 @@ class HessianDenseCoupling(BaseHessian):
             matter=phonon,
             field=field,
             coupling_strength=self.g,
-            exclude_edges=True,
             dtype=dtype,
         )
 
@@ -525,6 +519,10 @@ class HessianNUFFTCouplingMixin:
         )
 
         result[: self.N_phonon, :] = phonon_result[: self.N_phonon, :]
+        if np.isscalar(self.g):
+            result[: self.N_phonon, :] += (self.g ** 2) * q_phonon
+        else:
+            result[: self.N_phonon, :] += (self.g[:, None] ** 2) * q_phonon
         result[self.N : self.N + self.N_phonon, :] = phonon_result[self.N_phonon :, :]
         result[self.N_phonon : self.N, :] = field_result[: self.N_photon, :]
         result[self.N + self.N_phonon :, :] = field_result[self.N_photon :, :]
@@ -787,8 +785,7 @@ def generate_hessian_matrix(
 ):
     """
     Build the dense pseudo-Hessian in [q_phonon, q_photon, p_phonon, p_photon]
-    ordering. Padded endpoint atoms, when present, are excluded from the
-    physical coupling blocks.
+    ordering.
     """
     N_phonon = len(phonon)
     N_photon = _n_photon(field)
@@ -811,7 +808,6 @@ def generate_hessian_matrix(
         matter=phonon,
         field=field,
         coupling_strength=g,
-        exclude_edges=True,
         dtype=dtype,
     )
 
@@ -826,9 +822,15 @@ def generate_hessian_matrix(
     p_phonon = slice(N, N + N_phonon)
     p_photon = slice(N + N_phonon, 2 * N)
 
+    dse_diagonal = np.full(N_phonon, g ** 2) if np.isscalar(g) else g ** 2
+
     hessian[q_phonon, q_phonon] = phonon_hessian[:N_phonon, :N_phonon]
+    hessian[q_phonon, q_phonon] += np.diag(dse_diagonal)
+
     hessian[p_phonon, p_phonon] = phonon_hessian[N_phonon:, N_phonon:]
+
     hessian[q_photon, q_photon] = field_hessian[:N_photon, :N_photon]
+
     hessian[p_photon, p_photon] = field_hessian[N_photon:, N_photon:]
 
     hessian[q_phonon, q_photon] = I_q_phi.T
