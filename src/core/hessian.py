@@ -226,14 +226,39 @@ def get_interaction_matrices(
         coupling_strength : float,
         dtype = np.complex128,
         ):
+    """
+    Generate matrices block that that describe the light-matter coupling
+    in the Hessian matrix.
+    
+    Parameters:
+    -----------
+    matter : EnsembleYzWCO6 or BasePhonon
+        Instances of object that represent molecular ensemble or Dyson phonon chain
+    field : BaseField
+        Instances of any field
+    coupling_strength : float
+        Coupling strength in internal atomic unit
+    dtype : 
+        data type. Default np.complex 128
+
+    Returns:
+    --------
+    I_q_phi : np.ndarray
+        The Hessian blocks for the coupling terms q * phi
+    I_q_pi : np.ndarray
+        The Hessian blocks for the coupling terms q * pi
+    """
 
     g = coupling_strength
 
+    # get the atoms/molecules' postions and dipole orientation
     if hasattr(matter, "scaled_atom_positions"):
+        # NUFFT-scaled position
         R = np.asarray(matter.scaled_atom_positions())
         u = np.asarray(matter.u)
         eval_scaled = True
     else:
+        # get physical, non-scaled position
         R, u = _physical_atom_data(matter)
         eval_scaled = False
 
@@ -245,12 +270,16 @@ def get_interaction_matrices(
             fTE, fTM = field.eval_mode_function(R)
     else:
         fTE, fTM = field.eval_mode_function(R)
+
+    # evaluate the dot product between the mode profile (TE, TM) and the 
+    # dipole orientation
     q_fTE = np.einsum('kni,ni->kn', fTE, u)
     q_fTM = np.einsum('kni,ni->kn', fTM, u)
     q_f = np.vstack([q_fTE, q_fTM])
 
     wk = np.tile(field.k * CONST.c, 2)[:,None]
 
+    # generate 
     I_q_phi = np.imag(q_f) * wk * g
 
     I_q_pi = np.real(q_f) * g
@@ -786,10 +815,52 @@ def generate_hessian_matrix(
     """
     Build the dense pseudo-Hessian in [q_phonon, q_photon, p_phonon, p_photon]
     ordering.
+
+    Parameters:
+    -----------
+    phonon : object
+        Matter/phonon system with ``len(phonon) == N_phonon`` and a
+        ``get_hessian(form="matrix")`` method returning a
+        ``(2 * N_phonon, 2 * N_phonon)`` matrix. The object must also provide
+        dipole directions ``u`` and either ``scaled_atom_positions()`` or
+        ``atom_positions()`` for the light-matter coupling.
+    field : object
+        Cavity/field system with ``N_photon`` or mode frequencies inferable
+        from ``omega`` or ``k``. The field must provide mode functions through
+        ``eval_mode_function`` and optionally ``get_hessian(form="matrix")``;
+        otherwise a diagonal free-field Hessian is constructed.
+    coupling_strength : float or ndarray, optional
+        Coupling strength ``g`` in internal atomic units. A scalar applies the
+        same coupling to every phonon site. An array must have shape
+        ``(N_phonon,)`` and gives site-resolved coupling strengths.
+    dtype : data-type, optional
+        Output matrix dtype. Defaults to ``np.float64``.
+    rabi_splitting_cm : float, optional
+        Alternative way to compute ``g`` from a Rabi splitting. Provide either
+        ``coupling_strength`` or ``rabi_splitting_cm``, not both.
+
+    Returns:
+    --------
+    hessian : ndarray
+        Dense matrix with shape ``(2 * (N_phonon + N_photon),
+        2 * (N_phonon + N_photon))``.
+
+    Notes:
+    ------
+    The off-diagonal light-matter blocks are
+    ``q_phonon <-> q_photon = I_q_phi`` and
+    ``q_phonon <-> p_photon = I_q_pi``, where ``I_q_phi`` contains the
+    imaginary mode-function projection multiplied by ``omega_k * g`` and
+    ``I_q_pi`` contains the real mode-function projection multiplied by ``g``.
+
+    The dipole self-energy is added to the phonon coordinate block as
+    ``H[q_phonon, q_phonon] += diag(g_i**2)``. For scalar coupling this is
+    ``g**2`` times the identity on the phonon coordinate block.
     """
     N_phonon = len(phonon)
     N_photon = _n_photon(field)
     N = N_phonon + N_photon
+
     g = _resolve_coupling_strength(
         phonon,
         coupling_strength=coupling_strength,
