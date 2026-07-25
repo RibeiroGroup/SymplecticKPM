@@ -81,6 +81,8 @@ class EnsembleYzWCO6:
     """
 
     species = ("WCO6", "W13CO6")
+
+    # frequency and mass of the corresponding molecular species
     frequencies_cm = np.array([1980.0, 1938.0])
     reduced_masses_amu = np.array([6.86, 7.17])
 
@@ -132,20 +134,30 @@ class EnsembleYzWCO6:
             raise ValueError("frequency_disorder_std_cm cannot be negative")
 
         self.scaled_molecule_positions = self._generate_random_yz_positions()
+
+        # index 0 for  W(CO)6  and index 1 for W(*CO)6
+        # [0 ... 0 1 ... 1] based on compositions input
         self.molecule_species = np.repeat(np.arange(2), compositions)
 
+        # get molecular frequencies array (with disorder added if need)
         self.molecule_frequencies_cm = self._generate_molecule_frequencies_cm()
+        # get molecular disorder 
         self.frequency_offsets_cm = (
             self.molecule_frequencies_cm - self.frequencies_cm[self.molecule_species]
         )
+
+        # repeat [w1 w2 w3 ...] -> [w1 w1 w1 w2 w2 w2 w3 w3 w3 ...]
+        # since each molecules will have 3 dipoles
         self.frequencies = np.repeat(
             CONST.convert_wavenumber(self.molecule_frequencies_cm),
             3,
         )
+        # similar for the mass
         self.masses = np.repeat(
             CONST.convert_mass(self.reduced_masses_amu[self.molecule_species]),
             3,
         )
+        # get the pre-factor of position in the HO Hamiltonian m * w^2
         self.pinning = self.masses * self.frequencies**2
 
         self._scaled_R = np.repeat(self.scaled_molecule_positions, 3, axis=0)
@@ -173,6 +185,10 @@ class EnsembleYzWCO6:
         )
 
     def _generate_molecule_frequencies_cm(self):
+        # self.molecules_species = [0 ... 0 1 ... 1]
+        # No. of 0 == No. of W(CO)6, etc.
+        # get array [w1 ... w1 w2 ... w2]
+        # w1 = vib. freq. of W(CO)6, w2 = of W(*CO)6
         frequencies_cm = np.asarray(
             self.frequencies_cm[self.molecule_species],
             dtype=np.float64,
@@ -180,6 +196,8 @@ class EnsembleYzWCO6:
         if self.frequency_disorder_std_cm == 0.0:
             return frequencies_cm
 
+        # sample the standard deviation of the frequency 
+        # acoording to the input frequency STD
         offsets_cm = self.rng.normal(
             loc=0.0,
             scale=self.frequency_disorder_std_cm,
