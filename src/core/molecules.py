@@ -119,8 +119,16 @@ class EnsembleYzWCO6:
         x_coordinate = float(x_coordinate)
         if x_coordinate < 0 or x_coordinate > self.Lx:
             raise ValueError("x_coordinate must lie inside the simulation box")
+
+        # Center the simulation box at the origin and convert each coordinate
+        # to a dimensionless phase in approximately [-pi, pi].  The small
+        # padding keeps a coordinate on the upper box boundary below +pi.
         self._position_ref = 0.5 * self.dimensions
+
+        # position scaling factor position_scale = 2π / (L * (1 + 1e-12))
         self._position_scale = 2.0 * np.pi / (self.dimensions * (1.0 + 1e-12))
+
+        # scaling x position 
         self._scaled_x_coordinate = self._scale_positions(
             np.array([[x_coordinate, 0.0, 0.0]], dtype=np.float64)
         )[0, 0]
@@ -209,6 +217,9 @@ class EnsembleYzWCO6:
         return frequencies_cm
 
     def _scale_positions(self, positions):
+        """
+        Scale the position to [-pi, pi] by mapping x -> 2 * pi * (x - L/2) / L
+        """ 
         positions = np.asarray(positions, dtype=np.float64)
         return (positions - self._position_ref[None, :]) * self._position_scale[None, :]
 
