@@ -13,7 +13,7 @@ import numpy as np
 
 import core.constant as CONST
 
-from core.cavity import FabryPerotCavity
+from core.field2D import FabryPerotCavity
 from core.hessian import HessianDenseCoupling, HessianNUFFTCoupling
 from core.hkpm import LanczosHKPM
 from core.molecules import EnsembleYzWCO6

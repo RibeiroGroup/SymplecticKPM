@@ -8,7 +8,7 @@ The matter object is expected to provide:
     + `Lx`, `Ly`, `Lz`: simulation box dimensions
 
 The field object is expected to provide the OpticalCavity interface used in
-`core/electromagnetic.py`.
+`core/field1D.py`.
 """
 
 import os
@@ -307,4 +307,3 @@ class PolaritonHessianNUFFT(BasePolaritonHessian):
 
         vecdot_tm = term_cos - 1j * term_sin
         return (self.g * np.imag(vecdot_te + vecdot_tm)).T
-

@@ -25,7 +25,7 @@ class PhononPolaritonHessianOperator:
         """
         Args:
             + phonon (core.phonon.Phonon).
-            + field (core.electromagnetic.OpticalCavity)
+            + field (core.field1D.OpticalCavity)
             + Omega_R (float): the coupling strength
         """
 

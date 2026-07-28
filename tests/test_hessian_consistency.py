@@ -10,7 +10,7 @@ SRC_ROOT = REPO_ROOT / "src"
 sys.path.insert(0, str(SRC_ROOT))
 
 import core.constant as CONST
-from core.cavity import FabryPerotCavity
+from core.field2D import FabryPerotCavity
 from core.hessian import (
     HessianDenseCoupling,
     HessianNUFFTCoupling,

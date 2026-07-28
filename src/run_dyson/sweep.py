@@ -13,7 +13,7 @@ import core.constant as CONST
 import core.utils as utils
 
 from core.phonon import LinearPhononChain
-from core.electromagnetic import WaveGuide, FabryPerotCavity
+from core.field1D import WaveGuide, FabryPerotCavity
 from core.hessian import HessianNUFFTCoupling, HessianDenseCoupling
 from core.hkpm import LanczosHKPM
 
