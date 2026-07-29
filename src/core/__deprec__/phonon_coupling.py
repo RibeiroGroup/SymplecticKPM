@@ -24,7 +24,7 @@ class PhononPolaritonHessianOperator:
     def __init__(self, phonon, field, Omega_R, nthreads):
         """
         Args:
-            + phonon (core.phonon.Phonon).
+            + phonon (core.linear_phonon.Phonon).
             + field (core.field1D.OpticalCavity)
             + Omega_R (float): the coupling strength
         """

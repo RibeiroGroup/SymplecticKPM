@@ -13,7 +13,7 @@ import numpy as np
 import core.constant as CONST
 
 from core.hkpm import LanczosHKPM
-from core.phonon import BundleLinearPhononChain2D
+from core.linear_phonon import BundleLinearPhononChain2D
 from core.projector import UnityProjector
 from core.symplectic import full_williamson, symplecticJ
 

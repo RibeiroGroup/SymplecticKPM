@@ -12,7 +12,7 @@ import numpy as np
 import core.constant as CONST
 import core.utils as utils
 
-from core.phonon import LinearPhononChain
+from core.linear_phonon import LinearPhononChain
 from core.field1D import WaveGuide, FabryPerotCavity
 from core.hessian import HessianNUFFTCoupling, HessianDenseCoupling
 from core.hkpm import LanczosHKPM

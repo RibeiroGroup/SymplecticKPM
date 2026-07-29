@@ -61,10 +61,12 @@ class BaseField:
         nufft_nthreads=None,
         backend="numpy",
     ):
+        #
         self.nufft_eps = nufft_eps
         self.nufft_nthreads = self._resolve_nthreads(nufft_nthreads)
         self.backend = self._normalize_backend(backend)
         self.xp = np if self.backend == "numpy" else cp
+
         if self.backend == "numpy" and self.nufft_nthreads is None:
             self.nufft_nthreads = 1
 
@@ -78,6 +80,7 @@ class BaseField:
         if kyz.ndim != 2 or kyz.shape[1] != 2:
             raise ValueError("kyz must have shape (n_modes, 2)")
 
+        #
         self._kx_wavevector_scale = self._wavevector_scale(self.Lx)
         self._kyz_wavevector_scale = np.array(
             [self._wavevector_scale(self.Ly), self._wavevector_scale(self.Lz)],
@@ -482,6 +485,21 @@ class BaseField:
         return result
     @staticmethod
     def _wavevector_scale(length):
+        """
+        Return the fundamental periodic wavevector scale for a field dimension.
+
+        Parameters
+        ----------
+        length : float
+            Field dimension associated with the wavevector component: ``Lx``
+            for ``kx``, ``Ly`` for ``ky``, or ``Lz`` for ``kz``.
+
+        Returns
+        -------
+        float
+            Wavevector scale ``2 * pi / length``. The small padding factor
+            keeps scaled coordinates just inside numerical transform bounds.
+        """
         return 2.0 * np.pi / (length * (1.0 + 1e-12))
 
     def _scale_kx(self, kx):
