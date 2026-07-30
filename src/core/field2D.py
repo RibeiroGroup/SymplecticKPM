@@ -80,16 +80,24 @@ class BaseField:
         if kyz.ndim != 2 or kyz.shape[1] != 2:
             raise ValueError("kyz must have shape (n_modes, 2)")
 
-        #
+        # Physical wavevector units, 2*pi/L, used to nondimensionalize each
+        # component. Denote dk
+        # For example, dkx = 2 \pi / Lx
+        # It is used in _scale_kx method
         self._kx_wavevector_scale = self._wavevector_scale(self.Lx)
         self._kyz_wavevector_scale = np.array(
             [self._wavevector_scale(self.Ly), self._wavevector_scale(self.Lz)],
             dtype=np.float64,
+
         )
+        # The ``_scaled_*`` arrays are the input wavevectors divided
+        # by these units; they contain dimensionless mode coordinates.
+        # For example, scaled_kx = kx / dkx, for kx is PHYSICAL wavevector
         self._scaled_kx = self._scale_kx(kx)
         self._scaled_kyz = self._scale_kyz(kyz)
 
         k_vectors = self._assemble_kvectors(kx, kyz)
+        #
         self.k = np.sqrt(np.einsum("ki,ki->k", k_vectors, k_vectors))
         self.kc = np.sqrt(k_vectors[:, 0] ** 2 + k_vectors[:, 1] ** 2)
         self.kappa = np.sqrt(k_vectors[:, 1] ** 2 + k_vectors[:, 2] ** 2)
@@ -159,7 +167,38 @@ class BaseField:
         raise NotImplementedError
 
     def get_hessian(self, form, dtype=np.complex64, backend=None):
-        """Generate a matrix or linear operator for the bare field Hessian."""
+        """Construct the bare electromagnetic-field Hessian.
+
+        The TE and TM polarizations have the same mode frequencies, so
+        ``self.omega`` is repeated once for each polarization. In canonical
+        field coordinates ``(q, p)``, the resulting Hessian is diagonal with
+        blocks ``diag(omega**2, 1)``.
+
+        Parameters
+        ----------
+        form : {"matrix", "operator"}
+            Return a dense diagonal matrix or a matrix-free linear operator.
+        dtype : numpy.dtype, optional
+            Numerical data type of the returned Hessian. The default is
+            ``numpy.complex64``.
+        backend : {"numpy", "cupy"} or None, optional
+            Backend used for the operator form. If ``None``, use the field's
+            configured backend. The dense matrix form is always a NumPy array.
+
+        Returns
+        -------
+        numpy.ndarray or scipy.sparse.linalg.LinearOperator
+            Bare-field Hessian with shape
+            ``(2 * N_photon, 2 * N_photon)``. A CuPy-backed linear operator is
+            returned when ``form="operator"`` and ``backend="cupy"``.
+
+        Raises
+        ------
+        ValueError
+            If ``form`` or ``backend`` is unsupported.
+        ImportError
+            If the CuPy operator is requested but CuPy/CuPyX is unavailable.
+        """
         backend = self.backend if backend is None else self._normalize_backend(backend)
         frequencies = np.tile(self.omega, 2)
         if form == "matrix":
@@ -272,14 +311,32 @@ class BaseField:
         return plan.execute(values)
 
     def _backend_static_arrays(self):
-        """
-        Return the separable field-mode arrays copied to the active backend.
+        """Return cached field-mode arrays resident on the active backend 
+        (e.g. GPU if requested).
+
+        The scaled wavevectors and mode prefactors do not change between
+        coupling or Hessian operations. On the first call, this method converts
+        them to arrays belonging to ``self.xp`` and caches the result. For the
+        CuPy backend, this creates one GPU-resident copy of the original NumPy
+        data and avoids repeated CPU-to-GPU transfers. For the NumPy backend,
+        ``numpy.asarray`` may reuse compatible input arrays without copying.
+
+        Returns
+        -------
+        dict
+            Backend arrays named ``scaled_kx``, ``scaled_kyz``, and
+            ``mode_prefactor``. The prefactor has shape ``(n_kx, n_kyz)`` for
+            broadcasting over the separable mode grid.
         """
         if self._backend_static_cache is None:
+
             n_kx = len(self._scaled_kx)
             n_kyz = len(self._scaled_kyz)
+            # scaled \tilde{kx} = kx / dkx (for NUFFT)
             scaled_kx = self._as_backend_array(self._scaled_kx)
+            # similarly
             scaled_kyz = self._as_backend_array(self._scaled_kyz)
+
             self._backend_static_cache = {
                 "scaled_kx": scaled_kx,
                 "scaled_kyz": scaled_kyz,
@@ -290,9 +347,51 @@ class BaseField:
         return self._backend_static_cache
 
     def _nufft_geometry(self, Ryz, y_sign=1):
+        """Prepare and cache the geometry for two-dimensional NUFFT operations.
+
+        The method converts the atomic ``(y, z)`` coordinates and the
+        dimensionless ``(ky, kz)`` mode coordinates to contiguous arrays on the
+        active backend. It also computes the mode phase required by the shifted
+        cavity-coordinate convention. The same geometry is used to configure
+        both the mode-to-atom and atom-to-mode NUFFT plans.
+
+        Parameters
+        ----------
+        Ryz : array_like, shape (2,) or (n_samples, 2)
+            Atomic coordinates in the ``(y, z)`` plane. A single coordinate
+            pair is promoted to a one-row matrix.
+        y_sign : {-1, 1}, optional
+            Sign applied to the y coordinates and their associated phase.
+            ``-1`` supplies the reflected-y geometry needed by sine/cosine
+            contractions; the default is ``1``.
+
+        Returns
+        -------
+        dict
+            Cached NUFFT geometry containing the source and target coordinates,
+            scaled mode coordinates, phase corrections, sample count, original
+            ``Ryz`` reference, and the key used by the geometry and plan caches.
+            Array values reside on the field's active NumPy or CuPy backend.
+
+        Raises
+        ------
+        ValueError
+            If ``Ryz`` does not have a supported shape or ``y_sign`` is not
+            either ``-1`` or ``1``.
+
+        Notes
+        -----
+        Cache lookup uses the identity of the normalized ``Ryz`` array, in
+        addition to its shape, dtype, backend, and ``y_sign``. Reusing the same
+        array object therefore avoids rebuilding the geometry and NUFFT plans.
+        Do not modify that array in place after it has been cached.
+        """
         Ryz = self._as_ryz_matrix(Ryz)
         if y_sign not in {-1, 1}:
             raise ValueError("y_sign must be either -1 or 1")
+
+        # Generate cache that serve as key for hash map to retrieve 
+        # the geometry of NUFFT calculations
         cache_key = (
             self.backend,
             id(Ryz),
@@ -300,6 +399,7 @@ class BaseField:
             str(Ryz.dtype),
             y_sign,
         )
+
         if cache_key in self._nufft_geometry_cache:
             return self._nufft_geometry_cache[cache_key]
 
@@ -311,10 +411,17 @@ class BaseField:
         source_z = self._as_backend_contiguous(Ryz_backend[:, 1], dtype=np.float64)
 
         static = self._backend_static_arrays()
+        # scaled_k refer to scaled k-vector, 
         scaled_kyz = static["scaled_kyz"]
         scaled_ky = self._as_backend_contiguous(scaled_kyz[:, 0], dtype=np.float64)
         scaled_kz = self._as_backend_contiguous(scaled_kyz[:, 1], dtype=np.float64)
+
+        # while k_scale refer to unit: 2 * pi/L
         kyz_scale = self._as_backend_array(self._kyz_wavevector_scale, dtype=np.float64)
+
+        # phase associate with rescaling the coordinates:
+        # tilde{R} = (2 * pi  / L)* (R - L / 2) \in [-pi, pi] 
+        # hence, the phase is exp(i * dk * L/2); dk = 2 * pi / L
         phase_offset = 0.5 * self._as_backend_array(
             np.array([self.Ly, self.Lz], dtype=np.float64)
         ) * kyz_scale
@@ -342,6 +449,24 @@ class BaseField:
         return geometry
 
     def _as_rx_vector(self, Rx):
+        """Normalize x-coordinate data to a one-dimensional NumPy array.
+
+        Parameters
+        ----------
+        Rx : scalar or array_like
+            Scaled x coordinates. A scalar is promoted to a one-element array.
+            CuPy input is copied from GPU to CPU before normalization.
+
+        Returns
+        -------
+        numpy.ndarray, shape (n_rx,)
+            One-dimensional coordinates with dtype ``numpy.float64``.
+
+        Raises
+        ------
+        ValueError
+            If the normalized input is not one-dimensional.
+        """
         if cp is not None and isinstance(Rx, cp.ndarray):
             Rx = cp.asnumpy(Rx)
         Rx = np.asarray(Rx, dtype=np.float64)
@@ -352,6 +477,26 @@ class BaseField:
         return Rx
 
     def _as_ryz_matrix(self, Ryz):
+        """Normalize paired y-z coordinates to a two-dimensional array.
+
+        Parameters
+        ----------
+        Ryz : array_like, shape (2,) or (n_ryz, 2)
+            Scaled ``(y, z)`` coordinate pairs. A single pair is promoted to
+            shape ``(1, 2)``.
+
+        Returns
+        -------
+        numpy.ndarray or cupy.ndarray, shape (n_ryz, 2)
+            Coordinate matrix on the same CPU or GPU backend as the input.
+            Non-CuPy input is converted to NumPy with dtype ``float64``.
+
+        Raises
+        ------
+        ValueError
+            If the input is neither one coordinate pair nor a matrix whose
+            second dimension has length two.
+        """
         if cp is not None and isinstance(Ryz, cp.ndarray):
             if Ryz.ndim == 1:
                 if len(Ryz) != 2:
@@ -372,8 +517,38 @@ class BaseField:
 
     @staticmethod
     def _as_rx_ryz_vector_data(values, n_rx, n_ryz, component_dim, name):
-        """
-        Convert values data to be a 3D array.
+        """Normalize vector data on a separable ``Rx``-``Ryz`` position grid.
+
+        Parameters
+        ----------
+        values : array_like
+            Vector data supplied in flattened or grid form. For a single
+            x coordinate, ``(n_ryz, component_dim)`` is also accepted.
+        n_rx : int
+            Number of x coordinates in the position grid.
+        n_ryz : int
+            Number of y-z coordinate pairs in the position grid.
+        component_dim : int
+            Number of vector components stored at each grid point.
+        name : str
+            Input name used in validation error messages.
+
+        Returns
+        -------
+        numpy.ndarray or cupy.ndarray, shape (n_rx, n_ryz, component_dim)
+            Data reshaped to the explicit position-grid layout while preserving
+            its NumPy or CuPy backend and dtype.
+
+        Raises
+        ------
+        ValueError
+            If ``values`` does not match any supported input shape.
+
+        Notes
+        -----
+        A two-dimensional array with shape
+        ``(n_rx * n_ryz, component_dim)`` is interpreted with ``Ryz`` as the
+        fast-varying position index.
         """
         if cp is not None and isinstance(values, cp.ndarray):
             values = cp.asarray(values)
@@ -392,15 +567,45 @@ class BaseField:
         )
 
     def _sum_over_modes_kyz_batch(self, coefficients, Ryz):
-        """
-        Compute the NUFFT sum over modes.
-        
-        Parameters:
-        -----------
-        coefficients : np.ndarray
-            c in the formula
-        Ryz : np.ndarray
-            y and z target coordinates with shape (n_yz, 2).
+        """Evaluate batched mode-to-position sums over the ``(ky, kz)`` modes.
+
+        Each row of ``coefficients`` defines an independent two-dimensional
+        type-3 NUFFT,
+
+        ``f_t(r) = sum_m c[t, m] * exp(i * k_m dot r)``,
+
+        evaluated at every coordinate pair in ``Ryz``. Before execution, the
+        coefficients are multiplied by the cached phase that restores the
+        half-cavity coordinate shift.
+
+        Parameters
+        ----------
+        coefficients : array_like, shape (n_terms, n_kyz)
+            Mode coefficients for ``n_terms`` independent transforms, where
+            ``n_kyz == len(self._scaled_kyz)``.
+        Ryz : array_like, shape (2,) or (n_ryz, 2)
+            Scaled and centered ``(y, z)`` target coordinates. A single pair is
+            promoted to shape ``(1, 2)``.
+
+        Returns
+        -------
+        numpy.ndarray or cupy.ndarray, shape (n_terms, n_ryz)
+            Complex position-space sums on the active backend.
+
+        Raises
+        ------
+        ValueError
+            If ``coefficients`` is not two-dimensional with one column per
+            ``(ky, kz)`` mode, or if ``Ryz`` has an unsupported shape.
+        ImportError
+            If the NUFFT package required by the configured backend is
+            unavailable.
+
+        Notes
+        -----
+        Coefficients are converted to contiguous ``complex128`` arrays before
+        execution. Geometry and NUFFT plans are cached for repeated calls with
+        the same ``Ryz`` object and batch size.
         """
         coefficients = self._as_backend_array(coefficients)
         geometry = self._nufft_geometry(Ryz)
@@ -408,6 +613,7 @@ class BaseField:
         if coefficients.ndim != 2 or coefficients.shape[1] != len(self._scaled_kyz):
             raise ValueError("coefficients must have shape (n_terms, len(self.kyz))")
 
+        # add the phase of coordinate scaling to the coefficients of the NUFFT sum
         coefficients = self._as_backend_contiguous(
             coefficients * geometry["mode_phase"][None, :],
             dtype=np.complex128,
@@ -416,6 +622,7 @@ class BaseField:
         return result
 
     def _sum_over_atoms_kyz_batch(self, values, Ryz):
+        """Transpose counterpart of :meth:`_sum_over_modes_kyz_batch`."""
         values = self._as_backend_array(values)
         geometry = self._nufft_geometry(Ryz)
 
@@ -428,11 +635,52 @@ class BaseField:
         return geometry["atom_phase"][None, :] * result
 
     def _sum_over_modes_kyz_trig_batch(self, coefficients, Ryz, parity):
-        """
-        Sum modes with sine or cosine dependence along y and plane waves in z.
+        """Evaluate batched y-trigonometric, z-plane-wave mode sums.
 
-        ``parity`` has one entry per coefficient row: ``"sin"`` selects
-        ``sin(ky*y)`` and ``"cos"`` selects ``cos(ky*y)``.
+        For each coefficient row, this method evaluates either
+
+        ``sum_m c[t, m] * sin(ky_m * y) * exp(i * kz_m * z)``
+
+        or the corresponding expression with ``cos(ky_m * y)``. The
+        trigonometric dependence is reconstructed from two plane-wave NUFFTs
+        evaluated with positive and negative y geometry:
+
+        ``sin(theta) = (exp(i*theta) - exp(-i*theta)) / (2i)``
+
+        and
+
+        ``cos(theta) = (exp(i*theta) + exp(-i*theta)) / 2``.
+
+        Parameters
+        ----------
+        coefficients : array_like, shape (n_terms, n_kyz)
+            Mode coefficients for ``n_terms`` independent transforms, with one
+            column per stored ``(ky, kz)`` mode.
+        Ryz : array_like, shape (2,) or (n_ryz, 2)
+            Scaled and centered ``(y, z)`` target coordinates. A single pair is
+            promoted to shape ``(1, 2)``.
+        parity : array_like of {"sin", "cos"}, shape (n_terms,)
+            Selects the y dependence independently for each coefficient row.
+
+        Returns
+        -------
+        numpy.ndarray or cupy.ndarray, shape (n_terms, n_ryz)
+            Complex position-space sums on the active backend.
+
+        Raises
+        ------
+        ValueError
+            If ``parity`` does not contain exactly one valid entry per
+            coefficient row, if the coefficient shape does not match the mode
+            grid, or if ``Ryz`` has an unsupported shape.
+        ImportError
+            If the NUFFT package required by the configured backend is
+            unavailable.
+
+        Notes
+        -----
+        Both reflected and unreflected NUFFT geometries and plans are cached for
+        reuse with the same ``Ryz`` object and batch size.
         """
         coefficients = self._as_backend_array(coefficients)
         parity = np.asarray(parity)
@@ -503,9 +751,15 @@ class BaseField:
         return 2.0 * np.pi / (length * (1.0 + 1e-12))
 
     def _scale_kx(self, kx):
+        """
+        Scale kx vector 
+        """
         return np.asarray(kx, dtype=np.float64) / self._kx_wavevector_scale
 
     def _scale_kyz(self, kyz):
+        """
+        Scale kyz vector 
+        """
         return np.asarray(kyz, dtype=np.float64) / self._kyz_wavevector_scale[None, :]
 
     def scaled_to_original_wavevectors(self, scaled_kx=None, scaled_kyz=None):
@@ -648,8 +902,46 @@ class BaseField:
 
 
     def _coupling_sum_precompute(self, Rx, block):
-        """
-        Precompute the sin(Rx * kx) and cos(Rx * kx) block
+        """Precompute the x-dependent standing-wave factors for coupling sums.
+
+        ``Rx`` uses the centered, dimensionless coordinate convention
+        ``delta_kx * (x - Lx/2)``. This method restores the removed half-cavity
+        offset and evaluates ``sin(kx*x)`` and ``cos(kx*x)`` for every
+        combination of x coordinate and stored x wavevector.
+
+        Parameters
+        ----------
+        Rx : scalar or array_like, shape (n_rx,)
+            Scaled and centered x coordinates. A scalar is promoted to a
+            one-element array.
+        block : str
+            Coupling-block identifier, normally ``"phi"`` or ``"pi"``. It is
+            stored with the result so reuse with a different block can be
+            detected.
+
+        Returns
+        -------
+        dict
+            Precomputed data with the following entries:
+
+            ``block``
+                The coupling-block identifier supplied by the caller.
+            ``Rx``
+                A NumPy copy of the normalized x coordinates.
+            ``sin_x``, ``cos_x``
+                Contiguous arrays on the active backend, each with shape
+                ``(n_rx, n_kx)``.
+
+        Raises
+        ------
+        ValueError
+            If ``Rx`` cannot be normalized to a one-dimensional array.
+
+        Notes
+        -----
+        The returned dictionary can be passed as ``precomputed_data`` to the
+        forward and transpose coupling contractions, avoiding repeated
+        trigonometric evaluations for fixed x coordinates.
         """
         xp = self.xp
         Rx = self._as_rx_vector(Rx)
@@ -667,6 +959,40 @@ class BaseField:
         }
 
     def _check_precomputed_sum_block(self, Rx, block, precomputed_data):
+        """Create or validate precomputed x-dependent coupling factors.
+
+        When no precomputed data is supplied, this method generates the
+        standing-wave factors with :meth:`_coupling_sum_precompute`. Otherwise,
+        it verifies that the data belongs to the requested coupling block and x
+        coordinates and that its sine and cosine arrays match the current mode
+        grid.
+
+        Parameters
+        ----------
+        Rx : scalar or array_like, shape (n_rx,)
+            Scaled and centered x coordinates used by the coupling contraction.
+            A scalar is promoted to a one-element array.
+        block : str
+            Coupling-block identifier, normally ``"phi"`` or ``"pi"``.
+        precomputed_data : dict or None
+            Previously generated data containing ``block``, ``Rx``, ``sin_x``,
+            and ``cos_x``. If ``None``, new data is generated.
+
+        Returns
+        -------
+        dict
+            Newly generated or validated precomputed data. ``sin_x`` and
+            ``cos_x`` each have shape ``(n_rx, n_kx)``.
+
+        Raises
+        ------
+        ValueError
+            If ``Rx`` is invalid, the data was generated for another block or
+            set of x coordinates, or the trigonometric arrays have incompatible
+            shapes.
+        KeyError
+            If supplied data is missing ``sin_x`` or ``cos_x``.
+        """
         Rx = self._as_rx_vector(Rx)
         if precomputed_data is None:
             precomputed_data = self._coupling_sum_precompute(Rx, block)
@@ -933,9 +1259,13 @@ class FabryPerotCavity(BaseField):
         ky = kyz[:, 0][None, :]
         kz = kyz[:, 1][None, :]
 
+        # in-plane wavevector magnitude
         kappa = xp.sqrt(ky**2 + kz**2)
+        # total wavevector magnitude
         k0 = xp.sqrt(kx**2 + kappa**2)
+        # flag for whether the in-plane wavevector is zero
         kappa_is_zero = xp.isclose(kappa, 0.0)
+
         kappa_safe = xp.where(kappa_is_zero, 1.0, kappa)
         kappa_unit_y = xp.where(kappa_is_zero, 0.0, ky / kappa_safe)
         kappa_unit_z = xp.where(kappa_is_zero, 1.0, kz / kappa_safe)

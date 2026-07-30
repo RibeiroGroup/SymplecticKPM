@@ -176,6 +176,9 @@ class EnsembleYzWCO6:
         return len(self.masses)
 
     def _generate_random_yz_positions(self):
+        """
+        Generate random positions y and z coordinates, given fixed x
+        """
         return np.column_stack(
             [
                 np.full(self.N_molecule, self._scaled_x_coordinate),
