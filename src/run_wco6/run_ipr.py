@@ -8,6 +8,8 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 DEFAULT_OUTPUT_DIR = REPO_ROOT.parent / "datadump"
+MOLECULE_IPR_GROUP_SIZE = 3
+PHOTON_IPR_GROUP_SIZE = 2
 
 import numpy as np
 
@@ -198,7 +200,7 @@ def parse_args():
         "--batch-size",
         type=int,
         required=True,
-        help="Number of matter-site projectors reconstructed in memory at a time for HKPM IPR.",
+        help="Number of local matter or photon projectors reconstructed in memory at a time for HKPM IPR.",
     )
     parser.add_argument(
         "--grid-size",
@@ -212,28 +214,6 @@ def parse_args():
         default=None,
         help="Maximum number of HKPM moments to use for reconstruction.",
     )
-    parser.add_argument(
-        "--ipr-threshold",
-        type=float,
-        default=1e-1,
-        help="Set reconstructed IPR to zero where the total local DOS is below this threshold.",
-    )
-    parser.add_argument(
-        "--ipr-group-size",
-        type=int,
-        default=1,
-        help=(
-            "Number of adjacent matter oscillator indices grouped into one IPR site. "
-            "Use 3 for molecule-level W(CO)6 delocalization."
-        ),
-    )
-    parser.add_argument(
-        "--symplectic-threshold",
-        type=float,
-        default=1e-2,
-        help="Set exact-mode IPR to zero where the matter content is below this threshold.",
-    )
-
     return parser.parse_args()
 
 
@@ -297,34 +277,24 @@ def _construct_system(args):
     return RUN._construct_system(args)
 
 
-def _inverse_participation_ratio(weights):
-    numerator = np.sum(weights, axis=-1) ** 2
-    denominator = np.sum(weights**2, axis=-1)
-    return np.divide(
-        numerator,
-        denominator,
-        out=np.zeros_like(numerator, dtype=np.float64),
-        where=denominator > 0,
-    )
-
-
 def _group_site_weights(weights, group_size):
     if not isinstance(group_size, int):
-        raise TypeError("--ipr-group-size must be an integer")
+        raise TypeError("group_size must be an integer")
     if group_size <= 0:
-        raise ValueError("--ipr-group-size must be positive")
+        raise ValueError("group_size must be positive")
     if weights.shape[-1] % group_size != 0:
-        raise ValueError("number of matter oscillators must be divisible by --ipr-group-size")
+        raise ValueError("number of local indices must be divisible by group_size")
     if group_size == 1:
         return weights
     grouped_shape = (*weights.shape[:-1], weights.shape[-1] // group_size, group_size)
     return np.sum(weights.reshape(grouped_shape), axis=-1)
 
 
-def _symplectic_pdos_ipr(args, omega, site_weights):
+def _symplectic_pdos_sums(args, omega, site_weights):
     num_moments = _ipr_moment_count(args)
     grid_size = args.grid_size
-    rho_site = np.zeros((site_weights.shape[1], grid_size), dtype=np.float64)
+    rho_sum = np.zeros(grid_size, dtype=np.float64)
+    rho_sum_square = np.zeros(grid_size, dtype=np.float64)
     energy = None
 
     for site_index in range(site_weights.shape[1]):
@@ -338,25 +308,49 @@ def _symplectic_pdos_ipr(args, omega, site_weights):
         )
         if energy is None:
             energy = pdos["E"]
-        rho_site[site_index, :] = np.real(pdos["rho_A"])
-
-    rho_sum = np.sum(rho_site, axis=0)
-    rho_square_sum = np.sum(rho_site**2, axis=0)
-    ipr = np.divide(
-        rho_sum**2,
-        rho_square_sum,
-        out=np.zeros_like(rho_sum, dtype=np.float64),
-        where=rho_square_sum > 0.0,
-    )
-    ipr = np.where(rho_sum < args.ipr_threshold, 0.0, ipr)
+        rho_site = np.real(pdos["rho_A"])
+        rho_sum += rho_site
+        rho_sum_square += rho_site**2
 
     return {
         "E": energy,
         "E_cm": CONST.to_cm(energy),
-        "ipr": ipr,
-        "rho_site": rho_site,
         "rho_site_sum": rho_sum,
-        "rho_site_square_sum": rho_square_sum,
+        "rho_site_sum_square": rho_sum_square,
+    }
+
+
+def _unavailable_rho_channel(name):
+    return {
+        "name": name,
+        "available": False,
+        "num_indices": 0,
+        "num_groups": 0,
+    }
+
+
+def _add_empty_rho_arrays(channel, energy):
+    channel.update({
+        "E": energy,
+        "E_cm": CONST.to_cm(energy),
+        "rho_site_sum": np.zeros_like(energy, dtype=np.float64),
+        "rho_site_sum_square": np.zeros_like(energy, dtype=np.float64),
+    })
+
+
+def _symplectic_rho_channel(args, name, omega, site_weights):
+    if site_weights.shape[1] == 0:
+        return _unavailable_rho_channel(name)
+
+    total_weight = np.sum(site_weights, axis=1)
+    pdos_sums = _symplectic_pdos_sums(args, omega, site_weights)
+    return {
+        "name": name,
+        "available": True,
+        "num_indices": site_weights.shape[1],
+        "num_groups": site_weights.shape[1],
+        "weight": total_weight,
+        **pdos_sums,
     }
 
 
@@ -382,10 +376,16 @@ def _as_real_array(values, name):
 
 
 def _as_numpy_ipr_result(ipr_result):
-    return {
-        key: _as_numpy_array(value) if hasattr(value, "shape") else value
-        for key, value in ipr_result.items()
-    }
+    if isinstance(ipr_result, dict):
+        return {
+            key: _as_numpy_ipr_result(value)
+            for key, value in ipr_result.items()
+        }
+    if isinstance(ipr_result, list):
+        return [_as_numpy_ipr_result(value) for value in ipr_result]
+    if hasattr(ipr_result, "shape"):
+        return _as_numpy_array(ipr_result)
+    return ipr_result
 
 
 def _solve_symplectic_ipr(args, matter, field):
@@ -399,30 +399,63 @@ def _solve_symplectic_ipr(args, matter, field):
 
     mode_content = result["mode_content"]
     matter_content_by_site = np.real(mode_content[:, :len(matter)])
-    photon_weight = np.real(np.sum(mode_content[:, len(matter):], axis=1))
     grouped_matter_content = _group_site_weights(
         matter_content_by_site,
-        args.ipr_group_size,
+        MOLECULE_IPR_GROUP_SIZE,
     )
-    matter_weight = np.sum(grouped_matter_content, axis=1)
-    mode_ipr = _inverse_participation_ratio(grouped_matter_content)
-    mode_ipr = np.where(matter_weight < args.symplectic_threshold, 0.0, mode_ipr)
-    pdos_ipr = _symplectic_pdos_ipr(
-        args,
-        result["omega"],
-        grouped_matter_content,
-    )
+    oscillator_species = np.repeat(matter.molecule_species, 3)
+    species_contents = {
+        species_name: _group_site_weights(
+            matter_content_by_site[:, oscillator_species == species_index],
+            MOLECULE_IPR_GROUP_SIZE,
+        )
+        for species_index, species_name in enumerate(matter.species)
+    }
+    photon_content = np.real(mode_content[:, len(matter):])
+    if photon_content.shape[1] % PHOTON_IPR_GROUP_SIZE != 0:
+        raise ValueError("photon coordinate count must contain paired TE/TM modes")
+    num_wavevectors = photon_content.shape[1] // PHOTON_IPR_GROUP_SIZE
+    photon_content_by_site = photon_content[:, :num_wavevectors]
+    photon_content_by_site = photon_content_by_site + photon_content[:, num_wavevectors:]
+    rho_by_projector = {
+        "matter": _symplectic_rho_channel(
+            args,
+            "matter",
+            result["omega"],
+            grouped_matter_content,
+        ),
+        **{
+            species_name: _symplectic_rho_channel(
+                args,
+                species_name,
+                result["omega"],
+                species_content,
+            )
+            for species_name, species_content in species_contents.items()
+        },
+        "photon": _symplectic_rho_channel(
+            args,
+            "photon",
+            result["omega"],
+            photon_content_by_site,
+        ),
+    }
+    for channel in rho_by_projector.values():
+        if not channel["available"]:
+            _add_empty_rho_arrays(channel, rho_by_projector["matter"]["E"])
+    matter_channel = rho_by_projector["matter"]
+    photon_channel = rho_by_projector["photon"]
+    matter_weight = matter_channel["weight"]
+    photon_weight = photon_channel["weight"]
 
     return {
-        "E": pdos_ipr["E"],
-        "E_cm": pdos_ipr["E_cm"],
-        "ipr": pdos_ipr["ipr"],
-        "rho_site": pdos_ipr["rho_site"],
-        "rho_site_sum": pdos_ipr["rho_site_sum"],
-        "rho_site_square_sum": pdos_ipr["rho_site_square_sum"],
+        "E": matter_channel["E"],
+        "E_cm": matter_channel["E_cm"],
+        "rho_site_sum": matter_channel["rho_site_sum"],
+        "rho_site_sum_square": matter_channel["rho_site_sum_square"],
+        "rho_by_projector": rho_by_projector,
         "omega": result["omega"],
         "omega_cm": CONST.to_cm(result["omega"]),
-        "mode_ipr": mode_ipr,
         "matter_weight": matter_weight,
         "vibrational_weight": matter_weight,
         "photon_weight": photon_weight,
@@ -440,13 +473,12 @@ def _solve_symplectic_ipr(args, matter, field):
         },
         "runtime": {
             **result["runtime"],
-            "ipr": time.time() - start,
+            "rho_reconstruction": time.time() - start,
         },
         "metadata": {
             "system": "wco6",
             "method": args.method,
             "backend": args.backend,
-            "symplectic_threshold": args.symplectic_threshold,
             "coupling_strength_cm": args.coupling_strength_cm,
             "frequency_disorder_std_cm": getattr(
                 args,
@@ -462,12 +494,12 @@ def _solve_symplectic_ipr(args, matter, field):
             "matter_N": len(matter),
             "matter_R_shape": RUN._shape_of(getattr(matter, "R", None)),
             "composition": RUN._composition_tuple(args),
-            "ipr_group_size": args.ipr_group_size,
+            "molecule_ipr_group_size": MOLECULE_IPR_GROUP_SIZE,
+            "photon_ipr_group_size": PHOTON_IPR_GROUP_SIZE,
             "num_ipr_groups": grouped_matter_content.shape[1],
             "grid_size": args.grid_size,
             "max_moment": args.max_moment,
             "effective_moments": _ipr_moment_count(args),
-            "ipr_threshold": args.ipr_threshold,
             "dos_representation": "delta_kernel_grid",
             "mode_dos_representation": "discrete_delta",
         },
@@ -493,6 +525,35 @@ def _matter_projector(args, H_operator):
     return projector, "matter", {"num_indices": len(matter_indices_for_slicing)}
 
 
+def _ipr_projectors(args, matter, H_operator):
+    matter_projector, matter_name, _ = _matter_projector(args, H_operator)
+    species_projectors, species_names = RUN._species_projectors(
+        matter,
+        H_operator,
+        backend=args.backend,
+    )
+    photon_indices = _as_numpy_array(H_operator.photon_half_indices)
+    if len(photon_indices) % PHOTON_IPR_GROUP_SIZE != 0:
+        raise ValueError("photon index count must contain paired TE/TM modes")
+    num_wavevectors = len(photon_indices) // PHOTON_IPR_GROUP_SIZE
+    photon_indices = np.column_stack(
+        [photon_indices[:num_wavevectors], photon_indices[num_wavevectors:]]
+    ).reshape(-1)
+    photon_projector = IndicesProjector(
+        dim=H_operator.shape[0],
+        indices=photon_indices,
+        backend=args.backend,
+    )
+    return {
+        matter_name: (matter_projector, MOLECULE_IPR_GROUP_SIZE),
+        **{
+            name: (projector, MOLECULE_IPR_GROUP_SIZE)
+            for name, projector in zip(species_names, species_projectors)
+        },
+        "photon": (photon_projector, PHOTON_IPR_GROUP_SIZE),
+    }
+
+
 def _ipr_moment_count(args):
     return args.max_moment if args.max_moment is not None else args.kpm_moments
 
@@ -504,7 +565,9 @@ def _solve_hkpm_ipr(args, matter, field, field_gpu):
         field=field,
         field_gpu=field_gpu,
     )
-    projector, projector_names, coarse_grain = _matter_projector(args, H_operator)
+    projectors = _ipr_projectors(args, matter, H_operator)
+    projector, _ = projectors["matter"]
+    projector_names = "matter"
     J = RUN.symplecticJ(N=H_operator.shape[0], dtype=np.complex128, backend=args.backend)
 
     hkpm_params = {
@@ -524,16 +587,45 @@ def _solve_hkpm_ipr(args, matter, field, field_gpu):
     )
 
     start = time.time()
+    projector_names = list(projectors)
     ipr_result = lanczos_hkpm.compute_ipr(
         M=_ipr_moment_count(args),
         nvecs=args.nvecs,
-        projector=projector,
+        projector=[projectors[name][0] for name in projector_names],
+        projector_names=projector_names,
         seed=args.seed,
         batch_size=args.batch_size,
         grid_size=args.grid_size,
-        group_size=args.ipr_group_size,
+        group_size=[projectors[name][1] for name in projector_names],
     )
     ipr_result = _as_numpy_ipr_result(ipr_result)
+    energy = _as_real_array(ipr_result["E"], "energy grid")
+    rho_by_projector = {}
+    for name in projector_names:
+        channel_result = ipr_result["channels"][name]
+        channel_metadata = channel_result["metadata"]
+        if not channel_metadata["available"]:
+            channel = _unavailable_rho_channel(name)
+            channel["group_size"] = channel_metadata["group_size"]
+            _add_empty_rho_arrays(channel, energy)
+            rho_by_projector[name] = channel
+            continue
+        rho_sum = _as_real_array(channel_result["rho_sum"], f"{name} rho_sum")
+        rho_square_sum = _as_real_array(
+            channel_result["rho2_sum"],
+            f"{name} rho2_sum",
+        )
+        rho_by_projector[name] = {
+            "name": name,
+            "available": True,
+            "num_indices": channel_metadata["num_indices"],
+            "num_groups": channel_metadata["num_groups"],
+            "group_size": channel_metadata["group_size"],
+            "E": energy,
+            "E_cm": CONST.to_cm(energy),
+            "rho_site_sum": rho_sum,
+            "rho_site_sum_square": rho_square_sum,
+        }
 
     metadata = RUN._hkpm_metadata(
         args=args,
@@ -545,39 +637,39 @@ def _solve_hkpm_ipr(args, matter, field, field_gpu):
     )
     metadata = {
         **metadata,
-        "ipr": {
-            "coarse_grain": coarse_grain,
+        "rho_reconstruction": {
+            "channels": {
+                name: {
+                    "available": channel["available"],
+                    "num_indices": channel["num_indices"],
+                    "num_groups": channel["num_groups"],
+                    "group_size": channel.get("group_size"),
+                }
+                for name, channel in rho_by_projector.items()
+            },
             "grid_size": args.grid_size,
             "batch_size": args.batch_size,
-            "group_size": args.ipr_group_size,
+            "molecule_group_size": MOLECULE_IPR_GROUP_SIZE,
+            "photon_group_size": PHOTON_IPR_GROUP_SIZE,
             "max_moment": args.max_moment,
             "effective_moments": _ipr_moment_count(args),
-            "ipr_threshold": args.ipr_threshold,
             "probe_sets": ipr_result.get("metadata", {}).get("probe_sets"),
+            "num_unique_groups": ipr_result.get("metadata", {}).get(
+                "num_unique_groups"
+            ),
         },
     }
-    ipr_result["metadata"] = {
-        **ipr_result.get("metadata", {}),
-        **metadata,
-    }
-
-    energy = _as_real_array(ipr_result["E"], "energy grid")
-    rho_sum = _as_real_array(ipr_result["rho_sum"], "rho_sum")
-    rho_square_sum = _as_real_array(ipr_result["rho2_sum"], "rho2_sum")
-    ipr = _as_real_array(ipr_result["ipr"], "ipr")
-    ipr = np.where(rho_sum < args.ipr_threshold, 0.0, ipr)
+    matter_channel = rho_by_projector["matter"]
 
     return {
-        "E": energy,
-        "E_cm": CONST.to_cm(energy),
-        "ipr": ipr,
-        "rho_site_sum": rho_sum,
-        "rho_site_square_sum": rho_square_sum,
-        "ipr_result": ipr_result,
-        "coarse_grain": coarse_grain,
+        "E": matter_channel["E"],
+        "E_cm": matter_channel["E_cm"],
+        "rho_site_sum": matter_channel["rho_site_sum"],
+        "rho_site_sum_square": matter_channel["rho_site_sum_square"],
+        "rho_by_projector": rho_by_projector,
         "runtime": {
             **ipr_result["runtime"],
-            "ipr_total": time.time() - start,
+            "rho_total": time.time() - start,
         },
         "metadata": metadata,
     }

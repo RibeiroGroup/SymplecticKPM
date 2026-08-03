@@ -207,7 +207,7 @@ class BaseHKPM:
                 projector_names = projector_names[0]
         else:
             raise Exception("Expected projector to be either LinearOperator or list.")
-                
+
         self.Pi = projector
         self.projector_names = projector_names
 
@@ -734,7 +734,8 @@ class LanczosHKPM(BaseHKPM):
             grid_size = 2000,
             eps_min = 0.000001,
             eps_max = 0.999999,
-            group_size = 1):
+            group_size = 1,
+            projector_names = None):
         r"""
         Compute Inverse Participation Ratio (IPR) from batched local DOS.
 
@@ -745,19 +746,23 @@ class LanczosHKPM(BaseHKPM):
         nvecs : int
             Number of random probe vectors per independent probe set. The IPR
             path uses two sets, so the total number of probes is ``2 * nvecs``.
-        projector : IndicesProjectorCPU | IndicesProjectorGPU
-            Projector containing the q-half indices used for the local DOS.
+        projector : IndicesProjectorCPU | IndicesProjectorGPU | list
+            One projector, or a list of projectors, containing the q-half
+            indices used for the local DOS.
         seed : int
             Random seed.
         batch_size : int
             Number of projector groups reconstructed in memory at a time.
         grid_size : int
             Number of points in the reconstructed energy grid.
-        group_size : int
+        group_size : int | list of int
             Number of adjacent projector indices that define one coarse-grained
             site. The default ``1`` computes IPR across individual oscillator
             indices. For molecules with three adjacent dipole oscillators, use
-            ``group_size=3`` to reconstruct one local DOS per molecule.
+            ``group_size=3`` to reconstruct one local DOS per molecule. A list
+            supplies one group size per projector.
+        projector_names : str | list of str | None
+            Names used for multiple-projector result channels.
 
         Returns:
         --------
@@ -802,27 +807,106 @@ class LanczosHKPM(BaseHKPM):
             raise TypeError("batch_size must be an integer")
         if batch_size <= 0:
             raise ValueError("batch_size must be positive")
-        if not isinstance(group_size, int):
-            raise TypeError("group_size must be an integer")
-        if group_size <= 0:
-            raise ValueError("group_size must be positive")
-        if not hasattr(projector, "indices"):
-            raise TypeError("projector must provide an indices attribute")
+        multiple_projectors = isinstance(projector, (list, tuple))
+        projectors = list(projector) if multiple_projectors else [projector]
+        if not projectors:
+            raise ValueError("projector must not be empty")
 
-        # get the indices of phonon/photon/whatever set on which projected IPR is computed
-        indices = self.xp.asarray(projector.indices, dtype=int)
-        if indices.ndim != 1:
-            raise ValueError("projector indices must be one-dimensional")
-        
-        num_indices = int(indices.shape[0])
-        if num_indices == 0:
-            raise ValueError("projector indices must not be empty")
-        if num_indices % group_size != 0:
-            raise ValueError("number of projector indices must be divisible by group_size")
-        
-        grouped_indices = indices.reshape(num_indices // group_size, group_size)
-        
-        num_groups = int(grouped_indices.shape[0])
+        # group size is, for example, the number of dipoles per number
+        # one molecule
+        if isinstance(group_size, int):
+            group_sizes = [group_size] * len(projectors)
+        elif isinstance(group_size, (list, tuple)):
+            group_sizes = list(group_size)
+            if len(group_sizes) != len(projectors):
+                raise ValueError("group_size must have one entry per projector")
+        else:
+            raise TypeError("group_size must be an integer or a list of integers")
+        if any(not isinstance(size, int) for size in group_sizes):
+            raise TypeError("every group_size must be an integer")
+        if any(size <= 0 for size in group_sizes):
+            raise ValueError("every group_size must be positive")
+
+        if projector_names is None:
+            names = [f"projector_{i}" for i in range(len(projectors))]
+        elif isinstance(projector_names, str):
+            if len(projectors) != 1:
+                raise ValueError("projector_names must contain one name per projector")
+            names = [projector_names]
+        else:
+            names = list(projector_names)
+            if len(names) != len(projectors):
+                raise ValueError("projector_names must contain one name per projector")
+        if any(not isinstance(name, str) for name in names):
+            raise TypeError("every projector name must be a string")
+        if len(set(names)) != len(names):
+            raise ValueError("projector names must be unique")
+
+        unique_groups = []
+        unique_group_ids = {}
+        channel_group_ids = []
+        channel_metadata = []
+        # iterate over all the projectors names, itself, and the group_size
+        for name, Pi, size in zip(names, projectors, group_sizes):
+            if not hasattr(Pi, "indices"):
+                raise TypeError("every projector must provide an indices attribute")
+            # get the indices of sites projected by the requested projector
+            indices = self.xp.asarray(Pi.indices, dtype=int)
+            if indices.ndim != 1:
+                raise ValueError("projector indices must be one-dimensional")
+
+            # get length of the projected indices
+            num_indices = int(indices.shape[0])
+            if not multiple_projectors and num_indices == 0:
+                raise ValueError("projector indices must not be empty")
+            if num_indices % size != 0:
+                raise ValueError(
+                    f"number of indices for projector {name!r} must be divisible "
+                    f"by its group_size ({size})"
+                )
+
+            ids = []
+            host_indices = indices.tolist()
+            # size is group_size of the current projector
+            # iterate group each group of indices, e.g. [0 3 6 ...] for first mol.
+            for start_index in range(0, num_indices, size):
+                group = tuple(int(i) for i in host_indices[start_index:start_index + size])
+                # iterate group each indices in the group, e.g. [0,1,2]
+
+                # note that the process only count the unique groups of indices
+                group_id = unique_group_ids.get(group)
+
+                if group_id is None:
+                    # assign the unique_group_id as the len of the unique_group
+                    # e.g. unique_group_id[(0,1,2)] = 0
+                    # e.g. unique_group_id[(3,4,5)] = 1, since unique_group=[(0,1,2)]
+                    group_id = len(unique_groups)
+                    unique_group_ids[group] = group_id
+                    # note that unique_group grow, thus the id
+                    # for each group increase
+                    # the unique_group is, e.g., [(0,1,2), ...]
+                    unique_groups.append(group)
+                # ids for the whole projector (called channel), for offset?
+                # ids = [0,1,2,3,...] for they are unique ID of group
+                ids.append(group_id)
+
+            # channel_group_ids are list of list of
+            # unique ID of group belong to the projector
+            # e.g. [[0,1,2], [3,4,5]]
+            channel_group_ids.append(ids)
+            channel_metadata.append({
+                "name": name,
+                "num_indices": num_indices,
+                "group_size": size,
+                "num_groups": len(ids),
+                "available": bool(ids),
+            })
+
+        num_unique_groups = len(unique_groups)
+        group_channel_ids = [[] for _ in unique_groups]
+        for channel_index, group_ids in enumerate(channel_group_ids):
+            for group_id in group_ids:
+                group_channel_ids[group_id].append(channel_index)
 
         # parameters for function reconstructed
         real_dtype = self.xp.float64
@@ -875,9 +959,10 @@ class LanczosHKPM(BaseHKPM):
         init_time = time.time() - start
         start = time.time()
 
-        # accumulate rho and rho^2
-        rho_sum = self.xp.zeros(grid_size, dtype=real_dtype)
-        rho2_sum = self.xp.zeros(grid_size, dtype=real_dtype)
+        # Each channel accumulates over its referenced local groups. Overlapping
+        # projectors share the same reconstructed group DOS.
+        rho_sums = [self.xp.zeros(grid_size, dtype=real_dtype) for _ in projectors]
+        rho2_sums = [self.xp.zeros(grid_size, dtype=real_dtype) for _ in projectors]
 
         alpha_ref_a = self.xp.asarray(transformed_probes_a)
         alpha_ref_b = self.xp.asarray(transformed_probes_b)
@@ -886,16 +971,40 @@ class LanczosHKPM(BaseHKPM):
         alpha_curr_b = None
         alpha_prev_b = None
 
-        # The IPR computation is performed in batch to avoid overflowing memory.
-        # For group_size > 1, batch_width is the number of coarse-grained groups.
-        for batch_start in tqdm.tqdm(range(0, num_groups, batch_size)):
-            batch_stop = min(batch_start + batch_size, num_groups)
-            batch_indices = grouped_indices[batch_start:batch_stop]
-            batch_width = int(batch_indices.shape[0])
-            flat_batch_indices = batch_indices.reshape(batch_width * group_size)
+        # Batches contain unique local groups, which may have different sizes.
+        for batch_start in tqdm.tqdm(range(0, num_unique_groups, batch_size)):
+            # generate all indices in one batch of unique groups
+            batch_stop = min(batch_start + batch_size, num_unique_groups)
+            batch_groups = unique_groups[batch_start:batch_stop]
+            batch_width = len(batch_groups)
+
+            group_offsets_host = []
+            flat_indices_host = []
+
+            for group in batch_groups:
+                #  offset e.g. [0, 3, 6] for groups [[0,1,2],[3,4,5],[6,7,8]]
+                group_offsets_host.append(len(flat_indices_host))
+                # generate a flat list of indices, e.g. [0,1,2,3,4,5,6,7,8]
+                flat_indices_host.extend(group)
+
+            flat_batch_indices = self.xp.asarray(flat_indices_host, dtype=int)
+            group_offsets = self.xp.asarray(group_offsets_host, dtype=int)
 
             moments_a = self.xp.zeros((M, batch_width), dtype=self.dtype)
             moments_b = self.xp.zeros((M, batch_width), dtype=self.dtype)
+
+            def grouped_local_moment(alpha_ref, alpha_m):
+                # get local moment for each modes
+                local = self._ipr_local_moment(
+                    alpha_ref,
+                    alpha_m,
+                    flat_batch_indices,
+                )
+                # using reduceat to sum the array segment-size for each segment
+                # defined in group_offsets.
+                # e.g. group_offsets = [0,3,5,...]
+                # return sum local[0:3].sum(). loca[3:5].sum(), ...
+                return self.xp.add.reduceat(local, group_offsets)
 
             # from here is the regular recurrence to compute the moment of the Chebyshev
             # except the _ipr_local_moment is used. This method will produce the multiple
@@ -903,62 +1012,118 @@ class LanczosHKPM(BaseHKPM):
             # produce by running the process with projector on the sole i-th photon/phonon.
             alpha_prev_a = alpha_ref_a
             alpha_prev_b = alpha_ref_b
-            local_moments_a = self._ipr_local_moment(alpha_ref_a, alpha_prev_a, flat_batch_indices)
-            local_moments_b = self._ipr_local_moment(alpha_ref_b, alpha_prev_b, flat_batch_indices)
-            moments_a[0, :] = self.xp.sum(local_moments_a.reshape(batch_width, group_size), axis=1)
-            moments_b[0, :] = self.xp.sum(local_moments_b.reshape(batch_width, group_size), axis=1)
+            moments_a[0, :] = grouped_local_moment(alpha_ref_a, alpha_prev_a)
+            moments_b[0, :] = grouped_local_moment(alpha_ref_b, alpha_prev_b)
 
             alpha_curr_a = None
             alpha_curr_b = None
             if M > 1:
                 alpha_curr_a = self._rstep(alpha_prev_a)
                 alpha_curr_b = self._rstep(alpha_prev_b)
-                local_moments_a = self._ipr_local_moment(alpha_ref_a, alpha_curr_a, flat_batch_indices)
-                local_moments_b = self._ipr_local_moment(alpha_ref_b, alpha_curr_b, flat_batch_indices)
-                moments_a[1, :] = self.xp.sum(local_moments_a.reshape(batch_width, group_size), axis=1)
-                moments_b[1, :] = self.xp.sum(local_moments_b.reshape(batch_width, group_size), axis=1)
+                moments_a[1, :] = grouped_local_moment(alpha_ref_a, alpha_curr_a)
+                moments_b[1, :] = grouped_local_moment(alpha_ref_b, alpha_curr_b)
 
-            for i in range(2, M):
+            for i in tqdm.tqdm(range(2, M)):
                 alpha_next_a = 2 * self._rstep(alpha_curr_a) - alpha_prev_a
                 alpha_next_b = 2 * self._rstep(alpha_curr_b) - alpha_prev_b
 
                 alpha_curr_a, alpha_prev_a = alpha_next_a, alpha_curr_a
                 alpha_curr_b, alpha_prev_b = alpha_next_b, alpha_curr_b
 
-                local_moments_a = self._ipr_local_moment(alpha_ref_a, alpha_next_a, flat_batch_indices)
-                local_moments_b = self._ipr_local_moment(alpha_ref_b, alpha_next_b, flat_batch_indices)
-                moments_a[i, :] = self.xp.sum(local_moments_a.reshape(batch_width, group_size), axis=1)
-                moments_b[i, :] = self.xp.sum(local_moments_b.reshape(batch_width, group_size), axis=1)
+                moments_a[i, :] = grouped_local_moment(alpha_ref_a, alpha_next_a)
+                moments_b[i, :] = grouped_local_moment(alpha_ref_b, alpha_next_b)
 
+            # calculating rho, a.k.a. the DOS
             rho_batch_a = (moments_a.real.astype(real_dtype, copy=False).T @ weighted_T) / denom_w
             rho_batch_b = (moments_b.real.astype(real_dtype, copy=False).T @ weighted_T) / denom_w
+
             rho_batch_a = rho_batch_a * rho_scale
             rho_batch_b = rho_batch_b * rho_scale
 
-            rho_sum += 0.5 * self.xp.sum(rho_batch_a + rho_batch_b, axis=0)
-            rho2_sum += self.xp.sum(rho_batch_a * rho_batch_b, axis=0)
+            # position is its local indices inside the current batch arrays, associated
+            # with a group
+            # list of local indices within the batch, for each projector
+            channel_batch_positions = [[] for _ in projectors]
+
+            # since the batch is over the unique_groups, the index of the batch
+            # also corresponding to the unique ID of the group
+            for position, group_id in enumerate(range(batch_start, batch_stop)):
+                # group_channel_ids: group index -> channel (projector, named with index)
+                for channel_index in group_channel_ids[group_id]:
+                    # iterate over the channel index that contain certain group
+                    # add the position, e.g., local index in the batch
+                    # this list mapping : channel's index -> position (local idx of group)
+                    channel_batch_positions[channel_index].append(position)
+
+            for channel_index, batch_positions in enumerate(channel_batch_positions):
+                # loop over each channel, skip those without group in this batch
+                if not batch_positions:
+                    continue
+                # get the batch of positions, e.g. local idx points to group
+                positions = self.xp.asarray(batch_positions, dtype=int)
+                rho_sums[channel_index] += 0.5 * self.xp.sum(
+                    rho_batch_a[positions] + rho_batch_b[positions],
+                    axis=0,
+                )
+                rho2_sums[channel_index] += self.xp.sum(
+                    rho_batch_a[positions] * rho_batch_b[positions],
+                    axis=0,
+                )
 
         self.alpha_curr, self.alpha_prev = alpha_curr_a, alpha_prev_a
 
         cheb_time = time.time() - start
         runtime = {'init' : init_time, 'cheb' : cheb_time}
-        ipr = self.xp.where(rho_sum != 0.0, rho2_sum / (rho_sum * rho_sum), 0.0)
+        channels = {}
+        for metadata, rho_sum, rho2_sum in zip(
+                channel_metadata, rho_sums, rho2_sums):
+            denominator = rho_sum * rho_sum
+            ipr = self.xp.divide(
+                rho2_sum,
+                denominator,
+                out=self.xp.zeros_like(rho_sum),
+                where=denominator != 0.0,
+            )
+            channels[metadata["name"]] = {
+                "rho_sum": rho_sum.real,
+                "rho2_sum": rho2_sum.real,
+                "ipr": ipr.real,
+                "metadata": metadata,
+            }
 
-        return {
-            "E" : E,
-            "rho_sum" : rho_sum.real,
-            "rho2_sum" : rho2_sum.real,
-            "ipr" : ipr.real,
-            "runtime" : runtime,
-            "metadata" : {
+        common_metadata = {
                 "M" : M,
                 "nvecs" : nvecs,
                 "probe_sets" : 2,
                 "batch_size" : batch_size,
                 "grid_size" : grid_size,
-                "num_indices" : num_indices,
-                "group_size" : group_size,
-                "num_groups" : num_groups,
+                "num_unique_groups": num_unique_groups,
+                "channels": {
+                    metadata["name"]: metadata
+                    for metadata in channel_metadata
+                },
+            }
+        if multiple_projectors:
+            return {
+                "E": E,
+                "projector_names": names,
+                "channels": channels,
+                "runtime": runtime,
+                "metadata": common_metadata,
+            }
+
+        channel = channels[names[0]]
+        return {
+            "E": E,
+            "rho_sum": channel["rho_sum"],
+            "rho2_sum": channel["rho2_sum"],
+            "ipr": channel["ipr"],
+            "runtime": runtime,
+            "metadata": {
+                **common_metadata,
+                "num_indices": channel_metadata[0]["num_indices"],
+                "group_size": channel_metadata[0]["group_size"],
+                "num_groups": channel_metadata[0]["num_groups"],
             },
         }
 

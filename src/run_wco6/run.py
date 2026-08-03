@@ -17,7 +17,7 @@ from core.field2D import FabryPerotCavity
 from core.hessian import HessianDenseCoupling, HessianNUFFTCoupling
 from core.hkpm import LanczosHKPM
 from core.molecules import EnsembleYzWCO6
-from core.projector import OperatorProjector
+from core.projector import IndicesProjector, OperatorProjector
 from core.symplectic import full_williamson, get_mode_content, symplecticJ
 
 
@@ -177,7 +177,7 @@ def parse_args():
         help="Requested FINUFFT/cuFINUFFT tolerance for cavity coupling contractions.",
     )
 
-    parser.add_argument("--kpm-moments", type=int, default=3000)
+    parser.add_argument("--kpm-moments", type=int, default=5000)
     parser.add_argument("--nvecs", type=int, default=16)
     parser.add_argument(
         "--sqrt-lanczos-process",
@@ -639,6 +639,31 @@ def _construct_hessian_operator(args, matter, field, field_gpu=None):
     )
 
 
+def _species_projectors(matter, H_operator, backend="numpy"):
+    # attribute molecule_species are indices [ 0 ... 1 ... ]
+    # for 0 or 1 are indices of species in the attribute species
+    oscillator_species = np.repeat(matter.molecule_species, 3)
+    if len(oscillator_species) != H_operator.N_phonon:
+        raise ValueError(
+            "The molecular species mapping does not match the matter oscillator count"
+        )
+
+    projectors = []
+    for species_index in range(len(matter.species)):
+        # get indices where oscillators' match the species'
+        indices = H_operator.phonon_half_indices[
+            oscillator_species == species_index
+        ]
+        projectors.append(
+            IndicesProjector(
+                dim=H_operator.shape[0],
+                indices=indices,
+                backend=backend,
+            )
+        )
+    return projectors, list(matter.species)
+
+
 def _solve_with_hkpm(args, field, matter, H_operator, projector, projector_names, field_gpu=None):
     J = symplecticJ(N=H_operator.shape[0], dtype=np.complex128, backend=args.backend)
 
@@ -734,9 +759,14 @@ if __name__ == "__main__":
             field=field,
             field_gpu=field_gpu,
         )
+        species_projectors, species_names = _species_projectors(
+            matter,
+            H_operator,
+            backend=args.backend,
+        )
         projector = [
             OperatorProjector(operator=H_operator, projection="photon", backend=args.backend),
-            OperatorProjector(operator=H_operator, projection="matter", backend=args.backend),
+            *species_projectors,
         ]
         result = _solve_with_hkpm(
             args=args,
@@ -744,7 +774,7 @@ if __name__ == "__main__":
             matter=matter,
             H_operator=H_operator,
             projector=projector,
-            projector_names=["photon", "matter"],
+            projector_names=["photon", *species_names],
             field_gpu=field_gpu,
         )
 
