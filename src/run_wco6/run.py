@@ -55,7 +55,7 @@ def parse_args():
         "--N-yz", "--n-yz", "-N",
         dest="N_yz",
         type=int,
-        default=None,
+        required=True,
         help="Initial square-grid size for ky/kz integer indices, as in molecules.ipynb.",
     )
     parser.add_argument(
@@ -125,44 +125,10 @@ def parse_args():
         ),
     )
     parser.add_argument(
-        "--field-dim",
-        type=int,
-        choices=[1, 2],
-        default=1,
-        help=(
-            "Dimension of the in-plane k-vector set. If 1D, one of ky/kz is "
-            "varied and the other is fixed. If 2D, both ky and kz are varied."
-        ),
-    )
-    parser.add_argument(
-        "--field-axis",
-        choices=["z", "y"],
-        default="z",
-        help="For --field-dim 1, choose whether to enumerate kz or ky.",
-    )
-    parser.add_argument(
-        "--n-kyz",
-        type=int,
-        default=None,
-        help="Number of kyz cavity modes. Defaults to len(matter) // 2.",
-    )
-    parser.add_argument(
         "--kx-index",
         type=int,
         default=1,
         help="Standing-wave x mode index, with kx = index * pi / Lx.",
-    )
-    parser.add_argument(
-        "--ky-index",
-        type=int,
-        default=0,
-        help="Fixed periodic y mode index when --field-dim 1 --field-axis z.",
-    )
-    parser.add_argument(
-        "--kz-index",
-        type=int,
-        default=0,
-        help="Fixed periodic z mode index when --field-dim 1 --field-axis y.",
     )
     parser.add_argument(
         "--ignore-V",
@@ -212,10 +178,6 @@ def _composition_tuple(args):
     return composition
 
 
-def _matter_oscillator_count(args):
-    return 3 * sum(_composition_tuple(args))
-
-
 def _frequency_cutoff(args):
     cutoff = getattr(args, "cavity_freq_cutoff", None)
     return args.max_field_freq if cutoff is None else cutoff
@@ -223,34 +185,6 @@ def _frequency_cutoff(args):
 
 def _nufft_eps(args):
     return getattr(args, "nufft_eps", DEFAULT_NUFFT_EPS)
-
-
-def _field_dim(args):
-    return 2 if getattr(args, "N_yz", None) is not None else args.field_dim
-
-
-def _n_kyz(args):
-    if getattr(args, "N_yz", None) is not None:
-        return _field_layout(args)["n_kyz"]
-    if args.n_kyz is not None:
-        if args.n_kyz < 1:
-            raise ValueError("--n-kyz must be positive")
-        return args.n_kyz
-    return max(1, _matter_oscillator_count(args) // 2)
-
-
-def _kyz_indices(args):
-    n_kyz = _n_kyz(args)
-    if args.field_dim == 1:
-        if args.field_axis == "z":
-            return [(args.ky_index, j) for j in range(n_kyz)]
-        if args.field_axis == "y":
-            return [(i, args.kz_index) for i in range(n_kyz)]
-        raise ValueError("--field-axis must be either 'z' or 'y'")
-
-    n_ky = int(np.ceil(np.sqrt(n_kyz)))
-    n_kz = int(np.ceil(n_kyz / n_ky))
-    return [(i, j) for i in range(n_ky) for j in range(n_kz)][:n_kyz]
 
 
 def _field_layout(args):
@@ -269,26 +203,14 @@ def _field_layout(args):
     nx = np.array([args.kx_index], dtype=np.float64)
     kx = nx * np.pi / Lx
 
-    N_yz = getattr(args, "N_yz", None)
-    if N_yz is None:
-        nyz = np.array([[i, j] for i, j in _kyz_indices(args)], dtype=np.float64)
-        max_ny = np.max(nyz[:, 0])
-        max_nz = np.max(nyz[:, 1])
-        max_nyz = np.sqrt(max_ny**2 + max_nz**2)
-    else:
-        if N_yz < 1:
-            raise ValueError("--N-yz must be positive")
-        nyz = np.array(
-            [[i, j] for j in range(N_yz) for i in range(N_yz)],
-            dtype=np.float64,
-        )
-        max_nyz = np.sqrt(2 * N_yz**2)
-
-    if np.isclose(max_nyz, 0.0):
-        raise ValueError(
-            "Cannot infer Lyz when all generated ky/kz indices are zero. "
-            "Increase --N-yz/--n-kyz or choose a nonzero --ky-index/--kz-index."
-        )
+    N_yz = args.N_yz
+    if N_yz < 1:
+        raise ValueError("--N-yz must be positive")
+    nyz = np.array(
+        [[i, j] for j in range(N_yz) for i in range(N_yz)],
+        dtype=np.float64,
+    )
+    max_nyz = np.sqrt(2 * N_yz**2)
 
     Lyz = CONST.calculate_cavity_Lx(
         args.max_field_freq,
@@ -320,8 +242,6 @@ def _field_layout(args):
 
 
 def _composition_from_kvectors(args):
-    if getattr(args, "N_yz", None) is None:
-        raise ValueError("--composition is required unless --N-yz is provided")
     if getattr(args, "dipole_kvec_ratio", 1.0) <= 0:
         raise ValueError("--dipole-kvec-ratio must be positive")
     n_each = int(_field_layout(args)["n_kyz"] * 1 / 3 * getattr(args, "dipole_kvec_ratio", 1.0))
@@ -470,20 +390,44 @@ def _construct_system(args):
     return matter, field, field_gpu
 
 
-def _construct_hessian(method, matter, field, rabi_splitting_cm, backend="numpy"):
+def _resolve_coupling_strength(matter, rabi_splitting_cm):
+    """Resolve a shared per-species Rabi splitting into microscopic ``g``.
+
+    Each molecular species is normalized by its own number of dipole-active
+    coordinates.  Both species therefore have the requested collective Rabi
+    splitting, while their microscopic coupling strengths differ with mass.
+    """
+    oscillator_species = np.repeat(np.asarray(matter.molecule_species), 3)
+    if oscillator_species.shape != (len(matter),):
+        raise ValueError("oscillator species labels do not match the matter dimension")
+
+    coupling = np.empty(len(matter), dtype=np.float64)
+    for species_index in np.unique(oscillator_species):
+        mask = oscillator_species == species_index
+        coupling[mask] = CONST.compute_coupling_strength(
+            rabi_splitting_cm,
+            N=int(np.count_nonzero(mask)),
+            masses=np.asarray(matter.masses[mask], dtype=np.float64),
+            frequencies_au=np.asarray(matter.frequencies[mask], dtype=np.float64),
+        )
+    return coupling
+
+
+def _construct_hessian(method, matter, field, g, backend="numpy"):
+    """Construct a Hessian from microscopic coupling strength ``g`` in a.u."""
     if method == "lanczos-dense":
         if backend != "numpy":
             raise ValueError("lanczos-dense is CPU-only; use --backend numpy")
         return HessianDenseCoupling(
             phonon=matter,
             field=field,
-            rabi_splitting_cm=rabi_splitting_cm,
+            coupling_strength=g,
         )
     if method == "lanczos-fft":
         return HessianNUFFTCoupling(
             phonon=matter,
             field=field,
-            rabi_splitting_cm=rabi_splitting_cm,
+            coupling_strength=g,
             backend=backend,
         )
     raise ValueError(f"Unsupported HKPM method: {method}")
@@ -539,13 +483,10 @@ def _hkpm_metadata(args, matter, field, H_operator, projector, J):
         "nufft_eps": _nufft_eps(args),
         "N_yz": layout["N_yz"],
         "n_kyz_initial": layout["n_kyz_initial"],
-        "n_kyz": _n_kyz(args),
+        "n_kyz": layout["n_kyz"],
         "dipole_kvec_ratio": getattr(args, "dipole_kvec_ratio", None),
-        "field_dim": _field_dim(args),
-        "field_axis": args.field_axis,
+        "field_dim": 2,
         "kx_index": args.kx_index,
-        "ky_index": args.ky_index,
-        "kz_index": args.kz_index,
         "composition": _composition_tuple(args),
         "matter_N": len(matter),
         "matter_R_shape": _shape_of(getattr(matter, "R", None)),
@@ -589,11 +530,8 @@ def _symplectic_metadata(args, matter, field):
         "n_kyz_initial": layout["n_kyz_initial"],
         "n_kyz": layout["n_kyz"],
         "dipole_kvec_ratio": getattr(args, "dipole_kvec_ratio", None),
-        "field_dim": _field_dim(args),
-        "field_axis": args.field_axis,
+        "field_dim": 2,
         "kx_index": args.kx_index,
-        "ky_index": args.ky_index,
-        "kz_index": args.kz_index,
         "composition": _composition_tuple(args),
         "matter_N": len(matter),
         "matter_R_shape": _shape_of(getattr(matter, "R", None)),
@@ -615,7 +553,7 @@ def _symplectic_metadata(args, matter, field):
     }
 
 
-def _construct_hessian_operator(args, matter, field, field_gpu=None):
+def _construct_hessian_operator(args, matter, field, coupling_strength, field_gpu=None):
     if args.backend == "cupy" and args.method != "lanczos-fft":
         raise ValueError("--backend cupy is only supported for --method lanczos-fft")
 
@@ -626,7 +564,7 @@ def _construct_hessian_operator(args, matter, field, field_gpu=None):
             args.method,
             matter,
             field_gpu,
-            args.coupling_strength_cm,
+            coupling_strength,
             backend="cupy",
         )
 
@@ -634,7 +572,7 @@ def _construct_hessian_operator(args, matter, field, field_gpu=None):
         args.method,
         matter,
         field,
-        args.coupling_strength_cm,
+        coupling_strength,
         backend="numpy",
     )
 
@@ -699,11 +637,11 @@ def _solve_with_hkpm(args, field, matter, H_operator, projector, projector_names
     return _as_numpy_hkpm_result(kpm_result)
 
 
-def _solve_with_symplectic(matter, field, rabi_splitting_cm, full_mode_content=False):
+def _solve_with_symplectic(matter, field, g, full_mode_content=False):
     H_operator = HessianDenseCoupling(
         phonon=matter,
         field=field,
-        rabi_splitting_cm=rabi_splitting_cm,
+        coupling_strength=g,
     )
     H_dense = np.real_if_close(H_operator @ np.eye(H_operator.shape[0]))
     H_dense = np.asarray(H_dense, dtype=np.float64)
@@ -743,12 +681,13 @@ if __name__ == "__main__":
         print(f"Force rewriting existing {args.method} result in {output_path}")
 
     matter, field, field_gpu = _construct_system(args)
+    g = _resolve_coupling_strength(matter, args.coupling_strength_cm)
 
     if args.method == "symplectic":
         result = _solve_with_symplectic(
             matter,
             field,
-            args.coupling_strength_cm,
+            g,
             full_mode_content=args.full_mode_content,
         )
         result["metadata"] = _symplectic_metadata(args, matter, field)
@@ -758,6 +697,7 @@ if __name__ == "__main__":
             matter=matter,
             field=field,
             field_gpu=field_gpu,
+            coupling_strength=g,
         )
         species_projectors, species_names = _species_projectors(
             matter,

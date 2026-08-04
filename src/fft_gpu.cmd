@@ -33,7 +33,6 @@ for freq_disorder in 10 20 30 40 50; do
 		--field-freq "$base_freq" \
 		--max-field-freq "$max_freq" \
 		--cavity-freq-cutoff "$cutoff_freq" \
-		--field-dim 2 \
 		-N "$nyz" \
 		-s "$seed" \
 		-g "$g" \
@@ -48,7 +47,6 @@ for freq_disorder in 10 20 30 40 50; do
 		--field-freq "$base_freq" \
 		--max-field-freq "$max_freq" \
 		--cavity-freq-cutoff "$cutoff_freq" \
-		--field-dim 2 \
 		-N "$nyz" \
 		-s "$seed" \
 		-g "$g" \
