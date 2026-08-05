@@ -62,7 +62,7 @@ def parse_args():
         "--N-yz", "--n-yz", "-N",
         dest="N_yz",
         type=int,
-        default=None,
+        required=True,
         help="Initial square-grid size for ky/kz integer indices, as in molecules.ipynb.",
     )
     parser.add_argument(
@@ -132,44 +132,10 @@ def parse_args():
         ),
     )
     parser.add_argument(
-        "--field-dim",
-        type=int,
-        choices=[1, 2],
-        default=1,
-        help=(
-            "Dimension of the in-plane k-vector set. If 1D, one of ky/kz is "
-            "varied and the other is fixed. If 2D, both ky and kz are varied."
-        ),
-    )
-    parser.add_argument(
-        "--field-axis",
-        choices=["z", "y"],
-        default="z",
-        help="For --field-dim 1, choose whether to enumerate kz or ky.",
-    )
-    parser.add_argument(
-        "--n-kyz",
-        type=int,
-        default=None,
-        help="Number of kyz cavity modes. Defaults to len(matter) // 2.",
-    )
-    parser.add_argument(
         "--kx-index",
         type=int,
         default=1,
         help="Standing-wave x mode index, with kx = index * pi / Lx.",
-    )
-    parser.add_argument(
-        "--ky-index",
-        type=int,
-        default=0,
-        help="Fixed periodic y mode index when --field-dim 1 --field-axis z.",
-    )
-    parser.add_argument(
-        "--kz-index",
-        type=int,
-        default=0,
-        help="Fixed periodic z mode index when --field-dim 1 --field-axis y.",
     )
     parser.add_argument(
         "--ignore-V",
@@ -388,12 +354,12 @@ def _as_numpy_ipr_result(ipr_result):
     return ipr_result
 
 
-def _solve_symplectic_ipr(args, matter, field):
+def _solve_symplectic_ipr(args, matter, field, coupling_strength):
     start = time.time()
     result = RUN._solve_with_symplectic(
         matter,
         field,
-        args.coupling_strength_cm,
+        coupling_strength,
         full_mode_content=True,
     )
 
@@ -558,12 +524,13 @@ def _ipr_moment_count(args):
     return args.max_moment if args.max_moment is not None else args.kpm_moments
 
 
-def _solve_hkpm_ipr(args, matter, field, field_gpu):
+def _solve_hkpm_ipr(args, matter, field, field_gpu, coupling_strength):
     H_operator = RUN._construct_hessian_operator(
         args,
         matter=matter,
         field=field,
         field_gpu=field_gpu,
+        coupling_strength=coupling_strength,
     )
     projectors = _ipr_projectors(args, matter, H_operator)
     projector, _ = projectors["matter"]
@@ -689,11 +656,21 @@ if __name__ == "__main__":
         print(f"Force rewriting existing {args.method} IPR result in {output_path}")
 
     matter, field, field_gpu = _construct_system(args)
+    coupling_strength = RUN._resolve_coupling_strength(
+        matter,
+        args.coupling_strength_cm,
+    )
 
     if args.method == "symplectic":
-        result = _solve_symplectic_ipr(args, matter, field)
+        result = _solve_symplectic_ipr(args, matter, field, coupling_strength)
     else:
-        result = _solve_hkpm_ipr(args, matter, field, field_gpu)
+        result = _solve_hkpm_ipr(
+            args,
+            matter,
+            field,
+            field_gpu,
+            coupling_strength,
+        )
 
     result_dict = _result_dictionary(args, result)
     output_path = _write_result(args, result_dict)

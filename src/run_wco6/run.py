@@ -7,7 +7,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 DEFAULT_OUTPUT_DIR = REPO_ROOT.parent / "datadump"
-DEFAULT_NUFFT_EPS = 1e-9
+DEFAULT_NUFFT_EPS = 1e-5
 
 import numpy as np
 
