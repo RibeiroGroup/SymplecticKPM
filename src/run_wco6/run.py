@@ -56,7 +56,10 @@ def parse_args():
         dest="N_yz",
         type=int,
         required=True,
-        help="Initial square-grid size for ky/kz integer indices, as in molecules.ipynb.",
+        help=(
+            "Positive ky/kz integer-index extent. Indices run symmetrically "
+            "from -(N_yz - 1) through N_yz - 1."
+        ),
     )
     parser.add_argument(
         "--composition", "-c",
@@ -206,8 +209,9 @@ def _field_layout(args):
     N_yz = args.N_yz
     if N_yz < 1:
         raise ValueError("--N-yz must be positive")
+    transverse_indices = range(-(N_yz - 1), N_yz)
     nyz = np.array(
-        [[i, j] for j in range(N_yz) for i in range(N_yz)],
+        [[i, j] for j in transverse_indices for i in transverse_indices],
         dtype=np.float64,
     )
     max_nyz = np.sqrt(2 * N_yz**2)

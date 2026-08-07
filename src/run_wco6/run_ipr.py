@@ -63,7 +63,10 @@ def parse_args():
         dest="N_yz",
         type=int,
         required=True,
-        help="Initial square-grid size for ky/kz integer indices, as in molecules.ipynb.",
+        help=(
+            "Positive ky/kz integer-index extent. Indices run symmetrically "
+            "from -(N_yz - 1) through N_yz - 1."
+        ),
     )
     parser.add_argument(
         "--composition", "-c",
