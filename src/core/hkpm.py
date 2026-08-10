@@ -1007,7 +1007,7 @@ class LanczosHKPM(BaseHKPM):
                 return self.xp.add.reduceat(local, group_offsets)
 
             # from here is the regular recurrence to compute the moment of the Chebyshev
-            # except the _ipr_local_moment is used. This method will produce the multiple
+            # except the _ipr_local_moment is used. This method will produce multiple
             # moments with same number as the specified indices. i-th moment is the moment
             # produce by running the process with projector on the sole i-th photon/phonon.
             alpha_prev_a = alpha_ref_a
@@ -1035,7 +1035,9 @@ class LanczosHKPM(BaseHKPM):
 
             # calculating rho, a.k.a. the DOS
             rho_batch_a = (moments_a.real.astype(real_dtype, copy=False).T @ weighted_T) / denom_w
+            del moments_a
             rho_batch_b = (moments_b.real.astype(real_dtype, copy=False).T @ weighted_T) / denom_w
+            del moments_b
 
             rho_batch_a = rho_batch_a * rho_scale
             rho_batch_b = rho_batch_b * rho_scale
@@ -1055,20 +1057,33 @@ class LanczosHKPM(BaseHKPM):
                     # this list mapping : channel's index -> position (local idx of group)
                     channel_batch_positions[channel_index].append(position)
 
+            reduction_itemsize = self.xp.dtype(real_dtype).itemsize
+            target_reduction_bytes = 128 * 1024**2
+            reduction_chunk_size = max(
+                1,
+                target_reduction_bytes // (grid_size * reduction_itemsize),
+            )
+
             for channel_index, batch_positions in enumerate(channel_batch_positions):
                 # loop over each channel, skip those without group in this batch
                 if not batch_positions:
                     continue
                 # get the batch of positions, e.g. local idx points to group
                 positions = self.xp.asarray(batch_positions, dtype=int)
-                rho_sums[channel_index] += 0.5 * self.xp.sum(
-                    rho_batch_a[positions] + rho_batch_b[positions],
-                    axis=0,
-                )
-                rho2_sums[channel_index] += self.xp.sum(
-                    rho_batch_a[positions] * rho_batch_b[positions],
-                    axis=0,
-                )
+                for chunk_start in range(0, len(batch_positions), reduction_chunk_size):
+                    chunk_stop = min(
+                        chunk_start + reduction_chunk_size,
+                        len(batch_positions),
+                    )
+                    chunk_positions = positions[chunk_start:chunk_stop]
+                    rho_chunk_a = rho_batch_a[chunk_positions]
+                    rho_chunk_b = rho_batch_b[chunk_positions]
+                    rho_sums[channel_index] += 0.5 * (
+                        self.xp.sum(rho_chunk_a, axis=0)
+                        + self.xp.sum(rho_chunk_b, axis=0)
+                    )
+                    rho_chunk_a *= rho_chunk_b
+                    rho2_sums[channel_index] += self.xp.sum(rho_chunk_a, axis=0)
 
         self.alpha_curr, self.alpha_prev = alpha_curr_a, alpha_prev_a
 
