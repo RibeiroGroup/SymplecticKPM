@@ -134,6 +134,15 @@ def parse_args():
         help="Standing-wave x mode index, with kx = index * pi / Lx.",
     )
     parser.add_argument(
+        "--positive-k-components",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help=(
+            "Keep only transverse modes with positive ky and kz integer "
+            "components. Disabled by default."
+        ),
+    )
+    parser.add_argument(
         "--ignore-V",
         action=argparse.BooleanOptionalAction,
         default=True,
@@ -214,6 +223,16 @@ def _field_layout(args):
         [[i, j] for j in transverse_indices for i in transverse_indices],
         dtype=np.float64,
     )
+    n_kyz_initial = int(len(nyz))
+    positive_k_components = getattr(args, "positive_k_components", False)
+    if positive_k_components:
+        nyz = nyz[np.all(nyz > 0, axis=1)]
+        if len(nyz) == 0:
+            raise ValueError(
+                "No transverse k-vectors remain after applying "
+                "--positive-k-components. Increase --N-yz or disable the option."
+            )
+    n_kyz_positive_filtered = int(len(nyz))
     max_nyz = np.sqrt(2 * N_yz**2)
 
     Lyz = CONST.calculate_cavity_Lx(
@@ -238,8 +257,10 @@ def _field_layout(args):
         "kyz": kyz[keep],
         "k_vectors": k_vectors[keep],
         "omega_cm": omega_cm[keep],
-        "n_kyz_initial": int(len(kyz)),
+        "n_kyz_initial": n_kyz_initial,
         "n_kyz": int(np.count_nonzero(keep)),
+        "positive_k_components": positive_k_components,
+        "n_kyz_positive_filtered": n_kyz_positive_filtered,
         "N_yz": N_yz,
         "cavity_freq_cutoff": cutoff,
     }
@@ -267,6 +288,7 @@ def _result_key(args):
         _composition_tuple(args),
         args.seed,
         layout["N_yz"],
+        layout["positive_k_components"],
         layout["n_kyz"],
         layout["cavity_freq_cutoff"],
         args.field_freq,
@@ -487,6 +509,8 @@ def _hkpm_metadata(args, matter, field, H_operator, projector, J):
         "nufft_eps": _nufft_eps(args),
         "N_yz": layout["N_yz"],
         "n_kyz_initial": layout["n_kyz_initial"],
+        "positive_k_components": layout["positive_k_components"],
+        "n_kyz_positive_filtered": layout["n_kyz_positive_filtered"],
         "n_kyz": layout["n_kyz"],
         "dipole_kvec_ratio": getattr(args, "dipole_kvec_ratio", None),
         "field_dim": 2,
@@ -532,6 +556,8 @@ def _symplectic_metadata(args, matter, field):
         "nufft_eps": _nufft_eps(args),
         "N_yz": layout["N_yz"],
         "n_kyz_initial": layout["n_kyz_initial"],
+        "positive_k_components": layout["positive_k_components"],
+        "n_kyz_positive_filtered": layout["n_kyz_positive_filtered"],
         "n_kyz": layout["n_kyz"],
         "dipole_kvec_ratio": getattr(args, "dipole_kvec_ratio", None),
         "field_dim": 2,

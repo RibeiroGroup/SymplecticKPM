@@ -12,7 +12,7 @@ import numpy as np
 
 import core.constant as CONST
 
-from core.linear_phonon import BundleLinearPhononChain2D
+from core.linear_phonon import LinearPhononChain
 from core.field1D import WaveGuide, FabryPerotCavity
 from core.hessian import HessianNUFFTCoupling, HessianDenseCoupling
 from core.hkpm import LanczosHKPM
@@ -21,7 +21,8 @@ from core.projector import OperatorProjector
 from core.symplectic import full_williamson, get_photon_content, symplecticJ, get_mode_content
 
 """
-Script for running calculation for the phonon- and photon-projected Density of States.
+Script for running calculation for the phonon- and photon-projected Density of
+States for a 1D Dyson phonon chain coupled to a 1D field.
 By default, output pickles are written to ``<repo parent>/datadump`` with names
 like ``waveguide-lanczos-fft.pkl``. Passing ``--output`` can select either a
 directory or a full pickle path.
@@ -68,11 +69,6 @@ def parse_args():
 
     parser.add_argument(
         '--N', '-N', type = int, required = True,
-        help = "Number of phonon atoms, which is also the number of photons modes"
-    )
-
-    parser.add_argument(
-        '--N-bundle', '-Nb', type = int, default = 1,
         help = "Number of phonon atoms, which is also the number of photons modes"
     )
 
@@ -146,7 +142,7 @@ def _result_keys(args):
         setup_key = ("ordered", args.phonon_freq, effective_field_freq, args.coupling_strength_cm)
     else: raise Exception
 
-    run_key = (args.N, args.N_bundle)
+    run_key = args.N
     return setup_key, run_key, args.seed
 
 def _result_dictionary(args, result):
@@ -220,7 +216,11 @@ def _process_field_parameters(args):
     base_frequency = args.phonon_freq if args.field_freq is None else args.field_freq
     max_frequency = args.max_field_freq
 
-    N = args.N * args.N_bundle
+    N = args.N
+    if N <= 1:
+        raise ValueError("--N must be larger than 1")
+    if N % 2 != 0:
+        raise ValueError("--N must be even so the 1D field has N photon modes")
 
     Lx = Ly = CONST.calculate_cavity_length(base_frequency)
     Lz = CONST.calculate_cavity_Lx(max_frequency, base_frequency, N+2)
@@ -238,7 +238,6 @@ def _process_field_parameters(args):
         'kz' : kz_array,
         'kxy' : kxy,
         'ignore_V' : True,
-        'sum_method' : 'nufft'
     }
 
     return field_parameters
@@ -274,8 +273,6 @@ def _process_phonon_parameters(args, Lx, Ly, Lz):
         'Ly': Ly,
         'Lz': Lz,
         "N" : N,
-        "N_bundle" : args.N_bundle,
-        'bundle_direction' : 'x',
         "random_seed" : args.seed,
         "spring_constants" : spring_constants,
         "masses" : args.masses,
@@ -287,7 +284,7 @@ def _process_phonon_parameters(args, Lx, Ly, Lz):
 
 def _construct_phonon(phonon_parameters):
 
-    phonon = BundleLinearPhononChain2D(**phonon_parameters)
+    phonon = LinearPhononChain(**phonon_parameters)
 
     return phonon
 
@@ -319,10 +316,11 @@ def _construct_hessian(method, phonon, field, g, backend="numpy"):
 
 
 def _coupling_strength(args, phonon):
-    return CONST.calculate_rabi_splitting(
-        CONST.convert_wavenumber(args.coupling_strength_cm),
+    return CONST.compute_coupling_strength(
+        args.coupling_strength_cm,
         N=args.N,
         masses=phonon.masses,
+        frequencies_au=np.full(len(phonon), CONST.convert_wavenumber(args.phonon_freq)),
     )
 
 def _as_numpy_hkpm_result(kpm_result):
@@ -348,6 +346,12 @@ def _shape_of(value):
     return tuple(int(dim) for dim in shape)
 
 
+def _phonon_positions_shape(phonon):
+    if hasattr(phonon, "atom_positions"):
+        return _shape_of(phonon.atom_positions())
+    return _shape_of(getattr(phonon, "R", None))
+
+
 def _hkpm_metadata(args, phonon, field, H_operator, projector, J):
     if isinstance(projector, list):
         projector_types = [type(Pi).__name__ for Pi in projector]
@@ -367,8 +371,8 @@ def _hkpm_metadata(args, phonon, field, H_operator, projector, J):
         "field_freq": args.field_freq,
         "effective_field_freq": args.phonon_freq if args.field_freq is None else args.field_freq,
         "max_field_freq": args.max_field_freq,
-        "phonon_N": getattr(phonon, "N", None),
-        "phonon_R_shape": _shape_of(getattr(phonon, "R", None)),
+        "phonon_N": len(phonon),
+        "phonon_positions_shape": _phonon_positions_shape(phonon),
         "kpm_moments": args.kpm_moments,
         "nvecs": args.nvecs,
         "seed": args.seed,

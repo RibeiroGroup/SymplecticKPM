@@ -192,10 +192,105 @@ def _coupling_atom_rx_ryz_data(phonon):
 
     return Rx, Ryz, np.stack(U_groups, axis=0)
 
+def _matter_position_dipole_data(matter):
+    # get the atoms/molecules' postions and dipole orientation
+    if hasattr(matter, "scaled_atom_positions"):
+        # NUFFT-scaled position
+        R = np.asarray(matter.scaled_atom_positions())
+        u = np.asarray(matter.u)
+        return R, u, True
+    # get physical, non-scaled position
+    R, u = _physical_atom_data(matter)
+    return R, u, False
+
+
+def _eval_mode_function(field, R, matter=None, scaled=False):
+    if scaled:
+        try:
+            return field.eval_mode_function(R, scaled=True)
+        except TypeError:
+            if matter is None:
+                raise
+            R = np.asarray(matter.atom_positions())
+            return field.eval_mode_function(R)
+    return field.eval_mode_function(R)
+
+
+def get_qf(matter, field):
+    R, u, eval_scaled = _matter_position_dipole_data(matter)
+
+    fTE, fTM = _eval_mode_function(field, R, matter=matter, scaled=eval_scaled)
+
+    # evaluate the dot product between the mode profile (TE, TM) and the 
+    # dipole orientation
+    q_fTE = np.einsum('kni,ni->kn', fTE, u)
+    q_fTM = np.einsum('kni,ni->kn', fTM, u)
+    q_f = np.vstack([q_fTE, q_fTM])
+    return q_f
+
+
+def get_self_dse_diagonal(q_f, coupling_strength):
+    """
+    Return the self-dipole, mode-summed DSE diagonal, given by:
+        DSE(i) = g_i**2 SUM_k |u_i . f_k(R_i)|**2
+    For index i of the dipole
+    """
+    return (coupling_strength ** 2) * np.sum(np.abs(q_f) ** 2, axis=0)
+
+
+def get_self_dse_diagonal_from_system(
+    matter,
+    field,
+    coupling_strength,
+    max_mode_atom_elements=10_000_000,
+):
+    """
+    Compute the self-only DSE diagonal without materializing the full
+    ``(N_photon, N_matter)`` mode-projection matrix.
+    """
+    R, u, eval_scaled = _matter_position_dipole_data(matter)
+    N_matter = len(matter)
+    if R.shape[0] != N_matter or u.shape[0] != N_matter:
+        raise ValueError("matter positions and dipoles must match len(matter)")
+
+    max_mode_atom_elements = int(max_mode_atom_elements)
+    if max_mode_atom_elements < 1:
+        raise ValueError("max_mode_atom_elements must be positive")
+
+    if hasattr(field, "k"):
+        n_base_modes = len(field.k)
+    else:
+        n_base_modes = _n_photon(field) // 2
+    chunk_size = max(1, int(max_mode_atom_elements) // max(1, n_base_modes))
+    dse = np.empty(N_matter, dtype=np.float64)
+
+    for start in range(0, N_matter, chunk_size):
+        stop = min(start + chunk_size, N_matter)
+        R_chunk = R[start:stop]
+        if eval_scaled:
+            try:
+                fTE, fTM = field.eval_mode_function(R_chunk, scaled=True)
+            except TypeError:
+                R_chunk = np.asarray(matter.atom_positions())[start:stop]
+                fTE, fTM = field.eval_mode_function(R_chunk)
+        else:
+            fTE, fTM = field.eval_mode_function(R_chunk)
+
+        u_chunk = u[start:stop]
+        q_fTE = np.einsum("kni,ni->kn", fTE, u_chunk)
+        q_fTM = np.einsum("kni,ni->kn", fTM, u_chunk)
+        dse[start:stop] = (
+            np.sum(np.abs(q_fTE) ** 2, axis=0)
+            + np.sum(np.abs(q_fTM) ** 2, axis=0)
+        )
+
+    return (coupling_strength ** 2) * dse
+
 
 def get_interaction_matrices(
         matter,
         field,
+        q_f,
         coupling_strength : float,
         dtype = np.complex128,
         ):
@@ -223,32 +318,6 @@ def get_interaction_matrices(
     """
 
     g = coupling_strength
-
-    # get the atoms/molecules' postions and dipole orientation
-    if hasattr(matter, "scaled_atom_positions"):
-        # NUFFT-scaled position
-        R = np.asarray(matter.scaled_atom_positions())
-        u = np.asarray(matter.u)
-        eval_scaled = True
-    else:
-        # get physical, non-scaled position
-        R, u = _physical_atom_data(matter)
-        eval_scaled = False
-
-    if eval_scaled:
-        try:
-            fTE, fTM = field.eval_mode_function(R, scaled=True)
-        except TypeError:
-            R = np.asarray(matter.atom_positions())
-            fTE, fTM = field.eval_mode_function(R)
-    else:
-        fTE, fTM = field.eval_mode_function(R)
-
-    # evaluate the dot product between the mode profile (TE, TM) and the 
-    # dipole orientation
-    q_fTE = np.einsum('kni,ni->kn', fTE, u)
-    q_fTM = np.einsum('kni,ni->kn', fTM, u)
-    q_f = np.vstack([q_fTE, q_fTM])
 
     wk = np.tile(field.k * CONST.c, 2)[:,None]
 
@@ -288,6 +357,9 @@ class BaseHessian(LinearOperator):
         self.phonon_half_indices = np.arange(self.N_phonon)
         self.photon_half_indices = np.arange(self.N_phonon, self.N)
 
+        self.q_f = get_qf(matter=phonon, field=field)
+        self.dse = get_self_dse_diagonal(self.q_f, self.g)
+
         super().__init__(shape=(2 * self.N, 2 * self.N), dtype=dtype)
 
     def _split(self, X):
@@ -310,10 +382,9 @@ class BaseHessian(LinearOperator):
         field_result = self._field_hessian.matmat(np.vstack([q_photon, p_photon]))
 
         result[: self.N_phonon, :] = phonon_result[: self.N_phonon, :]
-        if np.isscalar(self.g):
-            result[: self.N_phonon, :] += (self.g ** 2) * q_phonon
-        else:
-            result[: self.N_phonon, :] += (self.g[:, None] ** 2) * q_phonon
+
+        result[: self.N_phonon, :] += self.dse[:, None] * q_phonon
+
         result[self.N : self.N + self.N_phonon, :] = phonon_result[self.N_phonon :, :]
         result[self.N_phonon : self.N, :] = field_result[: self.N_photon, :]
         result[self.N + self.N_phonon :, :] = field_result[self.N_photon :, :]
@@ -398,6 +469,7 @@ class HessianDenseCoupling(BaseHessian):
         self.I_q_phi, self.I_q_pi = get_interaction_matrices(
             matter=phonon,
             field=field,
+            q_f=self.q_f,
             coupling_strength=self.g,
             dtype=dtype,
         )
@@ -464,7 +536,8 @@ class HessianNUFFTCouplingMixin:
 
         self.phonon = phonon
         self.field = field
-        self.g = _validate_coupling_strength(phonon, coupling_strength)
+        g = _validate_coupling_strength(phonon, coupling_strength)
+        self.g = g
         if not np.isscalar(self.g):
             self.g = self.xp.asarray(self.g)
         self.N_phonon = len(phonon)
@@ -492,6 +565,9 @@ class HessianNUFFTCouplingMixin:
 
         self.phonon_half_indices = self.xp.arange(self.N_phonon)
         self.photon_half_indices = self.xp.arange(self.N_phonon, self.N)
+        self.dse = self.xp.asarray(
+            get_self_dse_diagonal_from_system(phonon, field, g)
+        )
 
     def _split(self, X):
         return (
@@ -515,10 +591,7 @@ class HessianNUFFTCouplingMixin:
         )
 
         result[: self.N_phonon, :] = phonon_result[: self.N_phonon, :]
-        if np.isscalar(self.g):
-            result[: self.N_phonon, :] += (self.g ** 2) * q_phonon
-        else:
-            result[: self.N_phonon, :] += (self.g[:, None] ** 2) * q_phonon
+        result[: self.N_phonon, :] += self.dse[:, None] * q_phonon
         result[self.N : self.N + self.N_phonon, :] = phonon_result[self.N_phonon :, :]
         result[self.N_phonon : self.N, :] = field_result[: self.N_photon, :]
         result[self.N + self.N_phonon :, :] = field_result[self.N_photon :, :]
@@ -810,9 +883,9 @@ def generate_hessian_matrix(
     imaginary mode-function projection multiplied by ``omega_k * g`` and
     ``I_q_pi`` contains the real mode-function projection multiplied by ``g``.
 
-    The dipole self-energy is added to the phonon coordinate block as
-    ``H[q_phonon, q_phonon] += diag(g_i**2)``. For scalar coupling this is
-    ``g**2`` times the identity on the phonon coordinate block.
+    The self-only dipole self-energy is added to the phonon coordinate block
+    as ``H[q_phonon, q_phonon] += diag(g_i**2 * sum_k |u_i . f_k(R_i)|**2)``.
+    Cross-dipole terms are not included.
     """
     N_phonon = len(phonon)
     N_photon = _n_photon(field)
@@ -828,9 +901,12 @@ def generate_hessian_matrix(
     if field_hessian.shape != (2 * N_photon, 2 * N_photon):
         raise ValueError("field Hessian has an unexpected shape")
 
+    # get the u \cdot f(R) \in R^{Nk x Nm}, Nk = # photon modes, Nm = # matter modes
+    q_f = get_qf(matter = phonon, field = field)
     I_q_phi, I_q_pi = get_interaction_matrices(
         matter=phonon,
         field=field,
+        q_f = q_f,
         coupling_strength=g,
         dtype=dtype,
     )
@@ -846,7 +922,8 @@ def generate_hessian_matrix(
     p_phonon = slice(N, N + N_phonon)
     p_photon = slice(N + N_phonon, 2 * N)
 
-    dse_diagonal = np.full(N_phonon, g ** 2) if np.isscalar(g) else g ** 2
+    # just the self-dipole term, no cross-dipole interaction terms here
+    dse_diagonal = get_self_dse_diagonal(q_f, g)
 
     hessian[q_phonon, q_phonon] = phonon_hessian[:N_phonon, :N_phonon]
     hessian[q_phonon, q_phonon] += np.diag(dse_diagonal)

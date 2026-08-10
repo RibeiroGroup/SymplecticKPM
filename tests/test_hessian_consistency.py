@@ -15,6 +15,8 @@ from core.hessian import (
     HessianDenseCoupling,
     HessianNUFFTCoupling,
     generate_hessian_matrix,
+    get_qf,
+    get_self_dse_diagonal_from_system,
 )
 from core.molecules import EnsembleYzWCO6
 
@@ -111,11 +113,25 @@ class HessianConsistencyTest(unittest.TestCase):
             atol=1e-11,
         )
 
-    def assert_dse_diagonal(self, matrix, matter, coupling_strength):
+    def assert_dse_diagonal(self, matrix, matter, field, coupling_strength):
         dse_actual = np.diag(matrix[: len(matter), : len(matter)]) - matter.pinning
+        q_f = get_qf(matter=matter, field=field)
+        dse_expected = (coupling_strength**2) * np.sum(np.abs(q_f) ** 2, axis=0)
+        dse_chunked = get_self_dse_diagonal_from_system(
+            matter,
+            field,
+            coupling_strength,
+            max_mode_atom_elements=3,
+        )
         np.testing.assert_allclose(
             dse_actual,
-            coupling_strength**2,
+            dse_expected,
+            rtol=1e-12,
+            atol=1e-12,
+        )
+        np.testing.assert_allclose(
+            dse_chunked,
+            dse_expected,
             rtol=1e-12,
             atol=1e-12,
         )
@@ -128,7 +144,7 @@ class HessianConsistencyTest(unittest.TestCase):
             coupling_strength=coupling_strength,
         )
 
-        self.assert_dse_diagonal(matrix, matter, coupling_strength)
+        self.assert_dse_diagonal(matrix, matter, field, coupling_strength)
 
         dense_operator = HessianDenseCoupling(
             phonon=matter,
