@@ -1223,18 +1223,10 @@ class FabryPerotCavity(BaseField):
 
         kappa = self._as_backend_array(self.kappa)
         k = self._as_backend_array(self.k)
-        normal_scale = xp.divide(
-            kappa,
-            k,
-            out=xp.zeros_like(kappa),
-            where=~xp.isclose(k, 0.0),
-        )
-        parallel_scale = xp.divide(
-            kx,
-            k,
-            out=xp.zeros_like(kx),
-            where=~xp.isclose(k, 0.0),
-        )
+        k_is_zero = xp.isclose(k, 0.0)
+        k_safe = xp.where(k_is_zero, 1.0, k)
+        normal_scale = xp.where(k_is_zero, 0.0, kappa / k_safe)
+        parallel_scale = xp.where(k_is_zero, 0.0, kx / k_safe)
 
         normal_term = (
             prefactor[:, None, None]

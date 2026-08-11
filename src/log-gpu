@@ -1,5 +1,4 @@
-/var/spool/slurmd/job03924/slurm_script: line 25: 1143370 Killed                  python run_wco6/run.py -O "$output_path" -m lanczos-fft --backend cupy --field-freq "$base_freq" --max-field-freq "$max_freq" --cavity-freq-cutoff "$cutoff_freq" -N "$nyz" -s "$seed" -g "$g" --kpm-moments "$kpm_moments" --nvecs "$nvecs" --sqrt-lanczos-process single --nufft-eps "$eps" -c "$com" "$com"
-/var/spool/slurmd/job03924/slurm_script: line 25: 1143500 Killed                  python run_wco6/run.py -O "$output_path" -m lanczos-fft --backend cupy --field-freq "$base_freq" --max-field-freq "$max_freq" --cavity-freq-cutoff "$cutoff_freq" -N "$nyz" -s "$seed" -g "$g" --kpm-moments "$kpm_moments" --nvecs "$nvecs" --sqrt-lanczos-process single --nufft-eps "$eps" -c "$com" "$com"
+DSE chunks (cupy):   0%|          | 0/2309 [00:00<?, ?chunk/s]DSE chunks (cupy):   0%|          | 0/2309 [00:01<?, ?chunk/s]
 Traceback (most recent call last):
   File "/fire/ribeiro/tngu464/symplectic_MQED/src/run_wco6/run.py", line 725, in <module>
     H_operator = _construct_hessian_operator(
@@ -19,13 +18,13 @@ Traceback (most recent call last):
     ...<2 lines>...
         backend=backend,
     )
-  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 773, in HessianNUFFTCoupling
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 901, in HessianNUFFTCoupling
     return HessianNUFFTCouplingGPU(
         phonon=phonon,
     ...<2 lines>...
         dtype=dtype,
     )
-  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 748, in __init__
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 876, in __init__
     self._init_nufft_coupling(
     ~~~~~~~~~~~~~~~~~~~~~~~~~^
         phonon=phonon,
@@ -35,26 +34,36 @@ Traceback (most recent call last):
         ^^^^^^^^^^^^
     )
     ^
-  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 508, in _init_nufft_coupling
-    get_self_dse_diagonal(get_qf(matter=phonon, field=field), g)
-                          ~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 209, in get_qf
-    fTE, fTM = field.eval_mode_function(R, scaled=True)
-               ~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^
-  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/field2D.py", line 892, in eval_mode_function
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 636, in _init_nufft_coupling
+    get_self_dse_diagonal_from_system(phonon, field, g)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 277, in get_self_dse_diagonal_from_system
+    return _get_self_dse_diagonal_from_system_gpu(
+        R,
+    ...<3 lines>...
+        chunk_size,
+    )
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 341, in _get_self_dse_diagonal_from_system_gpu
+    fTE, fTM = field.eval_mode_function(
+               ~~~~~~~~~~~~~~~~~~~~~~~~^
+        field._as_backend_array(R[start:stop], dtype=np.float64),
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        scaled=True,
+        ^^^^^^^^^^^^
+    )
+    ^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/field2D.py", line 897, in eval_mode_function
     return self._eval_mode_function_TE(R), self._eval_mode_function_TM(R)
-           ~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^
-  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/field2D.py", line 1184, in _eval_mode_function_TE
-    phase = np.exp(1j * (self._scaled_kxR(R, 1) + self._scaled_kxR(R, 2)))
-                         ~~~~~~~~~~~~~~~~^^^^^^
-  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/field2D.py", line 872, in _scaled_kxR
-    np.einsum("k,m->km", scaled_k_vectors[:, index], R[:, index])
-    ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/firechk/ribeiro/tngu464/miniconda3/envs/polariton_mm/lib/python3.13/site-packages/numpy/_core/einsumfunc.py", line 1423, in einsum
-    return c_einsum(*operands, **kwargs)
-numpy._core._exceptions._ArrayMemoryError: Unable to allocate 279. GiB for an array with shape (138461, 270054) and data type float64
-/var/spool/slurmd/job03924/slurm_script: line 25: 1143725 Killed                  python run_wco6/run.py -O "$output_path" -m lanczos-fft --backend cupy --field-freq "$base_freq" --max-field-freq "$max_freq" --cavity-freq-cutoff "$cutoff_freq" -N "$nyz" -s "$seed" -g "$g" --kpm-moments "$kpm_moments" --nvecs "$nvecs" --sqrt-lanczos-process single --nufft-eps "$eps" -c "$com" "$com"
-/var/spool/slurmd/job03924/slurm_script: line 25: 1143852 Killed                  python run_wco6/run.py -O "$output_path" -m lanczos-fft --backend cupy --field-freq "$base_freq" --max-field-freq "$max_freq" --cavity-freq-cutoff "$cutoff_freq" -N "$nyz" -s "$seed" -g "$g" --kpm-moments "$kpm_moments" --nvecs "$nvecs" --sqrt-lanczos-process single --nufft-eps "$eps" -c "$com" "$com"
+                                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/field2D.py", line 1226, in _eval_mode_function_TM
+    normal_scale = xp.divide(
+        kappa,
+    ...<2 lines>...
+        where=~xp.isclose(k, 0.0),
+    )
+  File "cupy/_core/_kernel.pyx", line 1262, in cupy._core._kernel.ufunc.__call__
+TypeError: Wrong arguments {'where': array([ True,  True,  True, ...,  True,  True,  True], shape=(85457,))}
+DSE chunks (cupy):   0%|          | 0/2873 [00:00<?, ?chunk/s]DSE chunks (cupy):   0%|          | 0/2873 [00:00<?, ?chunk/s]
 Traceback (most recent call last):
   File "/fire/ribeiro/tngu464/symplectic_MQED/src/run_wco6/run.py", line 725, in <module>
     H_operator = _construct_hessian_operator(
@@ -74,13 +83,13 @@ Traceback (most recent call last):
     ...<2 lines>...
         backend=backend,
     )
-  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 773, in HessianNUFFTCoupling
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 901, in HessianNUFFTCoupling
     return HessianNUFFTCouplingGPU(
         phonon=phonon,
     ...<2 lines>...
         dtype=dtype,
     )
-  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 748, in __init__
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 876, in __init__
     self._init_nufft_coupling(
     ~~~~~~~~~~~~~~~~~~~~~~~~~^
         phonon=phonon,
@@ -90,26 +99,36 @@ Traceback (most recent call last):
         ^^^^^^^^^^^^
     )
     ^
-  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 508, in _init_nufft_coupling
-    get_self_dse_diagonal(get_qf(matter=phonon, field=field), g)
-                          ~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 209, in get_qf
-    fTE, fTM = field.eval_mode_function(R, scaled=True)
-               ~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^
-  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/field2D.py", line 892, in eval_mode_function
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 636, in _init_nufft_coupling
+    get_self_dse_diagonal_from_system(phonon, field, g)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 277, in get_self_dse_diagonal_from_system
+    return _get_self_dse_diagonal_from_system_gpu(
+        R,
+    ...<3 lines>...
+        chunk_size,
+    )
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 341, in _get_self_dse_diagonal_from_system_gpu
+    fTE, fTM = field.eval_mode_function(
+               ~~~~~~~~~~~~~~~~~~~~~~~~^
+        field._as_backend_array(R[start:stop], dtype=np.float64),
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        scaled=True,
+        ^^^^^^^^^^^^
+    )
+    ^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/field2D.py", line 897, in eval_mode_function
     return self._eval_mode_function_TE(R), self._eval_mode_function_TM(R)
-           ~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^
-  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/field2D.py", line 1184, in _eval_mode_function_TE
-    phase = np.exp(1j * (self._scaled_kxR(R, 1) + self._scaled_kxR(R, 2)))
-                         ~~~~~~~~~~~~~~~~^^^^^^
-  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/field2D.py", line 872, in _scaled_kxR
-    np.einsum("k,m->km", scaled_k_vectors[:, index], R[:, index])
-    ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/firechk/ribeiro/tngu464/miniconda3/envs/polariton_mm/lib/python3.13/site-packages/numpy/_core/einsumfunc.py", line 1423, in einsum
-    return c_einsum(*operands, **kwargs)
-numpy._core._exceptions._ArrayMemoryError: Unable to allocate 274. GiB for an array with shape (136213, 270054) and data type float64
-/var/spool/slurmd/job03924/slurm_script: line 25: 1144030 Killed                  python run_wco6/run.py -O "$output_path" -m lanczos-fft --backend cupy --field-freq "$base_freq" --max-field-freq "$max_freq" --cavity-freq-cutoff "$cutoff_freq" -N "$nyz" -s "$seed" -g "$g" --kpm-moments "$kpm_moments" --nvecs "$nvecs" --sqrt-lanczos-process single --nufft-eps "$eps" -c "$com" "$com"
-/var/spool/slurmd/job03924/slurm_script: line 25: 1144146 Killed                  python run_wco6/run.py -O "$output_path" -m lanczos-fft --backend cupy --field-freq "$base_freq" --max-field-freq "$max_freq" --cavity-freq-cutoff "$cutoff_freq" -N "$nyz" -s "$seed" -g "$g" --kpm-moments "$kpm_moments" --nvecs "$nvecs" --sqrt-lanczos-process single --nufft-eps "$eps" -c "$com" "$com"
+                                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/field2D.py", line 1226, in _eval_mode_function_TM
+    normal_scale = xp.divide(
+        kappa,
+    ...<2 lines>...
+        where=~xp.isclose(k, 0.0),
+    )
+  File "cupy/_core/_kernel.pyx", line 1262, in cupy._core._kernel.ufunc.__call__
+TypeError: Wrong arguments {'where': array([ True,  True,  True, ...,  True,  True,  True], shape=(105729,))}
+DSE chunks (cupy):   0%|          | 0/3751 [00:00<?, ?chunk/s]DSE chunks (cupy):   0%|          | 0/3751 [00:00<?, ?chunk/s]
 Traceback (most recent call last):
   File "/fire/ribeiro/tngu464/symplectic_MQED/src/run_wco6/run.py", line 725, in <module>
     H_operator = _construct_hessian_operator(
@@ -129,13 +148,13 @@ Traceback (most recent call last):
     ...<2 lines>...
         backend=backend,
     )
-  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 773, in HessianNUFFTCoupling
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 901, in HessianNUFFTCoupling
     return HessianNUFFTCouplingGPU(
         phonon=phonon,
     ...<2 lines>...
         dtype=dtype,
     )
-  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 748, in __init__
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 876, in __init__
     self._init_nufft_coupling(
     ~~~~~~~~~~~~~~~~~~~~~~~~~^
         phonon=phonon,
@@ -145,21 +164,422 @@ Traceback (most recent call last):
         ^^^^^^^^^^^^
     )
     ^
-  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 508, in _init_nufft_coupling
-    get_self_dse_diagonal(get_qf(matter=phonon, field=field), g)
-                          ~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 209, in get_qf
-    fTE, fTM = field.eval_mode_function(R, scaled=True)
-               ~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^
-  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/field2D.py", line 892, in eval_mode_function
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 636, in _init_nufft_coupling
+    get_self_dse_diagonal_from_system(phonon, field, g)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 277, in get_self_dse_diagonal_from_system
+    return _get_self_dse_diagonal_from_system_gpu(
+        R,
+    ...<3 lines>...
+        chunk_size,
+    )
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 341, in _get_self_dse_diagonal_from_system_gpu
+    fTE, fTM = field.eval_mode_function(
+               ~~~~~~~~~~~~~~~~~~~~~~~~^
+        field._as_backend_array(R[start:stop], dtype=np.float64),
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        scaled=True,
+        ^^^^^^^^^^^^
+    )
+    ^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/field2D.py", line 897, in eval_mode_function
     return self._eval_mode_function_TE(R), self._eval_mode_function_TM(R)
-           ~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^
-  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/field2D.py", line 1184, in _eval_mode_function_TE
-    phase = np.exp(1j * (self._scaled_kxR(R, 1) + self._scaled_kxR(R, 2)))
-                         ~~~~~~~~~~~~~~~~^^^^^^
-  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/field2D.py", line 872, in _scaled_kxR
-    np.einsum("k,m->km", scaled_k_vectors[:, index], R[:, index])
-    ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/firechk/ribeiro/tngu464/miniconda3/envs/polariton_mm/lib/python3.13/site-packages/numpy/_core/einsumfunc.py", line 1423, in einsum
-    return c_einsum(*operands, **kwargs)
-numpy._core._exceptions._ArrayMemoryError: Unable to allocate 272. GiB for an array with shape (135029, 270054) and data type float64
+                                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/field2D.py", line 1226, in _eval_mode_function_TM
+    normal_scale = xp.divide(
+        kappa,
+    ...<2 lines>...
+        where=~xp.isclose(k, 0.0),
+    )
+  File "cupy/_core/_kernel.pyx", line 1262, in cupy._core._kernel.ufunc.__call__
+TypeError: Wrong arguments {'where': array([ True,  True,  True, ...,  True,  True,  True], shape=(138461,))}
+DSE chunks (cupy):   0%|          | 0/2251 [00:00<?, ?chunk/s]DSE chunks (cupy):   0%|          | 0/2251 [00:00<?, ?chunk/s]
+Traceback (most recent call last):
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/run_wco6/run.py", line 725, in <module>
+    H_operator = _construct_hessian_operator(
+        args,
+    ...<3 lines>...
+        coupling_strength=g,
+    )
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/run_wco6/run.py", line 593, in _construct_hessian_operator
+    return _construct_hessian(
+        args.method,
+    ...<3 lines>...
+        backend="cupy",
+    )
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/run_wco6/run.py", line 453, in _construct_hessian
+    return HessianNUFFTCoupling(
+        phonon=matter,
+    ...<2 lines>...
+        backend=backend,
+    )
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 901, in HessianNUFFTCoupling
+    return HessianNUFFTCouplingGPU(
+        phonon=phonon,
+    ...<2 lines>...
+        dtype=dtype,
+    )
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 876, in __init__
+    self._init_nufft_coupling(
+    ~~~~~~~~~~~~~~~~~~~~~~~~~^
+        phonon=phonon,
+        ^^^^^^^^^^^^^^
+    ...<2 lines>...
+        dtype=dtype,
+        ^^^^^^^^^^^^
+    )
+    ^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 636, in _init_nufft_coupling
+    get_self_dse_diagonal_from_system(phonon, field, g)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 277, in get_self_dse_diagonal_from_system
+    return _get_self_dse_diagonal_from_system_gpu(
+        R,
+    ...<3 lines>...
+        chunk_size,
+    )
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 341, in _get_self_dse_diagonal_from_system_gpu
+    fTE, fTM = field.eval_mode_function(
+               ~~~~~~~~~~~~~~~~~~~~~~~~^
+        field._as_backend_array(R[start:stop], dtype=np.float64),
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        scaled=True,
+        ^^^^^^^^^^^^
+    )
+    ^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/field2D.py", line 897, in eval_mode_function
+    return self._eval_mode_function_TE(R), self._eval_mode_function_TM(R)
+                                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/field2D.py", line 1226, in _eval_mode_function_TM
+    normal_scale = xp.divide(
+        kappa,
+    ...<2 lines>...
+        where=~xp.isclose(k, 0.0),
+    )
+  File "cupy/_core/_kernel.pyx", line 1262, in cupy._core._kernel.ufunc.__call__
+TypeError: Wrong arguments {'where': array([ True,  True,  True, ...,  True,  True,  True], shape=(83033,))}
+DSE chunks (cupy):   0%|          | 0/2814 [00:00<?, ?chunk/s]DSE chunks (cupy):   0%|          | 0/2814 [00:00<?, ?chunk/s]
+Traceback (most recent call last):
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/run_wco6/run.py", line 725, in <module>
+    H_operator = _construct_hessian_operator(
+        args,
+    ...<3 lines>...
+        coupling_strength=g,
+    )
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/run_wco6/run.py", line 593, in _construct_hessian_operator
+    return _construct_hessian(
+        args.method,
+    ...<3 lines>...
+        backend="cupy",
+    )
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/run_wco6/run.py", line 453, in _construct_hessian
+    return HessianNUFFTCoupling(
+        phonon=matter,
+    ...<2 lines>...
+        backend=backend,
+    )
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 901, in HessianNUFFTCoupling
+    return HessianNUFFTCouplingGPU(
+        phonon=phonon,
+    ...<2 lines>...
+        dtype=dtype,
+    )
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 876, in __init__
+    self._init_nufft_coupling(
+    ~~~~~~~~~~~~~~~~~~~~~~~~~^
+        phonon=phonon,
+        ^^^^^^^^^^^^^^
+    ...<2 lines>...
+        dtype=dtype,
+        ^^^^^^^^^^^^
+    )
+    ^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 636, in _init_nufft_coupling
+    get_self_dse_diagonal_from_system(phonon, field, g)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 277, in get_self_dse_diagonal_from_system
+    return _get_self_dse_diagonal_from_system_gpu(
+        R,
+    ...<3 lines>...
+        chunk_size,
+    )
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 341, in _get_self_dse_diagonal_from_system_gpu
+    fTE, fTM = field.eval_mode_function(
+               ~~~~~~~~~~~~~~~~~~~~~~~~^
+        field._as_backend_array(R[start:stop], dtype=np.float64),
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        scaled=True,
+        ^^^^^^^^^^^^
+    )
+    ^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/field2D.py", line 897, in eval_mode_function
+    return self._eval_mode_function_TE(R), self._eval_mode_function_TM(R)
+                                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/field2D.py", line 1226, in _eval_mode_function_TM
+    normal_scale = xp.divide(
+        kappa,
+    ...<2 lines>...
+        where=~xp.isclose(k, 0.0),
+    )
+  File "cupy/_core/_kernel.pyx", line 1262, in cupy._core._kernel.ufunc.__call__
+TypeError: Wrong arguments {'where': array([ True,  True,  True, ...,  True,  True,  True], shape=(103357,))}
+DSE chunks (cupy):   0%|          | 0/3700 [00:00<?, ?chunk/s]DSE chunks (cupy):   0%|          | 0/3700 [00:00<?, ?chunk/s]
+Traceback (most recent call last):
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/run_wco6/run.py", line 725, in <module>
+    H_operator = _construct_hessian_operator(
+        args,
+    ...<3 lines>...
+        coupling_strength=g,
+    )
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/run_wco6/run.py", line 593, in _construct_hessian_operator
+    return _construct_hessian(
+        args.method,
+    ...<3 lines>...
+        backend="cupy",
+    )
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/run_wco6/run.py", line 453, in _construct_hessian
+    return HessianNUFFTCoupling(
+        phonon=matter,
+    ...<2 lines>...
+        backend=backend,
+    )
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 901, in HessianNUFFTCoupling
+    return HessianNUFFTCouplingGPU(
+        phonon=phonon,
+    ...<2 lines>...
+        dtype=dtype,
+    )
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 876, in __init__
+    self._init_nufft_coupling(
+    ~~~~~~~~~~~~~~~~~~~~~~~~~^
+        phonon=phonon,
+        ^^^^^^^^^^^^^^
+    ...<2 lines>...
+        dtype=dtype,
+        ^^^^^^^^^^^^
+    )
+    ^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 636, in _init_nufft_coupling
+    get_self_dse_diagonal_from_system(phonon, field, g)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 277, in get_self_dse_diagonal_from_system
+    return _get_self_dse_diagonal_from_system_gpu(
+        R,
+    ...<3 lines>...
+        chunk_size,
+    )
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 341, in _get_self_dse_diagonal_from_system_gpu
+    fTE, fTM = field.eval_mode_function(
+               ~~~~~~~~~~~~~~~~~~~~~~~~^
+        field._as_backend_array(R[start:stop], dtype=np.float64),
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        scaled=True,
+        ^^^^^^^^^^^^
+    )
+    ^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/field2D.py", line 897, in eval_mode_function
+    return self._eval_mode_function_TE(R), self._eval_mode_function_TM(R)
+                                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/field2D.py", line 1226, in _eval_mode_function_TM
+    normal_scale = xp.divide(
+        kappa,
+    ...<2 lines>...
+        where=~xp.isclose(k, 0.0),
+    )
+  File "cupy/_core/_kernel.pyx", line 1262, in cupy._core._kernel.ufunc.__call__
+TypeError: Wrong arguments {'where': array([ True,  True,  True, ...,  True,  True,  True], shape=(136213,))}
+DSE chunks (cupy):   0%|          | 0/2214 [00:00<?, ?chunk/s]DSE chunks (cupy):   0%|          | 0/2214 [00:00<?, ?chunk/s]
+Traceback (most recent call last):
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/run_wco6/run.py", line 725, in <module>
+    H_operator = _construct_hessian_operator(
+        args,
+    ...<3 lines>...
+        coupling_strength=g,
+    )
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/run_wco6/run.py", line 593, in _construct_hessian_operator
+    return _construct_hessian(
+        args.method,
+    ...<3 lines>...
+        backend="cupy",
+    )
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/run_wco6/run.py", line 453, in _construct_hessian
+    return HessianNUFFTCoupling(
+        phonon=matter,
+    ...<2 lines>...
+        backend=backend,
+    )
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 901, in HessianNUFFTCoupling
+    return HessianNUFFTCouplingGPU(
+        phonon=phonon,
+    ...<2 lines>...
+        dtype=dtype,
+    )
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 876, in __init__
+    self._init_nufft_coupling(
+    ~~~~~~~~~~~~~~~~~~~~~~~~~^
+        phonon=phonon,
+        ^^^^^^^^^^^^^^
+    ...<2 lines>...
+        dtype=dtype,
+        ^^^^^^^^^^^^
+    )
+    ^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 636, in _init_nufft_coupling
+    get_self_dse_diagonal_from_system(phonon, field, g)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 277, in get_self_dse_diagonal_from_system
+    return _get_self_dse_diagonal_from_system_gpu(
+        R,
+    ...<3 lines>...
+        chunk_size,
+    )
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 341, in _get_self_dse_diagonal_from_system_gpu
+    fTE, fTM = field.eval_mode_function(
+               ~~~~~~~~~~~~~~~~~~~~~~~~^
+        field._as_backend_array(R[start:stop], dtype=np.float64),
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        scaled=True,
+        ^^^^^^^^^^^^
+    )
+    ^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/field2D.py", line 897, in eval_mode_function
+    return self._eval_mode_function_TE(R), self._eval_mode_function_TM(R)
+                                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/field2D.py", line 1226, in _eval_mode_function_TM
+    normal_scale = xp.divide(
+        kappa,
+    ...<2 lines>...
+        where=~xp.isclose(k, 0.0),
+    )
+  File "cupy/_core/_kernel.pyx", line 1262, in cupy._core._kernel.ufunc.__call__
+TypeError: Wrong arguments {'where': array([ True,  True,  True, ...,  True,  True,  True], shape=(81805,))}
+DSE chunks (cupy):   0%|          | 0/2785 [00:00<?, ?chunk/s]DSE chunks (cupy):   0%|          | 0/2785 [00:00<?, ?chunk/s]
+Traceback (most recent call last):
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/run_wco6/run.py", line 725, in <module>
+    H_operator = _construct_hessian_operator(
+        args,
+    ...<3 lines>...
+        coupling_strength=g,
+    )
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/run_wco6/run.py", line 593, in _construct_hessian_operator
+    return _construct_hessian(
+        args.method,
+    ...<3 lines>...
+        backend="cupy",
+    )
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/run_wco6/run.py", line 453, in _construct_hessian
+    return HessianNUFFTCoupling(
+        phonon=matter,
+    ...<2 lines>...
+        backend=backend,
+    )
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 901, in HessianNUFFTCoupling
+    return HessianNUFFTCouplingGPU(
+        phonon=phonon,
+    ...<2 lines>...
+        dtype=dtype,
+    )
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 876, in __init__
+    self._init_nufft_coupling(
+    ~~~~~~~~~~~~~~~~~~~~~~~~~^
+        phonon=phonon,
+        ^^^^^^^^^^^^^^
+    ...<2 lines>...
+        dtype=dtype,
+        ^^^^^^^^^^^^
+    )
+    ^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 636, in _init_nufft_coupling
+    get_self_dse_diagonal_from_system(phonon, field, g)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 277, in get_self_dse_diagonal_from_system
+    return _get_self_dse_diagonal_from_system_gpu(
+        R,
+    ...<3 lines>...
+        chunk_size,
+    )
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 341, in _get_self_dse_diagonal_from_system_gpu
+    fTE, fTM = field.eval_mode_function(
+               ~~~~~~~~~~~~~~~~~~~~~~~~^
+        field._as_backend_array(R[start:stop], dtype=np.float64),
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        scaled=True,
+        ^^^^^^^^^^^^
+    )
+    ^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/field2D.py", line 897, in eval_mode_function
+    return self._eval_mode_function_TE(R), self._eval_mode_function_TM(R)
+                                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/field2D.py", line 1226, in _eval_mode_function_TM
+    normal_scale = xp.divide(
+        kappa,
+    ...<2 lines>...
+        where=~xp.isclose(k, 0.0),
+    )
+  File "cupy/_core/_kernel.pyx", line 1262, in cupy._core._kernel.ufunc.__call__
+TypeError: Wrong arguments {'where': array([ True,  True,  True, ...,  True,  True,  True], shape=(102093,))}
+DSE chunks (cupy):   0%|          | 0/3650 [00:00<?, ?chunk/s]DSE chunks (cupy):   0%|          | 0/3650 [00:00<?, ?chunk/s]
+Traceback (most recent call last):
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/run_wco6/run.py", line 725, in <module>
+    H_operator = _construct_hessian_operator(
+        args,
+    ...<3 lines>...
+        coupling_strength=g,
+    )
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/run_wco6/run.py", line 593, in _construct_hessian_operator
+    return _construct_hessian(
+        args.method,
+    ...<3 lines>...
+        backend="cupy",
+    )
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/run_wco6/run.py", line 453, in _construct_hessian
+    return HessianNUFFTCoupling(
+        phonon=matter,
+    ...<2 lines>...
+        backend=backend,
+    )
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 901, in HessianNUFFTCoupling
+    return HessianNUFFTCouplingGPU(
+        phonon=phonon,
+    ...<2 lines>...
+        dtype=dtype,
+    )
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 876, in __init__
+    self._init_nufft_coupling(
+    ~~~~~~~~~~~~~~~~~~~~~~~~~^
+        phonon=phonon,
+        ^^^^^^^^^^^^^^
+    ...<2 lines>...
+        dtype=dtype,
+        ^^^^^^^^^^^^
+    )
+    ^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 636, in _init_nufft_coupling
+    get_self_dse_diagonal_from_system(phonon, field, g)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 277, in get_self_dse_diagonal_from_system
+    return _get_self_dse_diagonal_from_system_gpu(
+        R,
+    ...<3 lines>...
+        chunk_size,
+    )
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/hessian.py", line 341, in _get_self_dse_diagonal_from_system_gpu
+    fTE, fTM = field.eval_mode_function(
+               ~~~~~~~~~~~~~~~~~~~~~~~~^
+        field._as_backend_array(R[start:stop], dtype=np.float64),
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        scaled=True,
+        ^^^^^^^^^^^^
+    )
+    ^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/field2D.py", line 897, in eval_mode_function
+    return self._eval_mode_function_TE(R), self._eval_mode_function_TM(R)
+                                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^
+  File "/fire/ribeiro/tngu464/symplectic_MQED/src/core/field2D.py", line 1226, in _eval_mode_function_TM
+    normal_scale = xp.divide(
+        kappa,
+    ...<2 lines>...
+        where=~xp.isclose(k, 0.0),
+    )
+  File "cupy/_core/_kernel.pyx", line 1262, in cupy._core._kernel.ufunc.__call__
+TypeError: Wrong arguments {'where': array([ True,  True,  True, ...,  True,  True,  True], shape=(135029,))}
