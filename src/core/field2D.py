@@ -152,7 +152,7 @@ class BaseField:
         return nthreads if nthreads > 0 else None
 
     def _check_R(self, R, shape1=3):
-        R = np.asarray(R)
+        R = self._as_backend_array(R)
         if R.ndim != 2 or R.shape[1] != shape1:
             raise ValueError(f"R must have shape (n_samples, {shape1})")
         return R
@@ -838,14 +838,15 @@ class BaseField:
 
     def _scale_positions(self, R):
         R = self._check_R(R)
-        scale = np.array(
+        scale = self._as_backend_array(
             [
                 self._kx_wavevector_scale,
                 self._kyz_wavevector_scale[0],
                 self._kyz_wavevector_scale[1],
-            ]
+            ],
+            dtype=np.float64,
         )
-        ref = 0.5 * np.array([self.Lx, self.Ly, self.Lz])
+        ref = 0.5 * self._as_backend_array([self.Lx, self.Ly, self.Lz], dtype=np.float64)
         return (R - ref[None, :]) * scale[None, :]
 
     def _scaled_kxR(self, R, index=None):
@@ -858,10 +859,11 @@ class BaseField:
         is exactly ``k_original * R_original``.
         """
         R = self._check_R(R)
-        scaled_k_vectors = self.scaled_k_vectors
-        offset = self._scaled_position_offset()
+        xp = self.xp
+        scaled_k_vectors = self._as_backend_array(self.scaled_k_vectors)
+        offset = self._as_backend_array(self._scaled_position_offset())
         if index is None:
-            return np.einsum("ki,mi->km", scaled_k_vectors, R) + np.einsum(
+            return xp.einsum("ki,mi->km", scaled_k_vectors, R) + xp.einsum(
                 "ki,i->k",
                 scaled_k_vectors,
                 offset,
@@ -869,9 +871,12 @@ class BaseField:
         if not isinstance(index, int) or index < 0 or index >= 3:
             raise ValueError("index must be an integer in [0, 2]")
         return (
-            np.einsum("k,m->km", scaled_k_vectors[:, index], R[:, index])
+            xp.einsum("k,m->km", scaled_k_vectors[:, index], R[:, index])
             + scaled_k_vectors[:, index, None] * offset[index]
         )
+
+    def _scaled_kxR_backend(self, R, index=None):
+        return self._scaled_kxR(R, index=index)
 
     def eval_mode_function(self, R, scaled=False):
         """
@@ -1179,11 +1184,12 @@ class FabryPerotCavity(BaseField):
 
         where eta = kappa_hat cross x_hat, with kappa = (0, ky, kz).
         """
+        xp = self.xp
         R = self._check_R(R)
-        prefactor = self._mode_prefactor()
-        phase = np.exp(1j * (self._scaled_kxR(R, 1) + self._scaled_kxR(R, 2)))
-        standing = np.sin(self._scaled_kxR(R, 0))
-        eta = self._eta()
+        prefactor = self._as_backend_array(self._mode_prefactor())
+        phase = xp.exp(1j * (self._scaled_kxR(R, 1) + self._scaled_kxR(R, 2)))
+        standing = xp.sin(self._scaled_kxR(R, 0))
+        eta = self._as_backend_array(self._eta())
         scalar = (prefactor[:, None] * standing * phase)[:, :, None]
         return scalar * eta[:, None, :]
 
@@ -1203,28 +1209,31 @@ class FabryPerotCavity(BaseField):
 
         where kappa_hat is the unit vector along (0, ky, kz).
         """
+        xp = self.xp
         R = self._check_R(R)
-        prefactor = self._mode_prefactor()
-        phase = np.exp(1j * (self._scaled_kxR(R, 1) + self._scaled_kxR(R, 2)))
-        standing_sin = np.sin(self._scaled_kxR(R, 0))
-        standing_cos = np.cos(self._scaled_kxR(R, 0))
+        prefactor = self._as_backend_array(self._mode_prefactor())
+        phase = xp.exp(1j * (self._scaled_kxR(R, 1) + self._scaled_kxR(R, 2)))
+        standing_sin = xp.sin(self._scaled_kxR(R, 0))
+        standing_cos = xp.cos(self._scaled_kxR(R, 0))
 
-        kappa_unit = self._kappa_unit()
-        kx = self.k_vectors[:, 0]
-        normal = np.zeros_like(self.k_vectors)
+        kappa_unit = self._as_backend_array(self._kappa_unit())
+        kx = self._as_backend_array(self.k_vectors[:, 0])
+        normal = xp.zeros_like(self._as_backend_array(self.k_vectors))
         normal[:, 0] = 1.0
 
-        normal_scale = np.divide(
-            self.kappa,
-            self.k,
-            out=np.zeros_like(self.kappa),
-            where=~np.isclose(self.k, 0.0),
+        kappa = self._as_backend_array(self.kappa)
+        k = self._as_backend_array(self.k)
+        normal_scale = xp.divide(
+            kappa,
+            k,
+            out=xp.zeros_like(kappa),
+            where=~xp.isclose(k, 0.0),
         )
-        parallel_scale = np.divide(
+        parallel_scale = xp.divide(
             kx,
-            self.k,
-            out=np.zeros_like(kx),
-            where=~np.isclose(self.k, 0.0),
+            k,
+            out=xp.zeros_like(kx),
+            where=~xp.isclose(k, 0.0),
         )
 
         normal_term = (

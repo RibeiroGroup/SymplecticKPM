@@ -7,6 +7,16 @@ from scipy.sparse.linalg import LinearOperator, aslinearoperator
 from core import constant as CONST
 
 try:
+    import tqdm
+except ImportError:  # pragma: no cover - tqdm is optional
+    class _TqdmFallback:
+        @staticmethod
+        def tqdm(iterable, *args, **kwargs):
+            return iterable
+
+    tqdm = _TqdmFallback()
+
+try:
     import cupy as cp
     from cupyx.scipy.sparse.linalg import LinearOperator as CuPyLinearOperator
 except ImportError:  # pragma: no cover - cupy is optional
@@ -262,9 +272,24 @@ def get_self_dse_diagonal_from_system(
     else:
         n_base_modes = _n_photon(field) // 2
     chunk_size = max(1, int(max_mode_atom_elements) // max(1, n_base_modes))
+
+    if getattr(field, "backend", "numpy") == "cupy" and _can_compute_dse_on_gpu(field):
+        return _get_self_dse_diagonal_from_system_gpu(
+            R,
+            u,
+            field,
+            coupling_strength,
+            chunk_size,
+        )
+
     dse = np.empty(N_matter, dtype=np.float64)
 
-    for start in range(0, N_matter, chunk_size):
+    chunks = range(0, N_matter, chunk_size)
+    for start in tqdm.tqdm(
+        chunks,
+        desc=f"DSE chunks ({getattr(field, 'backend', 'numpy')})",
+        unit="chunk",
+    ):
         stop = min(start + chunk_size, N_matter)
         R_chunk = R[start:stop]
         if eval_scaled:
@@ -285,6 +310,48 @@ def get_self_dse_diagonal_from_system(
         )
 
     return (coupling_strength ** 2) * dse
+
+
+def _can_compute_dse_on_gpu(field):
+    return (
+        cp is not None
+        and getattr(field, "backend", "numpy") == "cupy"
+        and field.__class__.__name__ == "FabryPerotCavity"
+    )
+
+
+def _get_self_dse_diagonal_from_system_gpu(
+    R,
+    u,
+    field,
+    coupling_strength,
+    chunk_size,
+):
+    xp = field.xp
+    N_matter = R.shape[0]
+    dse = xp.empty(N_matter, dtype=xp.float64)
+
+    chunks = range(0, N_matter, chunk_size)
+    for start in tqdm.tqdm(
+        chunks,
+        desc="DSE chunks (cupy)",
+        unit="chunk",
+    ):
+        stop = min(start + chunk_size, N_matter)
+        fTE, fTM = field.eval_mode_function(
+            field._as_backend_array(R[start:stop], dtype=np.float64),
+            scaled=True,
+        )
+        u_chunk = field._as_backend_array(u[start:stop])
+        q_fTE = xp.einsum("kni,ni->kn", fTE, u_chunk)
+        q_fTM = xp.einsum("kni,ni->kn", fTM, u_chunk)
+        dse[start:stop] = (
+            xp.sum(xp.abs(q_fTE) ** 2, axis=0)
+            + xp.sum(xp.abs(q_fTM) ** 2, axis=0)
+        )
+        cp.cuda.Stream.null.synchronize()
+
+    return (field._as_backend_array(coupling_strength) ** 2) * dse
 
 
 def get_interaction_matrices(
