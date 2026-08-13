@@ -3,6 +3,7 @@ import os
 import numpy as np
 
 from core import constant as CONST
+from core.precision import resolve_precision
 from core.field1D import (
     ElectromagneticFieldHessian,
     ElectromagneticFieldHessianGPU,
@@ -60,12 +61,17 @@ class BaseField:
         nufft_eps=1e-9,
         nufft_nthreads=None,
         backend="numpy",
+        dtype=np.complex128,
     ):
         #
         self.nufft_eps = nufft_eps
         self.nufft_nthreads = self._resolve_nthreads(nufft_nthreads)
         self.backend = self._normalize_backend(backend)
         self.xp = np if self.backend == "numpy" else cp
+        self.precision = resolve_precision(dtype)
+        self.real_dtype = self.precision.real_dtype
+        self.complex_dtype = self.precision.complex_dtype
+        self.dtype = self.complex_dtype
 
         if self.backend == "numpy" and self.nufft_nthreads is None:
             self.nufft_nthreads = 1
@@ -73,8 +79,8 @@ class BaseField:
         self.Lx, self.Ly, self.Lz = Lx, Ly, Lz
         self.V = 1 if ignore_V else Lx * Ly * Lz
 
-        kx = np.asarray(kx, dtype=np.float64)
-        kyz = np.asarray(kyz, dtype=np.float64)
+        kx = np.asarray(kx, dtype=self.real_dtype)
+        kyz = np.asarray(kyz, dtype=self.real_dtype)
         if kx.ndim != 1:
             raise ValueError("kx must be one-dimensional")
         if kyz.ndim != 2 or kyz.shape[1] != 2:
@@ -87,7 +93,7 @@ class BaseField:
         self._kx_wavevector_scale = self._wavevector_scale(self.Lx)
         self._kyz_wavevector_scale = np.array(
             [self._wavevector_scale(self.Ly), self._wavevector_scale(self.Lz)],
-            dtype=np.float64,
+            dtype=self.real_dtype,
 
         )
         # The ``_scaled_*`` arrays are the input wavevectors divided
@@ -166,7 +172,7 @@ class BaseField:
     def _mode_prefactor(self):
         raise NotImplementedError
 
-    def get_hessian(self, form, dtype=np.complex64, backend=None):
+    def get_hessian(self, form, dtype=None, backend=None):
         """Construct the bare electromagnetic-field Hessian.
 
         The TE and TM polarizations have the same mode frequencies, so
@@ -200,6 +206,7 @@ class BaseField:
             If the CuPy operator is requested but CuPy/CuPyX is unavailable.
         """
         backend = self.backend if backend is None else self._normalize_backend(backend)
+        dtype = self.complex_dtype if dtype is None else dtype
         frequencies = np.tile(self.omega, 2)
         if form == "matrix":
             return generate_hessian_matrix(frequencies=frequencies, dtype=dtype)
@@ -250,7 +257,7 @@ class BaseField:
             "n_trans": int(nvecs),
             "eps": self.nufft_eps,
             "isign": +1,
-            "dtype": "complex128",
+            "dtype": self.complex_dtype.name,
         }
         if not self._is_gpu_backend() and self.nufft_nthreads is not None:
             options["nthreads"] = self.nufft_nthreads
@@ -266,7 +273,7 @@ class BaseField:
                 raise RuntimeError(
                     "cufinufft failed to create a 2D type-3 reusable plan "
                     f"with n_trans={int(nvecs)}, eps={self.nufft_eps}, "
-                    "dtype='complex128'"
+                    f"dtype='{self.complex_dtype.name}'"
                 ) from exc
         if finufft is None:
             raise ImportError("finufft is required for field NUFFT sums: pip install finufft")
@@ -403,27 +410,27 @@ class BaseField:
         if cache_key in self._nufft_geometry_cache:
             return self._nufft_geometry_cache[cache_key]
 
-        Ryz_backend = self._as_backend_array(Ryz, dtype=np.float64)
+        Ryz_backend = self._as_backend_array(Ryz, dtype=self.real_dtype)
         source_y = self._as_backend_contiguous(
             y_sign * Ryz_backend[:, 0],
-            dtype=np.float64,
+            dtype=self.real_dtype,
         )
-        source_z = self._as_backend_contiguous(Ryz_backend[:, 1], dtype=np.float64)
+        source_z = self._as_backend_contiguous(Ryz_backend[:, 1], dtype=self.real_dtype)
 
         static = self._backend_static_arrays()
         # scaled_k refer to scaled k-vector, 
         scaled_kyz = static["scaled_kyz"]
-        scaled_ky = self._as_backend_contiguous(scaled_kyz[:, 0], dtype=np.float64)
-        scaled_kz = self._as_backend_contiguous(scaled_kyz[:, 1], dtype=np.float64)
+        scaled_ky = self._as_backend_contiguous(scaled_kyz[:, 0], dtype=self.real_dtype)
+        scaled_kz = self._as_backend_contiguous(scaled_kyz[:, 1], dtype=self.real_dtype)
 
         # while k_scale refer to unit: 2 * pi/L
-        kyz_scale = self._as_backend_array(self._kyz_wavevector_scale, dtype=np.float64)
+        kyz_scale = self._as_backend_array(self._kyz_wavevector_scale, dtype=self.real_dtype)
 
         # phase associate with rescaling the coordinates:
         # tilde{R} = (2 * pi  / L)* (R - L / 2) \in [-pi, pi] 
         # hence, the phase is exp(i * dk * L/2); dk = 2 * pi / L
         phase_offset = 0.5 * self._as_backend_array(
-            np.array([self.Ly, self.Lz], dtype=np.float64)
+            np.array([self.Ly, self.Lz], dtype=self.real_dtype)
         ) * kyz_scale
         phase = self.xp.exp(
             1j * (
@@ -469,7 +476,7 @@ class BaseField:
         """
         if cp is not None and isinstance(Rx, cp.ndarray):
             Rx = cp.asnumpy(Rx)
-        Rx = np.asarray(Rx, dtype=np.float64)
+        Rx = np.asarray(Rx, dtype=self.real_dtype)
         if Rx.ndim == 0:
             Rx = Rx[None]
         if Rx.ndim != 1:
@@ -506,7 +513,7 @@ class BaseField:
                 return Ryz
             raise ValueError("Ryz must have shape (2,) or (n_yz, 2)")
 
-        Ryz = np.asarray(Ryz, dtype=np.float64)
+        Ryz = np.asarray(Ryz, dtype=self.real_dtype)
         if Ryz.ndim == 1:
             if len(Ryz) != 2:
                 raise ValueError("Ryz must have shape (2,) or (n_yz, 2)")
@@ -616,7 +623,7 @@ class BaseField:
         # add the phase of coordinate scaling to the coefficients of the NUFFT sum
         coefficients = self._as_backend_contiguous(
             coefficients * geometry["mode_phase"][None, :],
-            dtype=np.complex128,
+            dtype=self.complex_dtype,
         )
         result = self._execute_nufft_plan("sum_over_modes", geometry, coefficients)
         return result
@@ -629,7 +636,7 @@ class BaseField:
         if values.ndim != 2 or values.shape[1] != geometry["n_samples"]:
             raise ValueError("values must have shape (n_terms, len(Ryz))")
 
-        values = self._as_backend_contiguous(values, dtype=np.complex128)
+        values = self._as_backend_contiguous(values, dtype=self.complex_dtype)
 
         result = self._execute_nufft_plan("sum_over_atoms", geometry, values)
         return geometry["atom_phase"][None, :] * result
@@ -693,7 +700,7 @@ class BaseField:
         minus_geometry = self._nufft_geometry(Ryz, y_sign=-1)
         minus_coefficients = self._as_backend_contiguous(
             coefficients * minus_geometry["mode_phase"][None, :],
-            dtype=np.complex128,
+            dtype=self.complex_dtype,
         )
         minus = self._execute_nufft_plan(
             "sum_over_modes",
@@ -718,7 +725,7 @@ class BaseField:
 
         plus = self._sum_over_atoms_kyz_batch(values, Ryz)
         minus_geometry = self._nufft_geometry(Ryz, y_sign=-1)
-        minus_values = self._as_backend_contiguous(values, dtype=np.complex128)
+        minus_values = self._as_backend_contiguous(values, dtype=self.complex_dtype)
         minus = self._execute_nufft_plan(
             "sum_over_atoms",
             minus_geometry,
@@ -754,13 +761,13 @@ class BaseField:
         """
         Scale kx vector 
         """
-        return np.asarray(kx, dtype=np.float64) / self._kx_wavevector_scale
+        return np.asarray(kx, dtype=self.real_dtype) / self._kx_wavevector_scale
 
     def _scale_kyz(self, kyz):
         """
         Scale kyz vector 
         """
-        return np.asarray(kyz, dtype=np.float64) / self._kyz_wavevector_scale[None, :]
+        return np.asarray(kyz, dtype=self.real_dtype) / self._kyz_wavevector_scale[None, :]
 
     def scaled_to_original_wavevectors(self, scaled_kx=None, scaled_kyz=None):
         """
@@ -770,8 +777,8 @@ class BaseField:
             scaled_kx = self._scaled_kx
         if scaled_kyz is None:
             scaled_kyz = self._scaled_kyz
-        kx = np.asarray(scaled_kx, dtype=np.float64) * self._kx_wavevector_scale
-        kyz = np.asarray(scaled_kyz, dtype=np.float64) * self._kyz_wavevector_scale[None, :]
+        kx = np.asarray(scaled_kx, dtype=self.real_dtype) * self._kx_wavevector_scale
+        kyz = np.asarray(scaled_kyz, dtype=self.real_dtype) * self._kyz_wavevector_scale[None, :]
         return kx, kyz
 
     @property
@@ -844,9 +851,11 @@ class BaseField:
                 self._kyz_wavevector_scale[0],
                 self._kyz_wavevector_scale[1],
             ],
-            dtype=np.float64,
+            dtype=self.real_dtype,
         )
-        ref = 0.5 * self._as_backend_array([self.Lx, self.Ly, self.Lz], dtype=np.float64)
+        ref = 0.5 * self._as_backend_array(
+            [self.Lx, self.Ly, self.Lz], dtype=self.real_dtype
+        )
         return (R - ref[None, :]) * scale[None, :]
 
     def _scaled_kxR(self, R, index=None):
@@ -1097,6 +1106,7 @@ class FabryPerotCavity(BaseField):
         nufft_eps=1e-9,
         nufft_nthreads=None,
         backend="numpy",
+        dtype=np.complex128,
     ):
         super().__init__(
             Lx=Lx,
@@ -1108,9 +1118,12 @@ class FabryPerotCavity(BaseField):
             nufft_eps=nufft_eps,
             nufft_nthreads=nufft_nthreads,
             backend=backend,
+            dtype=dtype,
         )
 
-        self._mode_prefactor_values = np.full(len(self.k), np.sqrt(1 / self.V), dtype=float)
+        self._mode_prefactor_values = np.full(
+            len(self.k), np.sqrt(1 / self.V), dtype=self.real_dtype
+        )
         self._kyz_mode_data_cache = {}
 
     def _mode_prefactor(self):
@@ -1255,7 +1268,7 @@ class FabryPerotCavity(BaseField):
         xp = self.xp
         static = self._backend_static_arrays()
         kx = (static["scaled_kx"] * self._kx_wavevector_scale)[:, None]
-        kyz_scale = self._as_backend_array(self._kyz_wavevector_scale, dtype=np.float64)
+        kyz_scale = self._as_backend_array(self._kyz_wavevector_scale, dtype=self.real_dtype)
         kyz = static["scaled_kyz"] * kyz_scale[None, :]
         ky = kyz[:, 0][None, :]
         kz = kyz[:, 1][None, :]
@@ -1476,6 +1489,7 @@ class WaveGuide(BaseField):
         nufft_eps=1e-9,
         nufft_nthreads=None,
         backend="numpy",
+        dtype=np.complex128,
     ):
         super().__init__(
             Lx=Lx,
@@ -1487,13 +1501,16 @@ class WaveGuide(BaseField):
             nufft_eps=nufft_eps,
             nufft_nthreads=nufft_nthreads,
             backend=backend,
+            dtype=dtype,
         )
         if np.any(np.isclose(self.kc, 0.0)):
             raise ValueError("TM0 mode is not allowed in WaveGuide")
 
         normalization = np.where(np.isclose(self.k_vectors[:, 0], 0.0), 1.0, 2.0)
         normalization *= np.where(np.isclose(self.k_vectors[:, 1], 0.0), 1.0, 2.0)
-        self._mode_prefactor_values = np.sqrt(normalization / self.V)
+        self._mode_prefactor_values = np.asarray(
+            np.sqrt(normalization / self.V), dtype=self.real_dtype
+        )
         self._waveguide_mode_data_cache = {}
 
     def _mode_prefactor(self):
@@ -1534,7 +1551,7 @@ class WaveGuide(BaseField):
         xp = self.xp
         static = self._backend_static_arrays()
         kx = (static["scaled_kx"] * self._kx_wavevector_scale)[:, None]
-        scale = self._as_backend_array(self._kyz_wavevector_scale, dtype=np.float64)
+        scale = self._as_backend_array(self._kyz_wavevector_scale, dtype=self.real_dtype)
         kyz = static["scaled_kyz"] * scale[None, :]
         ky = kyz[:, 0][None, :]
         kz = kyz[:, 1][None, :]

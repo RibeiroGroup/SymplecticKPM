@@ -6,6 +6,7 @@ import numpy as np
 from scipy.sparse.linalg import LinearOperator
 
 from core import constant as CONST
+from core.precision import resolve_precision
 
 try:
     import finufft
@@ -36,6 +37,7 @@ class BaseField:
             nufft_eps = 1e-9,
             nufft_nthreads = None,
             backend = "numpy",
+            dtype = np.complex128,
             ):
         """
         Base class for electromagnetic field.
@@ -68,6 +70,13 @@ class BaseField:
         self.nufft_nthreads = self._resolve_nthreads(nufft_nthreads)
         self.backend = self._normalize_backend(backend)
         self.xp = np if self.backend == "numpy" else cp
+        self.precision = resolve_precision(dtype)
+        self.real_dtype = self.precision.real_dtype
+        self.complex_dtype = self.precision.complex_dtype
+        self.dtype = self.complex_dtype
+
+        kxy = np.asarray(kxy, dtype=self.real_dtype)
+        kz = np.asarray(kz, dtype=self.real_dtype)
 
         self.Lx, self.Ly, self.Lz = Lx, Ly, Lz
 
@@ -157,7 +166,7 @@ class BaseField:
         """
         if cp is not None and isinstance(z, cp.ndarray):
             z = cp.asnumpy(z)
-        z = np.asarray(z, dtype=np.float64)
+        z = np.asarray(z, dtype=self.real_dtype)
         if z.ndim != 1:
             raise ValueError("z must be one-dimensional")
 
@@ -215,7 +224,7 @@ class BaseField:
     def eval_mode_function(self, R):
         return self._eval_mode_function_TE(R), self._eval_mode_function_TM(R)
 
-    def get_hessian(self, form, dtype=np.complex64, backend=None):
+    def get_hessian(self, form, dtype=None, backend=None):
         """
         Get Pseudo-Hessian in the form of dense matrix or the LinearOperator objects
         
@@ -229,6 +238,7 @@ class BaseField:
             Computing backend. Numpy on CPU and cupy for GPU.
         """
         backend = self.backend if backend is None else self._normalize_backend(backend)
+        dtype = self.complex_dtype if dtype is None else dtype
         frequencies = np.tile(self.omega, 2)
         if form == "matrix":
             return generate_hessian_matrix(
@@ -265,15 +275,15 @@ class BaseField:
             Fourier transform result
         """
         values = np.asarray(values)
-        z = np.asarray(z, dtype=np.float64)
+        z = np.asarray(z, dtype=self.real_dtype)
 
         if values.ndim != 1 or values.shape[0] != z.shape[0]:
             raise ValueError("values must have shape (n_samples,)")
 
-        values = np.ascontiguousarray(values, dtype=np.complex128)
+        values = np.ascontiguousarray(values, dtype=self.complex_dtype)
         source, z_ref, scale = self._scaled_z_for_nufft(z)
-        source = np.ascontiguousarray(source, dtype=np.float64)
-        target = np.ascontiguousarray(self.kz / scale, dtype=np.float64)
+        source = np.ascontiguousarray(source, dtype=self.real_dtype)
+        target = np.ascontiguousarray(self.kz / scale, dtype=self.real_dtype)
         kwargs = self._nufft_kwargs()
 
         result = finufft.nufft1d3(
@@ -307,15 +317,15 @@ class BaseField:
         values = self._as_backend_array(values)
         if cp is not None and isinstance(z, cp.ndarray):
             z = cp.asnumpy(z)
-        z = np.asarray(z, dtype=np.float64)
+        z = np.asarray(z, dtype=self.real_dtype)
 
         if values.ndim != 2 or values.shape[1] != z.shape[0]:
             raise ValueError("values must have shape (n_terms, n_samples)")
 
-        values = self._as_backend_contiguous(values, dtype=np.complex128)
+        values = self._as_backend_contiguous(values, dtype=self.complex_dtype)
         source, z_ref, scale = self._scaled_z_for_nufft(z)
-        source = self._as_backend_contiguous(source, dtype=np.float64)
-        target = self._as_backend_contiguous(self.kz / scale, dtype=np.float64)
+        source = self._as_backend_contiguous(source, dtype=self.real_dtype)
+        target = self._as_backend_contiguous(self.kz / scale, dtype=self.real_dtype)
         kwargs = self._nufft_kwargs()
 
         nufft = cufinufft.nufft1d3 if self._is_gpu_backend() else finufft.nufft1d3
@@ -333,18 +343,18 @@ class BaseField:
         """
         """
         coefficients = np.asarray(coefficients)
-        z = np.asarray(z, dtype=np.float64)
+        z = np.asarray(z, dtype=self.real_dtype)
 
         if coefficients.ndim != 1 or coefficients.shape[0] != len(self.kz):
             raise ValueError("coefficients must have shape (len(self.kz),)")
 
         target, z_ref, scale = self._scaled_z_for_nufft(z)
-        source = np.ascontiguousarray(self.kz / scale, dtype=np.float64)
+        source = np.ascontiguousarray(self.kz / scale, dtype=self.real_dtype)
         coefficients = np.ascontiguousarray(
             coefficients * np.exp(1j * self.kz * z_ref),
-            dtype=np.complex128,
+            dtype=self.complex_dtype,
         )
-        target = np.ascontiguousarray(target, dtype=np.float64)
+        target = np.ascontiguousarray(target, dtype=self.real_dtype)
         kwargs = self._nufft_kwargs()
 
         return finufft.nufft1d3(
@@ -359,19 +369,19 @@ class BaseField:
         coefficients = self._as_backend_array(coefficients)
         if cp is not None and isinstance(z, cp.ndarray):
             z = cp.asnumpy(z)
-        z = np.asarray(z, dtype=np.float64)
+        z = np.asarray(z, dtype=self.real_dtype)
 
         if coefficients.ndim != 2 or coefficients.shape[1] != len(self.kz):
             raise ValueError("coefficients must have shape (n_terms, len(self.kz))")
 
         target, z_ref, scale = self._scaled_z_for_nufft(z)
-        source = self._as_backend_contiguous(self.kz / scale, dtype=np.float64)
+        source = self._as_backend_contiguous(self.kz / scale, dtype=self.real_dtype)
         phase = self._as_backend_array(np.exp(1j * self.kz * z_ref)[None, :])
         coefficients = self._as_backend_contiguous(
             coefficients * phase,
-            dtype=np.complex128,
+            dtype=self.complex_dtype,
         )
-        target = self._as_backend_contiguous(target, dtype=np.float64)
+        target = self._as_backend_contiguous(target, dtype=self.real_dtype)
         kwargs = self._nufft_kwargs()
 
         nufft = cufinufft.nufft1d3 if self._is_gpu_backend() else finufft.nufft1d3
@@ -440,6 +450,7 @@ class WaveGuide(BaseField):
             nufft_eps = 1e-9,
             nufft_nthreads = None,
             backend = "numpy",
+            dtype = np.complex128,
             ):
 
         super().__init__(
@@ -452,6 +463,7 @@ class WaveGuide(BaseField):
             nufft_eps=nufft_eps, 
             nufft_nthreads=nufft_nthreads,
             backend=backend,
+            dtype=dtype,
             )
         
         if np.any(self.kc == 0.0):
@@ -519,7 +531,7 @@ class WaveGuide(BaseField):
     def _as_rxy_matrix(Rxy):
         if cp is not None and isinstance(Rxy, cp.ndarray):
             Rxy = cp.asnumpy(Rxy)
-        Rxy = np.asarray(Rxy, dtype=np.float64)
+        Rxy = np.asarray(Rxy, dtype=self.real_dtype)
         if Rxy.ndim == 1:
             if len(Rxy) != 2:
                 raise ValueError("Rxy must have shape (2,) or (n_chains, 2)")
@@ -632,7 +644,7 @@ class WaveGuide(BaseField):
             block, 
             precomputed_block=None
             ):
-        Rz = np.asarray(Rz, dtype=np.float64)
+        Rz = np.asarray(Rz, dtype=self.real_dtype)
         if Rz.ndim != 1:
             raise ValueError("Rz must be one-dimensional")
 
@@ -722,7 +734,7 @@ class WaveGuide(BaseField):
         g * imag(result) matches I_q_phi @ vector. For block='pi',
         g * real(result) matches I_q_pi @ vector.
         """
-        Rz = np.asarray(Rz, dtype=np.float64)
+        Rz = np.asarray(Rz, dtype=self.real_dtype)
         if Rz.ndim != 1:
             raise ValueError("Rz must be one-dimensional")
 
@@ -801,6 +813,7 @@ class FabryPerotCavity(BaseField):
             nufft_eps = 1e-9,
             nufft_nthreads = None,
             backend = "numpy",
+            dtype = np.complex128,
             ):
 
         super().__init__(
@@ -813,10 +826,13 @@ class FabryPerotCavity(BaseField):
             nufft_eps=nufft_eps,
             nufft_nthreads=nufft_nthreads,
             backend=backend,
+            dtype=dtype,
             )
 
         self.kappa = np.sqrt(self.k_vectors[:,1] ** 2 + self.k_vectors[:,2] ** 2)
-        self._mode_prefactor_values = np.full(len(self.k), np.sqrt(1 / self.V), dtype=float)
+        self._mode_prefactor_values = np.full(
+            len(self.k), np.sqrt(1 / self.V), dtype=self.real_dtype
+        )
 
     def _mode_prefactor(self):
         return self._mode_prefactor_values
@@ -947,7 +963,7 @@ class FabryPerotCavity(BaseField):
             block,
             precomputed_data=None
             ):
-        Rz = np.asarray(Rz, dtype=np.float64)
+        Rz = np.asarray(Rz, dtype=self.real_dtype)
         if Rz.ndim != 1:
             raise ValueError("Rz must be one-dimensional")
 
@@ -1028,7 +1044,7 @@ class FabryPerotCavity(BaseField):
         """
         Evaluate the atom-to-mode contraction matching Interaction.get_matrices().
         """
-        Rz = np.asarray(Rz, dtype=np.float64)
+        Rz = np.asarray(Rz, dtype=self.real_dtype)
         if Rz.ndim != 1:
             raise ValueError("Rz must be one-dimensional")
 

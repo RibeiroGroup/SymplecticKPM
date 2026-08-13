@@ -5,6 +5,7 @@ import numpy as np
 from scipy.sparse.linalg import LinearOperator, aslinearoperator
 
 from core import constant as CONST
+from core.precision import resolve_precision
 
 try:
     import tqdm
@@ -23,22 +24,22 @@ except ImportError:  # pragma: no cover - cupy is optional
     cp = None
     CuPyLinearOperator = None
 
-def _as_real_matrix(matrix, name):
+def _as_real_matrix(matrix, name, dtype):
     # convert matrix to real matrix
     matrix = np.asarray(matrix)
     if np.iscomplexobj(matrix):
         if not np.allclose(matrix.imag, 0.0):
             raise ValueError(f"{name} Hessian matrix must be real-valued")
         matrix = matrix.real
-    return np.asarray(matrix, dtype=np.float64)
+    return np.asarray(matrix, dtype=resolve_precision(dtype).real_dtype)
 
 
 def _as_hessian_matrix(system, name, dtype):
     if hasattr(system, "get_hessian"):
         try:
-            return _as_real_matrix(system.get_hessian(form="matrix", dtype=dtype), name)
+            return _as_real_matrix(system.get_hessian(form="matrix", dtype=dtype), name, dtype)
         except TypeError:
-            return _as_real_matrix(system.get_hessian(form="matrix"), name)
+            return _as_real_matrix(system.get_hessian(form="matrix"), name, dtype)
 
     if name == "field":
         frequencies = _field_frequencies(system)
@@ -89,11 +90,13 @@ def _n_photon(field):
     return len(_field_frequencies(field))
 
 
-def _validate_coupling_strength(phonon, coupling_strength):
+def _validate_coupling_strength(phonon, coupling_strength, dtype=np.complex128):
     """Validate microscopic coupling strength ``g`` in atomic units."""
     if coupling_strength is None:
         raise ValueError("coupling_strength is required")
-    coupling = np.asarray(coupling_strength, dtype=np.float64)
+    coupling = np.asarray(
+        coupling_strength, dtype=resolve_precision(dtype).real_dtype
+    )
     if coupling.ndim == 0:
         return float(coupling)
     if coupling.shape != (len(phonon),):
@@ -282,7 +285,8 @@ def get_self_dse_diagonal_from_system(
             chunk_size,
         )
 
-    dse = np.empty(N_matter, dtype=np.float64)
+    real_dtype = getattr(field, "real_dtype", np.dtype(np.float64))
+    dse = np.empty(N_matter, dtype=real_dtype)
 
     chunks = range(0, N_matter, chunk_size)
     for start in tqdm.tqdm(
@@ -329,7 +333,8 @@ def _get_self_dse_diagonal_from_system_gpu(
 ):
     xp = field.xp
     N_matter = R.shape[0]
-    dse = xp.empty(N_matter, dtype=xp.float64)
+    real_dtype = getattr(field, "real_dtype", np.dtype(np.float64))
+    dse = xp.empty(N_matter, dtype=real_dtype)
 
     chunks = range(0, N_matter, chunk_size)
     for start in tqdm.tqdm(
@@ -339,7 +344,7 @@ def _get_self_dse_diagonal_from_system_gpu(
     ):
         stop = min(start + chunk_size, N_matter)
         fTE, fTM = field.eval_mode_function(
-            field._as_backend_array(R[start:stop], dtype=np.float64),
+            field._as_backend_array(R[start:stop], dtype=real_dtype),
             scaled=True,
         )
         u_chunk = field._as_backend_array(u[start:stop])
@@ -408,7 +413,11 @@ class BaseHessian(LinearOperator):
     ):
         self.phonon = phonon
         self.field = field
-        self.g = _validate_coupling_strength(phonon, coupling_strength)
+        self.precision = resolve_precision(dtype)
+        self.real_dtype = self.precision.real_dtype
+        self.complex_dtype = self.precision.complex_dtype
+        dtype = self.complex_dtype
+        self.g = _validate_coupling_strength(phonon, coupling_strength, dtype)
         self.N_phonon = len(phonon)
         self.N_photon = _n_photon(field)
         self.N = self.N_phonon + self.N_photon
@@ -581,6 +590,10 @@ class HessianNUFFTCouplingMixin:
         coupling_strength=None,
         dtype=np.complex128,
     ):
+        self.precision = resolve_precision(dtype)
+        self.real_dtype = self.precision.real_dtype
+        self.complex_dtype = self.precision.complex_dtype
+        dtype = self.complex_dtype
         required = ("_coupling_sum", "_coupling_sum_transpose")
         missing = [name for name in required if not hasattr(field, name)]
         if missing:
@@ -595,15 +608,20 @@ class HessianNUFFTCouplingMixin:
 
         if self._coupling_geometry == "rx_ryz":
             self.Rx, self.Ryz, self.U = _coupling_atom_rx_ryz_data(phonon)
+            self.Rx = self.xp.asarray(self.Rx, dtype=self.real_dtype)
+            self.Ryz = self.xp.asarray(self.Ryz, dtype=self.real_dtype)
         else:
             self.Rxy, self.Rz, self.U = _coupling_atom_grid_data(phonon)
+            self.Rxy = self.xp.asarray(self.Rxy, dtype=self.real_dtype)
+            self.Rz = self.xp.asarray(self.Rz, dtype=self.real_dtype)
+        self.U = self.xp.asarray(self.U, dtype=self.real_dtype)
 
         self._coupling_sum_cache = {}
         self._coupling_sum_transpose_cache = {}
 
         self.phonon = phonon
         self.field = field
-        g = _validate_coupling_strength(phonon, coupling_strength)
+        g = _validate_coupling_strength(phonon, coupling_strength, dtype)
         self.g = g
         if not np.isscalar(self.g):
             self.g = self.xp.asarray(self.g)
@@ -633,7 +651,8 @@ class HessianNUFFTCouplingMixin:
         self.phonon_half_indices = self.xp.arange(self.N_phonon)
         self.photon_half_indices = self.xp.arange(self.N_phonon, self.N)
         self.dse = self.xp.asarray(
-            get_self_dse_diagonal_from_system(phonon, field, g)
+            get_self_dse_diagonal_from_system(phonon, field, g),
+            dtype=self.real_dtype,
         )
 
     def _split(self, X):

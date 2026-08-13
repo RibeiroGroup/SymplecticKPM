@@ -18,6 +18,7 @@ from core.hessian import HessianDenseCoupling, HessianNUFFTCoupling
 from core.hkpm import LanczosHKPM
 from core.molecules import EnsembleYzWCO6
 from core.projector import IndicesProjector, OperatorProjector
+from core.precision import resolve_precision
 from core.symplectic import full_williamson, get_mode_content, symplecticJ
 
 
@@ -50,6 +51,12 @@ def parse_args():
         choices=["numpy", "cupy"],
         default="numpy",
         help="Execution backend for Lanczos HKPM recurrence. GPU support is only for lanczos-fft.",
+    )
+    parser.add_argument(
+        "--precision",
+        choices=["single", "double"],
+        default="double",
+        help="Numerical precision used by fields, Hessians, and solvers.",
     )
     parser.add_argument(
         "--N-yz", "--n-yz", "-N",
@@ -200,6 +207,9 @@ def _nufft_eps(args):
 
 
 def _field_layout(args):
+    real_dtype = resolve_precision(
+        getattr(args, "precision", "double")
+    ).real_dtype
     if args.field_freq <= 0:
         raise ValueError("--field-freq must be positive")
     if args.max_field_freq <= args.field_freq:
@@ -212,7 +222,7 @@ def _field_layout(args):
         raise ValueError("--cavity-freq-cutoff must be larger than --field-freq")
 
     Lx = CONST.calculate_cavity_length(args.field_freq)
-    nx = np.array([args.kx_index], dtype=np.float64)
+    nx = np.array([args.kx_index], dtype=real_dtype)
     kx = nx * np.pi / Lx
 
     N_yz = args.N_yz
@@ -221,7 +231,7 @@ def _field_layout(args):
     transverse_indices = range(-(N_yz - 1), N_yz)
     nyz = np.array(
         [[i, j] for j in transverse_indices for i in transverse_indices],
-        dtype=np.float64,
+        dtype=real_dtype,
     )
     n_kyz_initial = int(len(nyz))
     positive_k_components = getattr(args, "positive_k_components", False)
@@ -285,6 +295,7 @@ def _result_key(args):
         "wco6",
         args.method,
         args.backend,
+        getattr(args, "precision", "double"),
         _composition_tuple(args),
         args.seed,
         layout["N_yz"],
@@ -363,6 +374,7 @@ def _process_field_parameters(args):
 
     layout = _field_layout(args)
 
+    precision = resolve_precision(getattr(args, "precision", "double"))
     return {
         "Lx": layout["Lx"],
         "Ly": layout["Lyz"],
@@ -371,12 +383,14 @@ def _process_field_parameters(args):
         "kyz": layout["kyz"],
         "ignore_V": args.ignore_V,
         "nufft_eps": _nufft_eps(args),
+        "dtype": precision.complex_dtype,
     }
 
 
 def _process_molecule_parameters(args, Lx, Ly, Lz):
+    precision = resolve_precision(getattr(args, "precision", "double"))
     return {
-        "dimensions": np.array([Lx, Ly, Lz], dtype=np.float64),
+        "dimensions": np.array([Lx, Ly, Lz], dtype=precision.real_dtype),
         "compositions": np.array(_composition_tuple(args), dtype=int),
         "x_coordinate": args.x_coordinate,
         "dipole_moment": args.dipole_moment,
@@ -386,6 +400,7 @@ def _process_molecule_parameters(args, Lx, Ly, Lz):
             0.0,
         ),
         "random_seed": args.seed,
+        "dtype": precision.complex_dtype,
     }
 
 
@@ -427,19 +442,20 @@ def _resolve_coupling_strength(matter, rabi_splitting_cm):
     if oscillator_species.shape != (len(matter),):
         raise ValueError("oscillator species labels do not match the matter dimension")
 
-    coupling = np.empty(len(matter), dtype=np.float64)
+    real_dtype = getattr(matter, "real_dtype", np.dtype(np.float64))
+    coupling = np.empty(len(matter), dtype=real_dtype)
     for species_index in np.unique(oscillator_species):
         mask = oscillator_species == species_index
         coupling[mask] = CONST.compute_coupling_strength(
             rabi_splitting_cm,
             N=int(np.count_nonzero(mask)),
-            masses=np.asarray(matter.masses[mask], dtype=np.float64),
-            frequencies_au=np.asarray(matter.frequencies[mask], dtype=np.float64),
+            masses=np.asarray(matter.masses[mask], dtype=real_dtype),
+            frequencies_au=np.asarray(matter.frequencies[mask], dtype=real_dtype),
         )
     return coupling
 
 
-def _construct_hessian(method, matter, field, g, backend="numpy"):
+def _construct_hessian(method, matter, field, g, backend="numpy", dtype=np.complex128):
     """Construct a Hessian from microscopic coupling strength ``g`` in a.u."""
     if method == "lanczos-dense":
         if backend != "numpy":
@@ -448,6 +464,7 @@ def _construct_hessian(method, matter, field, g, backend="numpy"):
             phonon=matter,
             field=field,
             coupling_strength=g,
+            dtype=dtype,
         )
     if method == "lanczos-fft":
         return HessianNUFFTCoupling(
@@ -455,6 +472,7 @@ def _construct_hessian(method, matter, field, g, backend="numpy"):
             field=field,
             coupling_strength=g,
             backend=backend,
+            dtype=dtype,
         )
     raise ValueError(f"Unsupported HKPM method: {method}")
 
@@ -492,6 +510,7 @@ def _hkpm_metadata(args, matter, field, H_operator, projector, J):
     return {
         "system": "wco6",
         "backend": args.backend,
+        "precision": getattr(args, "precision", "double"),
         "method": args.method,
         "H_shape": tuple(int(dim) for dim in H_operator.shape),
         "H_type": type(H_operator).__name__,
@@ -543,6 +562,7 @@ def _symplectic_metadata(args, matter, field):
     return {
         "system": "wco6",
         "backend": "numpy",
+        "precision": getattr(args, "precision", "double"),
         "method": args.method,
         "field_N_photon": getattr(field, "N_photon", None),
         "field_k_vectors": np.asarray(getattr(field, "k_vectors", layout["k_vectors"])),
@@ -584,6 +604,9 @@ def _symplectic_metadata(args, matter, field):
 
 
 def _construct_hessian_operator(args, matter, field, coupling_strength, field_gpu=None):
+    complex_dtype = resolve_precision(
+        getattr(args, "precision", "double")
+    ).complex_dtype
     if args.backend == "cupy" and args.method != "lanczos-fft":
         raise ValueError("--backend cupy is only supported for --method lanczos-fft")
 
@@ -596,6 +619,7 @@ def _construct_hessian_operator(args, matter, field, coupling_strength, field_gp
             field_gpu,
             coupling_strength,
             backend="cupy",
+            dtype=complex_dtype,
         )
 
     return _construct_hessian(
@@ -604,6 +628,7 @@ def _construct_hessian_operator(args, matter, field, coupling_strength, field_gp
         field,
         coupling_strength,
         backend="numpy",
+        dtype=complex_dtype,
     )
 
 
@@ -627,17 +652,21 @@ def _species_projectors(matter, H_operator, backend="numpy"):
                 dim=H_operator.shape[0],
                 indices=indices,
                 backend=backend,
+                dtype=H_operator.dtype,
             )
         )
     return projectors, list(matter.species)
 
 
 def _solve_with_hkpm(args, field, matter, H_operator, projector, projector_names, field_gpu=None):
-    J = symplecticJ(N=H_operator.shape[0], dtype=np.complex128, backend=args.backend)
+    precision = resolve_precision(getattr(args, "precision", "double"))
+    J = symplecticJ(
+        N=H_operator.shape[0], dtype=precision.complex_dtype, backend=args.backend
+    )
 
     hkpm_params = {
         "lanczos_deg": 80,
-        "lanczos_tol": 1e-8,
+        "lanczos_tol": 1e-5 if precision.name == "single" else 1e-8,
         "lanczos_process": args.sqrt_lanczos_process,
         "power_iteration_param": {"max_iter": 200, "tol": 1e-5},
     }
@@ -648,6 +677,8 @@ def _solve_with_hkpm(args, field, matter, H_operator, projector, projector_names
         projector_names=projector_names,
         backend=args.backend,
         skip_pd_check=True,
+        dtype=precision.complex_dtype,
+        lanczos_dtype=precision.real_dtype,
         **hkpm_params,
     )
 
@@ -667,14 +698,18 @@ def _solve_with_hkpm(args, field, matter, H_operator, projector, projector_names
     return _as_numpy_hkpm_result(kpm_result)
 
 
-def _solve_with_symplectic(matter, field, g, full_mode_content=False):
+def _solve_with_symplectic(
+    matter, field, g, full_mode_content=False, dtype=np.complex128
+):
+    precision = resolve_precision(dtype)
     H_operator = HessianDenseCoupling(
         phonon=matter,
         field=field,
         coupling_strength=g,
+        dtype=precision.complex_dtype,
     )
     H_dense = np.real_if_close(H_operator @ np.eye(H_operator.shape[0]))
-    H_dense = np.asarray(H_dense, dtype=np.float64)
+    H_dense = np.asarray(H_dense, dtype=precision.real_dtype)
 
     start = time.time()
     D, S = full_williamson(H_dense)
@@ -719,6 +754,7 @@ if __name__ == "__main__":
             field,
             g,
             full_mode_content=args.full_mode_content,
+            dtype=resolve_precision(args.precision).complex_dtype,
         )
         result["metadata"] = _symplectic_metadata(args, matter, field)
     else:
@@ -735,7 +771,12 @@ if __name__ == "__main__":
             backend=args.backend,
         )
         projector = [
-            OperatorProjector(operator=H_operator, projection="photon", backend=args.backend),
+            OperatorProjector(
+                operator=H_operator,
+                projection="photon",
+                backend=args.backend,
+                dtype=H_operator.dtype,
+            ),
             *species_projectors,
         ]
         result = _solve_with_hkpm(

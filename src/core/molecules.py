@@ -3,6 +3,7 @@ import numpy as np
 from scipy.sparse.linalg import LinearOperator
 
 from core import constant as CONST
+from core.precision import resolve_precision
 
 try:
     from cupyx.scipy.sparse.linalg import LinearOperator as CuPyLinearOperator
@@ -94,8 +95,13 @@ class EnsembleYzWCO6:
         dipole_moment=1.0,
         frequency_disorder_std_cm=0.0,
         random_seed=None,
+        dtype=np.complex128,
     ):
-        dimensions = np.asarray(dimensions, dtype=np.float64)
+        self.precision = resolve_precision(dtype)
+        self.real_dtype = self.precision.real_dtype
+        self.complex_dtype = self.precision.complex_dtype
+        self.dtype = self.complex_dtype
+        dimensions = np.asarray(dimensions, dtype=self.real_dtype)
         if dimensions.shape != (3,):
             raise ValueError("dimensions must have shape (3,)")
         if np.any(dimensions <= 0):
@@ -130,7 +136,7 @@ class EnsembleYzWCO6:
 
         # scaling x position 
         self._scaled_x_coordinate = self._scale_positions(
-            np.array([[x_coordinate, 0.0, 0.0]], dtype=np.float64)
+            np.array([[x_coordinate, 0.0, 0.0]], dtype=self.real_dtype)
         )[0, 0]
 
         self.dipole_moment_debye = float(dipole_moment)
@@ -159,18 +165,20 @@ class EnsembleYzWCO6:
         self.frequencies = np.repeat(
             CONST.convert_wavenumber(self.molecule_frequencies_cm),
             3,
-        )
+        ).astype(self.real_dtype, copy=False)
         # similar for the mass
         self.masses = np.repeat(
             CONST.convert_mass(self.reduced_masses_amu[self.molecule_species]),
             3,
-        )
+        ).astype(self.real_dtype, copy=False)
         # get the pre-factor of position in the HO Hamiltonian m * w^2
         self.pinning = self.masses * self.frequencies**2
 
         self._scaled_R = np.repeat(self.scaled_molecule_positions, 3, axis=0)
-        self.u = self._generate_dipole_directions()
-        self.dipole_moments = np.full(len(self), self.dipole_moment_debye)
+        self.u = self._generate_dipole_directions().astype(self.real_dtype, copy=False)
+        self.dipole_moments = np.full(
+            len(self), self.dipole_moment_debye, dtype=self.real_dtype
+        )
 
     def __len__(self):
         return len(self.masses)
@@ -193,7 +201,7 @@ class EnsembleYzWCO6:
                     size=self.N_molecule,
                 ),
             ]
-        )
+        ).astype(self.real_dtype, copy=False)
 
     def _generate_molecule_frequencies_cm(self):
         # self.molecules_species = [0 ... 0 1 ... 1]
@@ -202,7 +210,7 @@ class EnsembleYzWCO6:
         # w1 = vib. freq. of W(CO)6, w2 = of W(*CO)6
         frequencies_cm = np.asarray(
             self.frequencies_cm[self.molecule_species],
-            dtype=np.float64,
+            dtype=self.real_dtype,
         )
         if self.frequency_disorder_std_cm == 0.0:
             return frequencies_cm
@@ -223,18 +231,20 @@ class EnsembleYzWCO6:
         """
         Scale the position to [-pi, pi] by mapping x -> 2 * pi * (x - L/2) / L
         """ 
-        positions = np.asarray(positions, dtype=np.float64)
+        positions = np.asarray(positions, dtype=self.real_dtype)
         return (positions - self._position_ref[None, :]) * self._position_scale[None, :]
 
     def scaled_to_original_positions(self, scaled_positions=None):
         if scaled_positions is None:
             scaled_positions = self.scaled_molecule_positions
-        scaled_positions = np.asarray(scaled_positions, dtype=np.float64)
+        scaled_positions = np.asarray(scaled_positions, dtype=self.real_dtype)
         return scaled_positions / self._position_scale[None, :] + self._position_ref[None, :]
 
     @property
     def x_coordinate(self):
-        scaled = np.array([[self._scaled_x_coordinate, 0.0, 0.0]], dtype=np.float64)
+        scaled = np.array(
+            [[self._scaled_x_coordinate, 0.0, 0.0]], dtype=self.real_dtype
+        )
         return float(self.scaled_to_original_positions(scaled)[0, 0])
 
     @property
@@ -300,10 +310,11 @@ def generate_hessian_matrix(frequencies, masses, dtype=np.complex64):
 
 
 class EnsembleWCO6HessianMixin:
-    def _init_ensemble_data(self, frequencies, masses):
+    def _init_ensemble_data(self, frequencies, masses, dtype):
         xp = self.xp
-        frequencies = xp.asarray(frequencies)
-        masses = xp.asarray(masses)
+        real_dtype = resolve_precision(dtype).real_dtype
+        frequencies = xp.asarray(frequencies, dtype=real_dtype)
+        masses = xp.asarray(masses, dtype=real_dtype)
         if frequencies.shape != masses.shape:
             raise ValueError("frequencies and masses must have the same shape")
 
@@ -365,7 +376,7 @@ class EnsembleWCO6HessianMixin:
 class EnsembleWCO6HessianCPU(EnsembleWCO6HessianMixin, LinearOperator):
     def __init__(self, frequencies, masses, dtype=np.complex64):
         self.xp = np
-        self._init_ensemble_data(frequencies, masses)
+        self._init_ensemble_data(frequencies, masses, dtype)
         self.dtype = dtype
         super().__init__(shape=(2 * self.N_half, 2 * self.N_half), dtype=dtype)
 
@@ -381,7 +392,7 @@ class EnsembleWCO6HessianGPU(
         import cupy as cp
 
         self.xp = cp
-        self._init_ensemble_data(frequencies, masses)
+        self._init_ensemble_data(frequencies, masses, dtype)
         self.dtype = dtype
         super().__init__(shape=(2 * self.N_half, 2 * self.N_half), dtype=dtype)
 

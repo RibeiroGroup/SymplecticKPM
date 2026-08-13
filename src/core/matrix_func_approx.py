@@ -6,6 +6,7 @@ path = '/'.join(os.getcwd().split('/')[:-1])
 sys.path.append(path)
 
 import numpy as np
+from core.precision import resolve_precision
 from scipy.sparse.linalg import LinearOperator
 try:
     from cupyx.scipy.sparse.linalg import LinearOperator as CuPyLinearOperator
@@ -52,7 +53,7 @@ class LanczosApproxSqrtMatrixMixin:
             tol = 1e-5,
             check_tol = 10,
             dtype = np.complex64,
-            work_dtype = np.float64,
+            work_dtype = None,
             lanczos_process = "batch",
             xp = np
             ):
@@ -75,8 +76,9 @@ class LanczosApproxSqrtMatrixMixin:
 
         self.check_tol = check_tol
 
-        self.dtype = dtype
-
+        self.dtype = resolve_precision(dtype).complex_dtype
+        if work_dtype is None:
+            work_dtype = resolve_precision(dtype).real_dtype
         self.work_dtype = np.dtype(work_dtype)
 
     def _as_work_array(self, values):
@@ -422,7 +424,7 @@ class LanczosApproxSqrtMatrixCPU(LanczosApproxSqrtMatrixMixin, LinearOperator):
             tol = 1e-5,
             check_tol = 10,
             dtype = np.complex64,
-            work_dtype = np.float64,
+            work_dtype = None,
             lanczos_process = "batch",
             ):
         if not (
@@ -455,7 +457,7 @@ class LanczosApproxSqrtMatrixGPU(
             tol = 1e-5,
             check_tol = 10,
             dtype = np.complex64,
-            work_dtype = np.float64,
+            work_dtype = None,
             lanczos_process = "batch",
             ):
         if CuPyLinearOperator is None:
@@ -484,7 +486,7 @@ def LanczosApproxSqrtMatrix(
         tol = 1e-5,
         check_tol = 10,
         dtype = np.complex64,
-        work_dtype = np.float64,
+        work_dtype = None,
         backend = "numpy",
         lanczos_process = "batch",
         ):

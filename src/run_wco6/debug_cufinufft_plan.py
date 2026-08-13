@@ -7,7 +7,9 @@ def parse_args():
     parser.add_argument("--n-target", type=int, default=16)
     parser.add_argument("--n-trans", type=int, default=1)
     parser.add_argument("--eps", type=float, default=1e-9)
-    parser.add_argument("--dtype", choices=["complex64", "complex128"], default="complex128")
+    parser.add_argument(
+        "--precision", choices=["single", "double"], default="double"
+    )
     return parser.parse_args()
 
 
@@ -17,8 +19,9 @@ def main():
     import cupy as cp
     import cufinufft
 
-    real_dtype = cp.float32 if args.dtype == "complex64" else cp.float64
-    complex_dtype = cp.complex64 if args.dtype == "complex64" else cp.complex128
+    real_dtype = cp.float32 if args.precision == "single" else cp.float64
+    complex_dtype = cp.complex64 if args.precision == "single" else cp.complex128
+    plan_dtype = "complex64" if args.precision == "single" else "complex128"
 
     print("cupy", cp.__version__)
     print("cufinufft", getattr(cufinufft, "__version__", "unknown"))
@@ -31,7 +34,7 @@ def main():
             "n_trans": args.n_trans,
             "eps": args.eps,
             "isign": 1,
-            "dtype": args.dtype,
+            "dtype": plan_dtype,
         },
     )
 
@@ -47,7 +50,7 @@ def main():
         n_trans=args.n_trans,
         eps=args.eps,
         isign=1,
-        dtype=args.dtype,
+        dtype=plan_dtype,
     )
     print("created plan")
     plan.setpts(x, y, s=s, t=t)

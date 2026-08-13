@@ -4,6 +4,7 @@ from pathlib import Path
 from dataclasses import dataclass, field
 
 import numpy as np
+from core.precision import resolve_precision
 try:
     from cupyx.scipy.sparse.linalg import LinearOperator as CuPyLinearOperator
 except ImportError:  # pragma: no cover - cupy is optional
@@ -147,6 +148,10 @@ class BaseHKPM:
             dtype = np.complex64,
             backend = "numpy",
             ):
+        precision = resolve_precision(dtype)
+        dtype = precision.complex_dtype
+        self.real_dtype = precision.real_dtype
+        self.complex_dtype = precision.complex_dtype
         self.backend = backend
         self.xp = _array_module_from_backend(backend)
 
@@ -614,7 +619,7 @@ class LanczosHKPM(BaseHKPM):
             lanczos_deg = 100,
             lanczos_tol = 1e-5,
             lanczos_process = "batch",
-            lanczos_dtype = np.float64,
+            lanczos_dtype = None,
             pad=1.1, 
             power_iteration_param={ "max_iter": 1000,"tol": 1e-5 },
             skip_pd_check = False,
@@ -632,6 +637,8 @@ class LanczosHKPM(BaseHKPM):
             backend = backend,
             )
         
+        if lanczos_dtype is None:
+            lanczos_dtype = resolve_precision(dtype).real_dtype
         self.lanczos_deg = lanczos_deg
         self.lanczos_process = lanczos_process
         self.K = hessian
@@ -768,7 +775,9 @@ class LanczosHKPM(BaseHKPM):
         --------
         dict
             Dictionary with ``E``, ``rho_sum``, ``rho2_sum``, ``ipr``, and
-            runtime information.
+            runtime information. If the final IPR division fails, ``ipr`` is
+            ``None`` while ``rho_sum`` and ``rho2_sum`` remain available for
+            later reconstruction; channel metadata records the error.
         
         Notes:
         ------
@@ -909,9 +918,9 @@ class LanczosHKPM(BaseHKPM):
                 group_channel_ids[group_id].append(channel_index)
 
         # parameters for function reconstructed
-        real_dtype = self.xp.float64
+        real_dtype = resolve_precision(self.dtype).real_dtype
         g = self.xp.asarray(jackson_kernel(M), dtype=real_dtype)
-        eps = self.xp.linspace(eps_min, eps_max, grid_size, dtype=self.xp.float64)
+        eps = self.xp.linspace(eps_min, eps_max, grid_size, dtype=real_dtype)
 
         # generate T(w) for grid of frequency w
         T = self.xp.zeros((M, grid_size), dtype=real_dtype)
@@ -1092,17 +1101,29 @@ class LanczosHKPM(BaseHKPM):
         channels = {}
         for metadata, rho_sum, rho2_sum in zip(
                 channel_metadata, rho_sums, rho2_sums):
-            denominator = rho_sum * rho_sum
-            ipr = self.xp.divide(
-                rho2_sum,
-                denominator,
-                out=self.xp.zeros_like(rho_sum),
-                where=denominator != 0.0,
-            )
+            try:
+                denominator = rho_sum * rho_sum
+                # CuPy's divide ufunc does not support NumPy's ``where=``
+                # keyword on all supported versions.  Indexing the nonzero
+                # entries keeps the operation portable and avoids evaluating
+                # a division by zero.
+                ipr = self.xp.zeros_like(rho_sum)
+                nonzero = denominator != 0.0
+                ipr[nonzero] = rho2_sum[nonzero] / denominator[nonzero]
+                ipr = ipr.real
+                metadata["ipr_available"] = True
+                metadata["ipr_error"] = None
+            except Exception as exc:
+                # rho_sum and rho2_sum are sufficient to reconstruct the IPR
+                # later.  Do not discard those expensive results if only this
+                # final derived calculation fails on a backend.
+                ipr = None
+                metadata["ipr_available"] = False
+                metadata["ipr_error"] = f"{type(exc).__name__}: {exc}"
             channels[metadata["name"]] = {
                 "rho_sum": rho_sum.real,
                 "rho2_sum": rho2_sum.real,
-                "ipr": ipr.real,
+                "ipr": ipr,
                 "metadata": metadata,
             }
 

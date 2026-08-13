@@ -3,6 +3,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 
 import numpy as np
+from core.precision import resolve_precision
 import matplotlib.pyplot as plt
 from scipy.linalg import sqrtm, block_diag, polar, schur,\
     inv as invm, eig
@@ -248,7 +249,7 @@ def full_williamson(hessian):
 
     return Db, invm(S).T
 
-def getWZ(hessian):
+def getWZ(hessian, dtype=None):
     """
     Get WZ matrix such that 
         X = WZ @ zeta
@@ -269,10 +270,13 @@ def getWZ(hessian):
         n = len(diagonal) // 2
         mw = diagonal[:n]
     
-    WZ = np.zeros((n * 2, n * 2), dtype = np.complex128)
+    if dtype is None:
+        dtype = np.complex64 if np.asarray(mw).dtype.itemsize <= 4 else np.complex128
+    dtype = resolve_precision(dtype).complex_dtype
+    WZ = np.zeros((n * 2, n * 2), dtype=dtype)
 
-    x_coeff = np.array(np.sqrt(1 / (2 * mw)), dtype = np.complex128)
-    p_coeff = 1j * np.array(np.sqrt(mw / 2), dtype = np.complex128)
+    x_coeff = np.array(np.sqrt(1 / (2 * mw)), dtype=dtype)
+    p_coeff = 1j * np.array(np.sqrt(mw / 2), dtype=dtype)
     
     for i in range(n):
         WZ[i,i] = x_coeff[i]

@@ -1,58 +1,49 @@
-#!/bin/ksh
-# @ initialdir = /fire/ribeiro/tngu464
-# @ requirements = (Arch == "R6000") && (OpSys == "AIX61")
-# @ class = fire-gpu
-# @ notify_user = tngu464@emory.edu
-# @ group = ribeiro
-# @ error = log-gpu
-# @ queue
-#
+#!/usr/bin/env bash
+set -Eeuo pipefail
 
-set -e
+# Runpod defaults. Override these paths when needed, for example:
+#   VENV_DIR=/workspace/venvs/other OUTPUT_ROOT=/workspace/results ./fft_gpu.cmd
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="${REPO_DIR:-$SCRIPT_DIR}"
+VENV_DIR="${VENV_DIR:-/workspace/venvs/kpm}"
+OUTPUT_ROOT="${OUTPUT_ROOT:-/workspace/results}"
 
-. ../../../../../../firechk/ribeiro/tngu464/miniconda3/bin/activate
-conda activate polariton_mm
+cd "$REPO_DIR"
 
-output_path="cluster_pkljar_wco6"
+if [[ -f "$VENV_DIR/bin/activate" ]]; then
+    source "$VENV_DIR/bin/activate"
+elif [[ -n "${CONDA_PREFIX:-}" ]]; then
+    printf 'Using active Conda environment: %s\n' "$CONDA_PREFIX"
+else
+    printf 'Error: no Python environment found at %s and no Conda environment is active.\n' "$VENV_DIR" >&2
+    exit 1
+fi
+
+python - <<'PY'
+import cupy as cp
+import cufinufft
+
+print(f"CuPy {cp.__version__}; GPU: {cp.cuda.runtime.getDeviceProperties(0)['name']}")
+print(f"cuFINUFFT {getattr(cufinufft, '__version__', 'unknown')}")
+PY
 
 seed=1
-
-base_freq=2000
 max_freq=10000
 cutoff_freq=3000
-nyz=2000
-kpm_moments=3000
+nyz=800
+kpm_moments=10000
 nvecs=16
-g=150
+g=100
+eps="1e-3"
 
-for freq_disorder in 10 20 30 40 50; do
-	python run_wco6/run.py \
-		-O "$output_path" \
-		-m lanczos-fft \
-		--backend cupy \
-		--field-freq "$base_freq" \
-		--max-field-freq "$max_freq" \
-		--cavity-freq-cutoff "$cutoff_freq" \
-		-N "$nyz" \
-		-s "$seed" \
-		-g "$g" \
-		--kpm-moments "$kpm_moments" \
-		--nvecs "$nvecs" \
-		--frequency-disorder-std-cm "$freq_disorder"
+output_path="$OUTPUT_ROOT/cluster_pkljar_wco6/explore_base_freq"
+mkdir -p "$output_path"
 
-	python run_wco6/run_ipr.py \
-		-O "$output_path" \
-		-m lanczos-fft \
-		--backend cupy \
-		--field-freq "$base_freq" \
-		--max-field-freq "$max_freq" \
-		--cavity-freq-cutoff "$cutoff_freq" \
-		-N "$nyz" \
-		-s "$seed" \
-		-g "$g" \
-		--kpm-moments "$kpm_moments" \
-		--nvecs "$nvecs" \
-		--frequency-disorder-std-cm "$freq_disorder" \
-		--batch-size 60000 \
-		--ipr-group-size 3
+base_freq_list=(1900 1940 1960 2000)
+
+for base_freq in "${base_freq_list[@]}"; do
+    python -u run_wco6/run.py -O "$output_path" -m lanczos-fft --backend cupy \
+        --field-freq "$base_freq" --max-field-freq "$max_freq" \
+        --cavity-freq-cutoff "$cutoff_freq" -N "$nyz" -s "$seed" -g "$g" \
+        --kpm-moments "$kpm_moments" --nvecs "$nvecs" --nufft-eps "$eps"
 done

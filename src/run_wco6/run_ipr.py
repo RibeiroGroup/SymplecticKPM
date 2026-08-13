@@ -59,6 +59,12 @@ def parse_args():
         help="Execution backend for Lanczos HKPM recurrence. GPU support is only for lanczos-fft.",
     )
     parser.add_argument(
+        "--precision",
+        choices=["single", "double"],
+        default="double",
+        help="Numerical precision used by fields, Hessians, and solvers.",
+    )
+    parser.add_argument(
         "--N-yz", "--n-yz", "-N",
         dest="N_yz",
         type=int,
@@ -262,8 +268,11 @@ def _group_site_weights(weights, group_size):
 def _symplectic_pdos_sums(args, omega, site_weights):
     num_moments = _ipr_moment_count(args)
     grid_size = args.grid_size
-    rho_sum = np.zeros(grid_size, dtype=np.float64)
-    rho_sum_square = np.zeros(grid_size, dtype=np.float64)
+    real_dtype = RUN.resolve_precision(
+        getattr(args, "precision", "double")
+    ).real_dtype
+    rho_sum = np.zeros(grid_size, dtype=real_dtype)
+    rho_sum_square = np.zeros(grid_size, dtype=real_dtype)
     energy = None
 
     for site_index in range(site_weights.shape[1]):
@@ -276,8 +285,8 @@ def _symplectic_pdos_sums(args, omega, site_weights):
             grid_size=grid_size,
         )
         if energy is None:
-            energy = pdos["E"]
-        rho_site = np.real(pdos["rho_A"])
+            energy = np.asarray(pdos["E"], dtype=real_dtype)
+        rho_site = np.asarray(np.real(pdos["rho_A"]), dtype=real_dtype)
         rho_sum += rho_site
         rho_sum_square += rho_site**2
 
@@ -302,8 +311,8 @@ def _add_empty_rho_arrays(channel, energy):
     channel.update({
         "E": energy,
         "E_cm": CONST.to_cm(energy),
-        "rho_site_sum": np.zeros_like(energy, dtype=np.float64),
-        "rho_site_sum_square": np.zeros_like(energy, dtype=np.float64),
+        "rho_site_sum": np.zeros_like(energy),
+        "rho_site_sum_square": np.zeros_like(energy),
     })
 
 
@@ -334,14 +343,14 @@ def _as_numpy_array(values):
     return np.asarray(values)
 
 
-def _as_real_array(values, name):
+def _as_real_array(values, name, dtype=None):
     values = _as_numpy_array(values)
     values = np.real_if_close(values)
     if np.iscomplexobj(values):
         if not np.allclose(values.imag, 0.0):
             raise ValueError(f"{name} has a non-negligible imaginary component")
         values = values.real
-    return np.asarray(values, dtype=np.float64)
+    return np.asarray(values, dtype=dtype)
 
 
 def _as_numpy_ipr_result(ipr_result):
@@ -364,6 +373,9 @@ def _solve_symplectic_ipr(args, matter, field, coupling_strength):
         field,
         coupling_strength,
         full_mode_content=True,
+        dtype=RUN.resolve_precision(
+            getattr(args, "precision", "double")
+        ).complex_dtype,
     )
 
     mode_content = result["mode_content"]
@@ -448,6 +460,7 @@ def _solve_symplectic_ipr(args, matter, field, coupling_strength):
             "system": "wco6",
             "method": args.method,
             "backend": args.backend,
+            "precision": getattr(args, "precision", "double"),
             "coupling_strength_cm": args.coupling_strength_cm,
             "frequency_disorder_std_cm": getattr(
                 args,
@@ -490,6 +503,7 @@ def _matter_projector(args, H_operator):
         dim=H_operator.shape[0],
         indices=matter_indices_for_slicing,
         backend=args.backend,
+        dtype=H_operator.dtype,
     )
     return projector, "matter", {"num_indices": len(matter_indices_for_slicing)}
 
@@ -512,6 +526,7 @@ def _ipr_projectors(args, matter, H_operator):
         dim=H_operator.shape[0],
         indices=photon_indices,
         backend=args.backend,
+        dtype=H_operator.dtype,
     )
     return {
         matter_name: (matter_projector, MOLECULE_IPR_GROUP_SIZE),
@@ -538,11 +553,14 @@ def _solve_hkpm_ipr(args, matter, field, field_gpu, coupling_strength):
     projectors = _ipr_projectors(args, matter, H_operator)
     projector, _ = projectors["matter"]
     projector_names = "matter"
-    J = RUN.symplecticJ(N=H_operator.shape[0], dtype=np.complex128, backend=args.backend)
+    precision = RUN.resolve_precision(getattr(args, "precision", "double"))
+    J = RUN.symplecticJ(
+        N=H_operator.shape[0], dtype=precision.complex_dtype, backend=args.backend
+    )
 
     hkpm_params = {
         "lanczos_deg": 80,
-        "lanczos_tol": 1e-8,
+        "lanczos_tol": 1e-5 if precision.name == "single" else 1e-8,
         "lanczos_process": args.sqrt_lanczos_process,
         "power_iteration_param": {"max_iter": 200, "tol": 1e-5},
     }
@@ -553,6 +571,8 @@ def _solve_hkpm_ipr(args, matter, field, field_gpu, coupling_strength):
         projector_names=projector_names,
         backend=args.backend,
         skip_pd_check=True,
+        dtype=precision.complex_dtype,
+        lanczos_dtype=precision.real_dtype,
         **hkpm_params,
     )
 
@@ -569,7 +589,8 @@ def _solve_hkpm_ipr(args, matter, field, field_gpu, coupling_strength):
         group_size=[projectors[name][1] for name in projector_names],
     )
     ipr_result = _as_numpy_ipr_result(ipr_result)
-    energy = _as_real_array(ipr_result["E"], "energy grid")
+    real_dtype = precision.real_dtype
+    energy = _as_real_array(ipr_result["E"], "energy grid", dtype=real_dtype)
     rho_by_projector = {}
     for name in projector_names:
         channel_result = ipr_result["channels"][name]
@@ -580,10 +601,13 @@ def _solve_hkpm_ipr(args, matter, field, field_gpu, coupling_strength):
             _add_empty_rho_arrays(channel, energy)
             rho_by_projector[name] = channel
             continue
-        rho_sum = _as_real_array(channel_result["rho_sum"], f"{name} rho_sum")
+        rho_sum = _as_real_array(
+            channel_result["rho_sum"], f"{name} rho_sum", dtype=real_dtype
+        )
         rho_square_sum = _as_real_array(
             channel_result["rho2_sum"],
             f"{name} rho2_sum",
+            dtype=real_dtype,
         )
         rho_by_projector[name] = {
             "name": name,
