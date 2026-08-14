@@ -2,20 +2,28 @@
 set -Eeuo pipefail
 
 # Runpod defaults. Override these paths when needed, for example:
-#   VENV_DIR=/workspace/venvs/other OUTPUT_ROOT=/workspace/results ./sweep_freq_gpu.cmd
+#   CONDA_ROOT=/tmp/miniforge3 CONDA_ENV=kpm OUTPUT_ROOT=/tmp/results ./sweep_freq_1.cmd
+#   VENV_DIR=/workspace/venvs/other OUTPUT_ROOT=/workspace/results ./sweep_freq_1.cmd
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="${REPO_DIR:-$SCRIPT_DIR}"
+CONDA_ROOT="${CONDA_ROOT:-/tmp/miniforge3}"
+CONDA_ENV="${CONDA_ENV:-kpm}"
 VENV_DIR="${VENV_DIR:-/workspace/venvs/kpm}"
 OUTPUT_ROOT="${OUTPUT_ROOT:-/workspace/results}"
 
 cd "$REPO_DIR"
 
-if [[ -f "$VENV_DIR/bin/activate" ]]; then
-    source "$VENV_DIR/bin/activate"
-elif [[ -n "${CONDA_PREFIX:-}" ]]; then
+if [[ -n "${CONDA_PREFIX:-}" ]]; then
     printf 'Using active Conda environment: %s\n' "$CONDA_PREFIX"
+elif [[ -f "$CONDA_ROOT/etc/profile.d/conda.sh" ]]; then
+    source "$CONDA_ROOT/etc/profile.d/conda.sh"
+    conda activate "$CONDA_ENV"
+    printf 'Activated Conda environment: %s from %s\n' "$CONDA_ENV" "$CONDA_ROOT"
+elif [[ -f "$VENV_DIR/bin/activate" ]]; then
+    source "$VENV_DIR/bin/activate"
+    printf 'Activated venv: %s\n' "$VENV_DIR"
 else
-    printf 'Error: no Python environment found at %s and no Conda environment is active.\n' "$VENV_DIR" >&2
+    printf 'Error: no Conda environment found at %s/envs/%s, no active Conda environment, and no venv found at %s.\n' "$CONDA_ROOT" "$CONDA_ENV" "$VENV_DIR" >&2
     exit 1
 fi
 
@@ -47,7 +55,7 @@ for nyz in "${nyz_list[@]}"; do
             python -u run_wco6/run.py -O "$output_path" -m lanczos-fft --backend cupy --field-freq "$base_freq" \
                 --max-field-freq "$max_freq" --cavity-freq-cutoff "$cutoff_freq" \
                 -N "$nyz" -s "$seed" -g "$g" --kpm-moments "$kpm_moments" --nvecs "$nvecs" \
-                --sqrt-lanczos-process single --nufft-eps "$eps" --precision single
+                --nufft-eps "$eps" --precision single
         done
     done
 
@@ -56,7 +64,7 @@ for nyz in "${nyz_list[@]}"; do
             python -u run_wco6/run_ipr.py -O "$output_path" -m lanczos-fft --backend cupy --field-freq "$base_freq" \
                 --max-field-freq "$max_freq" --cavity-freq-cutoff "$cutoff_freq" \
                 -N "$nyz" -s "$seed" -g "$g" --kpm-moments "$kpm_moments" --nvecs "$nvecs" \
-                --sqrt-lanczos-process single --nufft-eps "$eps" --batch-size 50000 --precision single
+                --nufft-eps "$eps" --batch-size 50000 --precision single
         done
     done
 done

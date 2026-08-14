@@ -1,1 +1,10 @@
 codex resume 019ffc3c-81c1-76b0-a036-7ef3f11cd1ca
+ 
+bash Miniforge3-Linux-x86_64.sh -b -p /tmp/miniforge3
+source /tmp/miniforge3/bin/activate
+
+conda create -n kpm python=3.11 -y
+conda activate kpm
+
+conda env export --from-history > environment-history.yml
+conda env export > environment-lock.yml
