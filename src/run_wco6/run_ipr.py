@@ -293,8 +293,8 @@ def _symplectic_pdos_sums(args, omega, site_weights):
     return {
         "E": energy,
         "E_cm": CONST.to_cm(energy),
-        "rho_site_sum": rho_sum,
-        "rho_site_sum_square": rho_sum_square,
+        "rho_sum": rho_sum,
+        "rho2_sum": rho_sum_square,
     }
 
 
@@ -311,8 +311,8 @@ def _add_empty_rho_arrays(channel, energy):
     channel.update({
         "E": energy,
         "E_cm": CONST.to_cm(energy),
-        "rho_site_sum": np.zeros_like(energy),
-        "rho_site_sum_square": np.zeros_like(energy),
+        "rho_sum": np.zeros_like(energy),
+        "rho2_sum": np.zeros_like(energy),
     })
 
 
@@ -430,10 +430,6 @@ def _solve_symplectic_ipr(args, matter, field, coupling_strength):
     photon_weight = photon_channel["weight"]
 
     return {
-        "E": matter_channel["E"],
-        "E_cm": matter_channel["E_cm"],
-        "rho_site_sum": matter_channel["rho_site_sum"],
-        "rho_site_sum_square": matter_channel["rho_site_sum_square"],
         "rho_by_projector": rho_by_projector,
         "omega": result["omega"],
         "omega_cm": CONST.to_cm(result["omega"]),
@@ -587,6 +583,7 @@ def _solve_hkpm_ipr(args, matter, field, field_gpu, coupling_strength):
         batch_size=args.batch_size,
         grid_size=args.grid_size,
         group_size=[projectors[name][1] for name in projector_names],
+        calculate_ipr=False,
     )
     ipr_result = _as_numpy_ipr_result(ipr_result)
     real_dtype = precision.real_dtype
@@ -617,8 +614,8 @@ def _solve_hkpm_ipr(args, matter, field, field_gpu, coupling_strength):
             "group_size": channel_metadata["group_size"],
             "E": energy,
             "E_cm": CONST.to_cm(energy),
-            "rho_site_sum": rho_sum,
-            "rho_site_sum_square": rho_square_sum,
+            "rho_sum": rho_sum,
+            "rho2_sum": rho_square_sum,
         }
 
     metadata = RUN._hkpm_metadata(
@@ -653,13 +650,7 @@ def _solve_hkpm_ipr(args, matter, field, field_gpu, coupling_strength):
             ),
         },
     }
-    matter_channel = rho_by_projector["matter"]
-
     return {
-        "E": matter_channel["E"],
-        "E_cm": matter_channel["E_cm"],
-        "rho_site_sum": matter_channel["rho_site_sum"],
-        "rho_site_sum_square": matter_channel["rho_site_sum_square"],
         "rho_by_projector": rho_by_projector,
         "runtime": {
             **ipr_result["runtime"],

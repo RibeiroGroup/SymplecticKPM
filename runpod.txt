@@ -1,10 +1,127 @@
 codex resume 019ffc3c-81c1-76b0-a036-7ef3f11cd1ca
  
-bash Miniforge3-Linux-x86_64.sh -b -p /tmp/miniforge3
-source /tmp/miniforge3/bin/activate
+curl -fsSLo Miniconda3.sh \
+    https://repo.anaconda.com/miniconda/Miniconda3-latest-Linux-x86_64.sh
+bash Miniconda3.sh -b -p /workspace/miniconda3
 
-conda create -n kpm python=3.11 -y
+cd ../workforce
+source miniconda3/etc/profile.d/conda.sh
+
+conda create -y -n kpm \
+      --override-channels \
+      -c conda-forge \
+      python=3.12 \
+      numpy \
+      scipy \
+      matplotlib \
+      tqdm \
+      cupy \
+      finufft \
+      cufinufft \
+      cuda-version=12.8
+
 conda activate kpm
 
 conda env export --from-history > environment-history.yml
 conda env export > environment-lock.yml
+
+###############################################################
+
+cd /tmp
+
+curl -fsSLO \
+    https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-Linux-x86_64.sh
+
+curl -fsSLO \
+    https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-Linux-x86_64.sh.sha256
+
+sha256sum -c Miniforge3-Linux-x86_64.sh.sha256
+
+CONDA_EXTRACT_THREADS=1 \
+  bash /tmp/Miniforge3-Linux-x86_64.sh \
+      -b \
+      -p /workspace/miniforge3
+
+source /workspace/miniforge3/etc/profile.d/conda.sh
+conda --version
+
+CONDA_PKGS_DIRS=/tmp/conda-pkgs \
+  CONDA_EXTRACT_THREADS=1 \
+  conda create -y \
+      -p /opt/conda-envs/kpm \
+      python=3.12 \
+      numpy scipy matplotlib tqdm \
+      cupy finufft cufinufft \
+      cuda-version=12.8
+
+conda activate /opt/conda-envs/kpm
+    
+Afterward, save the exact environment specification persistently:
+
+conda list \
+    -p /opt/conda-envs/kpm \
+    --explicit \
+    > /workspace/kpm-explicit-linux-64.txt
+
+After migrating, recreate the local environment with:
+
+source /workspace/miniforge3/etc/profile.d/conda.sh
+
+mkdir -p /opt/conda-envs /tmp/conda-pkgs
+
+CONDA_PKGS_DIRS=/tmp/conda-pkgs \
+conda create -y \
+    -p /opt/conda-envs/kpm \
+    --file /workspace/kpm-explicit-linux-64.txt
+
+The partial /workspace/miniforge3/envs/kpm environment can be cleaned up later, after the /opt environment is verified.
+
+#################################################################
+#################################################################
+#################################################################
+#################################################################
+#################################################################
+
+cd /tmp
+
+curl -fsSLO \
+   https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-Linux-x86_64.sh
+
+bash Miniforge3-Linux-x86_64.sh \
+    -b \
+    -p /opt/miniforge3
+
+source /opt/miniforge3/etc/profile.d/conda.sh
+
+mkdir -p /opt/conda-envs /tmp/conda-pkgs
+
+CONDA_PKGS_DIRS=/tmp/conda-pkgs \
+conda create -y \
+    -p /opt/conda-envs/kpm \
+    python=3.12 \
+    numpy scipy matplotlib tqdm \
+    cupy finufft cufinufft \
+    cuda-version=12.8
+
+### Save the environment before migration
+
+  conda list \
+      -p /opt/conda-envs/kpm \
+      --explicit \
+      > /workspace/kpm-explicit-linux-64.txt
+
+  After migration, reinstall Miniforge under /opt, then recreate the environment:
+
+  source /opt/miniforge3/etc/profile.d/conda.sh
+  mkdir -p /opt/conda-envs /tmp/conda-pkgs
+
+  CONDA_PKGS_DIRS=/tmp/conda-pkgs \
+  conda create -y \
+      -p /opt/conda-envs/kpm \
+      --file /workspace/kpm-explicit-linux-64.txt
+
+  Your sweep script currently expects Miniforge under /workspace/miniforge3, so if you move Miniforge to /opt, launch it with:
+
+  CONDA_ROOT=/opt/miniforge3 ./sweep_freq_1.cmd
+
+  Or change its default CONDA_ROOT to /opt/miniforge3.

@@ -84,12 +84,15 @@ def generate_stochastic_probes(
         ):
 
     rng = np.random.default_rng(seed)
+    # Generate the temporary random array in the smallest practical integer
+    # dtype.  ``Generator.choice`` otherwise produces an int64 array, which
+    # can briefly be as large as the final complex probe matrix.
     probes = rng.choice(
-        [-1,1], 
-        size = (hessian_shape, nvecs)
-        )
+        np.array([-1, 1], dtype=np.int8),
+        size=(hessian_shape, nvecs),
+    )
 
-    return np.asarray(probes, dtype = dtype)
+    return probes.astype(dtype, copy=False)
 
 @dataclass
 class HkpmResult:
@@ -320,6 +323,10 @@ class BaseHKPM:
         start = time.time()
 
         transformed_probes = self._init_transform_probes(probes)
+        # Lanczos returns a new array.  Drop the original probes before the
+        # recurrence allocates its other full-size work vectors.  For methods
+        # returning the input itself, transformed_probes keeps it alive.
+        del probes
         print("Finish transforming probe, take ", time.time() - start, " s")
 
         # time
@@ -338,7 +345,9 @@ class BaseHKPM:
             moments[1] = self._trace(beta, alpha_curr)
 
         for i in tqdm.tqdm(range(2, M)):
-            alpha_next = 2 * self._rstep(alpha_curr) - alpha_prev
+            alpha_next = self._rstep(alpha_curr)
+            alpha_next *= 2
+            alpha_next -= alpha_prev
 
             alpha_curr, alpha_prev = alpha_next, alpha_curr
 
@@ -742,7 +751,8 @@ class LanczosHKPM(BaseHKPM):
             eps_min = 0.000001,
             eps_max = 0.999999,
             group_size = 1,
-            projector_names = None):
+            projector_names = None,
+            calculate_ipr = True):
         r"""
         Compute Inverse Participation Ratio (IPR) from batched local DOS.
 
@@ -774,10 +784,10 @@ class LanczosHKPM(BaseHKPM):
         Returns:
         --------
         dict
-            Dictionary with ``E``, ``rho_sum``, ``rho2_sum``, ``ipr``, and
-            runtime information. If the final IPR division fails, ``ipr`` is
-            ``None`` while ``rho_sum`` and ``rho2_sum`` remain available for
-            later reconstruction; channel metadata records the error.
+            Dictionary with ``E``, ``rho_sum``, ``rho2_sum``, and runtime
+            information. When ``calculate_ipr`` is true, it also contains the
+            derived ``ipr`` array. ``rho_sum`` and ``rho2_sum`` are sufficient
+            to reconstruct it later as ``rho2_sum / rho_sum**2``.
         
         Notes:
         ------
@@ -1101,31 +1111,28 @@ class LanczosHKPM(BaseHKPM):
         channels = {}
         for metadata, rho_sum, rho2_sum in zip(
                 channel_metadata, rho_sums, rho2_sums):
-            try:
-                denominator = rho_sum * rho_sum
-                # CuPy's divide ufunc does not support NumPy's ``where=``
-                # keyword on all supported versions.  Indexing the nonzero
-                # entries keeps the operation portable and avoids evaluating
-                # a division by zero.
-                ipr = self.xp.zeros_like(rho_sum)
-                nonzero = denominator != 0.0
-                ipr[nonzero] = rho2_sum[nonzero] / denominator[nonzero]
-                ipr = ipr.real
-                metadata["ipr_available"] = True
-                metadata["ipr_error"] = None
-            except Exception as exc:
-                # rho_sum and rho2_sum are sufficient to reconstruct the IPR
-                # later.  Do not discard those expensive results if only this
-                # final derived calculation fails on a backend.
-                ipr = None
-                metadata["ipr_available"] = False
-                metadata["ipr_error"] = f"{type(exc).__name__}: {exc}"
-            channels[metadata["name"]] = {
+            channel = {
                 "rho_sum": rho_sum.real,
                 "rho2_sum": rho2_sum.real,
-                "ipr": ipr,
                 "metadata": metadata,
             }
+            if calculate_ipr:
+                try:
+                    denominator = rho_sum * rho_sum
+                    # CuPy's divide ufunc does not support NumPy's ``where=``
+                    # keyword on all supported versions. Indexing nonzero
+                    # entries keeps the operation portable.
+                    ipr = self.xp.zeros_like(rho_sum)
+                    nonzero = denominator != 0.0
+                    ipr[nonzero] = rho2_sum[nonzero] / denominator[nonzero]
+                    channel["ipr"] = ipr.real
+                    metadata["ipr_available"] = True
+                    metadata["ipr_error"] = None
+                except Exception as exc:
+                    channel["ipr"] = None
+                    metadata["ipr_available"] = False
+                    metadata["ipr_error"] = f"{type(exc).__name__}: {exc}"
+            channels[metadata["name"]] = channel
 
         common_metadata = {
                 "M" : M,
@@ -1149,11 +1156,10 @@ class LanczosHKPM(BaseHKPM):
             }
 
         channel = channels[names[0]]
-        return {
+        result = {
             "E": E,
             "rho_sum": channel["rho_sum"],
             "rho2_sum": channel["rho2_sum"],
-            "ipr": channel["ipr"],
             "runtime": runtime,
             "metadata": {
                 **common_metadata,
@@ -1162,6 +1168,9 @@ class LanczosHKPM(BaseHKPM):
                 "num_groups": channel_metadata[0]["num_groups"],
             },
         }
+        if calculate_ipr:
+            result["ipr"] = channel["ipr"]
+        return result
 
 def construct_approximator( 
         kpm_result : BaseHKPM | HkpmResult,

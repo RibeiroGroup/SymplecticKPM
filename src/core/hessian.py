@@ -744,18 +744,22 @@ class HessianNUFFTCouplingMixin:
         The helper is the field function for computing a coupling sum.
         """
         if self.xp.iscomplexobj(vector):
-            nvecs = vector.shape[1]
-            values, cache = self._call_field_helper(
-                helper,
-                self.xp.hstack([self.xp.real(vector), self.xp.imag(vector)]),
-                block,
-                cache,
+            # Process the real and imaginary components sequentially.  The
+            # previous hstack-based implementation doubled both the NUFFT
+            # input batch and its output at peak memory usage.
+            real_values, cache = self._call_field_helper(
+                helper, self.xp.real(vector), block, cache
             )
-            return (
-                self._project(values[:, :nvecs], projection)
-                + 1j * self._project(values[:, nvecs:], projection),
-                cache,
+            result = self._project(real_values, projection).astype(
+                self.complex_dtype, copy=False
             )
+            del real_values
+
+            imag_values, cache = self._call_field_helper(
+                helper, self.xp.imag(vector), block, cache
+            )
+            result += 1j * self._project(imag_values, projection)
+            return result, cache
 
         values, cache = self._call_field_helper(helper, vector, block, cache)
         return self._project(values, projection), cache
