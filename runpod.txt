@@ -101,8 +101,7 @@ conda create -y \
     cupy finufft cufinufft \
     cuda-version=12.8
 
-source /opt/miniforge3/etc/
-conda activate /opt/conda-envs/kpm
+source /opt/miniforge3/etc/profile.d/conda.sh && conda activate /opt/conda-envs/kpm
 
 ### Save the environment before migration
 

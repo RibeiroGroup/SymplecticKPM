@@ -690,6 +690,7 @@ if __name__ == "__main__":
             coupling_strength,
         )
 
+    result = RUN._record_peak_rss(result)
     result_dict = _result_dictionary(args, result)
     output_path = _write_result(args, result_dict)
     print(f"Wrote {args.method} IPR result to {output_path}")

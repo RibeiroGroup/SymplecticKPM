@@ -1,5 +1,7 @@
 import argparse
 import pickle
+import platform
+import resource
 import sys
 import time
 from pathlib import Path
@@ -185,6 +187,23 @@ def parse_args():
     )
 
     return parser.parse_args()
+
+
+def peak_rss_mb():
+    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    if platform.system() == "Darwin":
+        return rss / 1024**2
+    return rss / 1024
+
+
+def _record_peak_rss(result):
+    peak_mb = peak_rss_mb()
+    if hasattr(result, "metadata"):
+        result.metadata["peak_rss_mb"] = peak_mb
+    else:
+        result.setdefault("metadata", {})["peak_rss_mb"] = peak_mb
+    print(f"Peak RSS: {peak_mb:.1f} MB")
+    return result
 
 
 def _composition_tuple(args):
@@ -789,6 +808,7 @@ if __name__ == "__main__":
             field_gpu=field_gpu,
         )
 
+    result = _record_peak_rss(result)
     result_dict = _result_dictionary(args, result)
     output_path = _write_result(args, result_dict)
     print(f"Wrote {args.method} result to {output_path}")
