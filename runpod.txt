@@ -91,9 +91,7 @@ bash Miniforge3-Linux-x86_64.sh \
     -b \
     -p /opt/miniforge3
 
-source /opt/miniforge3/etc/profile.d/conda.sh
-
-mkdir -p /opt/conda-envs /tmp/conda-pkgs
+source /opt/miniforge3/etc/profile.d/conda.sh && mkdir -p /opt/conda-envs /tmp/conda-pkgs
 
 CONDA_PKGS_DIRS=/tmp/conda-pkgs \
 conda create -y \
@@ -102,6 +100,9 @@ conda create -y \
     numpy scipy matplotlib tqdm \
     cupy finufft cufinufft \
     cuda-version=12.8
+
+source /opt/miniforge3/etc/
+conda activate /opt/conda-envs/kpm
 
 ### Save the environment before migration
 

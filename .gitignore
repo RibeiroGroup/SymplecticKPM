@@ -1,4 +1,6 @@
 src/cluster_pkljar_wco6/*
+src/runpod_pkljar/*
+src/runpod_pkljar/**/*.pkl
 src/__cluster_pkljar_wco6/*
 datadump/*
 src/pickle_jar/*

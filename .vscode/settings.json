@@ -1,4 +1,39 @@
 {
     "python-envs.defaultEnvManager": "ms-python.python:conda",
-    "python-envs.defaultPackageManager": "ms-python.python:conda"
+    "python-envs.defaultPackageManager": "ms-python.python:conda",
+    "files.watcherExclude": {
+        "**/.git/objects/**": true,
+        "**/.git/subtree-cache/**": true,
+        "**/.hg/store/**": true,
+        "**/.ipynb_checkpoints/**": true,
+        "**/__pycache__/**": true,
+        "**/.pytest_cache/**": true,
+        "**/*.pkl": true,
+        "src/__archive__/**": true,
+        "src/__cluster_pkljar_wco6/**": true,
+        "src/cluster_pkljar_wco6/**": true,
+        "src/runpod_pkljar/**": true
+    },
+    "search.exclude": {
+        "**/.ipynb_checkpoints/**": true,
+        "**/__pycache__/**": true,
+        "**/.pytest_cache/**": true,
+        "**/*.pkl": true,
+        "src/__archive__/**": true,
+        "src/__cluster_pkljar_wco6/**": true,
+        "src/cluster_pkljar_wco6/**": true,
+        "src/runpod_pkljar/**": true
+    },
+    "python.analysis.exclude": [
+        "**/.ipynb_checkpoints",
+        "**/__pycache__",
+        "**/.pytest_cache",
+        "src/__archive__",
+        "src/__cluster_pkljar_wco6",
+        "src/cluster_pkljar_wco6",
+        "src/runpod_pkljar"
+    ],
+    "notebook.output.scrolling": true,
+    "notebook.output.textLineLimit": 100,
+    "jupyter.textOutputLimit": 10000
 }
