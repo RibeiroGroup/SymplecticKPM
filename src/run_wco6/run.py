@@ -3,6 +3,7 @@ import pickle
 import platform
 import resource
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -190,14 +191,62 @@ def parse_args():
 
 
 def peak_rss_mb():
+    """Return the process-lifetime RSS high-water mark in MiB."""
     rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     if platform.system() == "Darwin":
         return rss / 1024**2
     return rss / 1024
 
 
-def _record_peak_rss(result):
-    peak_mb = peak_rss_mb()
+def current_rss_mb():
+    """Return current resident memory in MiB on Linux.
+
+    ``ru_maxrss`` cannot be reset at the start of a calculation phase. Reading
+    ``/proc/self/statm`` lets :class:`PeakRSSMonitor` measure a new high-water
+    mark after Hessian construction without retaining an earlier DSE peak.
+    """
+    try:
+        resident_pages = int(Path("/proc/self/statm").read_text().split()[1])
+    except (OSError, IndexError, ValueError):
+        return peak_rss_mb()
+    return resident_pages * resource.getpagesize() / 1024**2
+
+
+class PeakRSSMonitor:
+    """Sample current RSS and retain the peak over an explicit time window."""
+
+    def __init__(self, interval=0.01):
+        self.interval = float(interval)
+        self.peak_mb = None
+        self._stop_event = threading.Event()
+        self._thread = None
+
+    def _sample(self):
+        rss_mb = current_rss_mb()
+        if self.peak_mb is None or rss_mb > self.peak_mb:
+            self.peak_mb = rss_mb
+
+    def _run(self):
+        while not self._stop_event.wait(self.interval):
+            self._sample()
+
+    def __enter__(self):
+        self._stop_event.clear()
+        self._sample()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        self._stop_event.set()
+        if self._thread is not None:
+            self._thread.join()
+        self._sample()
+
+
+def _record_peak_rss(result, peak_mb=None):
+    if peak_mb is None:
+        peak_mb = peak_rss_mb()
     if hasattr(result, "metadata"):
         result.metadata["peak_rss_mb"] = peak_mb
     else:
@@ -717,8 +766,8 @@ def _solve_with_hkpm(args, field, matter, H_operator, projector, projector_names
     return _as_numpy_hkpm_result(kpm_result)
 
 
-def _solve_with_symplectic(
-    matter, field, g, full_mode_content=False, dtype=np.complex128
+def _construct_dense_symplectic_hessian(
+    matter, field, g, dtype=np.complex128
 ):
     precision = resolve_precision(dtype)
     H_operator = HessianDenseCoupling(
@@ -729,6 +778,24 @@ def _solve_with_symplectic(
     )
     H_dense = np.real_if_close(H_operator @ np.eye(H_operator.shape[0]))
     H_dense = np.asarray(H_dense, dtype=precision.real_dtype)
+    return H_operator, H_dense
+
+
+def _solve_with_symplectic(
+    matter,
+    field,
+    g,
+    full_mode_content=False,
+    dtype=np.complex128,
+    H_operator=None,
+    H_dense=None,
+):
+    if (H_operator is None) != (H_dense is None):
+        raise ValueError("H_operator and H_dense must be provided together")
+    if H_operator is None:
+        H_operator, H_dense = _construct_dense_symplectic_hessian(
+            matter, field, g, dtype=dtype
+        )
 
     start = time.time()
     D, S = full_williamson(H_dense)
@@ -768,13 +835,20 @@ if __name__ == "__main__":
     g = _resolve_coupling_strength(matter, args.coupling_strength_cm)
 
     if args.method == "symplectic":
-        result = _solve_with_symplectic(
-            matter,
-            field,
-            g,
-            full_mode_content=args.full_mode_content,
-            dtype=resolve_precision(args.precision).complex_dtype,
+        symplectic_dtype = resolve_precision(args.precision).complex_dtype
+        H_operator, H_dense = _construct_dense_symplectic_hessian(
+            matter, field, g, dtype=symplectic_dtype
         )
+        with PeakRSSMonitor() as rss_monitor:
+            result = _solve_with_symplectic(
+                matter,
+                field,
+                g,
+                full_mode_content=args.full_mode_content,
+                dtype=symplectic_dtype,
+                H_operator=H_operator,
+                H_dense=H_dense,
+            )
         result["metadata"] = _symplectic_metadata(args, matter, field)
     else:
         H_operator = _construct_hessian_operator(
@@ -784,31 +858,32 @@ if __name__ == "__main__":
             field_gpu=field_gpu,
             coupling_strength=g,
         )
-        species_projectors, species_names = _species_projectors(
-            matter,
-            H_operator,
-            backend=args.backend,
-        )
-        projector = [
-            OperatorProjector(
-                operator=H_operator,
-                projection="photon",
+        with PeakRSSMonitor() as rss_monitor:
+            species_projectors, species_names = _species_projectors(
+                matter,
+                H_operator,
                 backend=args.backend,
-                dtype=H_operator.dtype,
-            ),
-            *species_projectors,
-        ]
-        result = _solve_with_hkpm(
-            args=args,
-            field=field,
-            matter=matter,
-            H_operator=H_operator,
-            projector=projector,
-            projector_names=["photon", *species_names],
-            field_gpu=field_gpu,
-        )
+            )
+            projector = [
+                OperatorProjector(
+                    operator=H_operator,
+                    projection="photon",
+                    backend=args.backend,
+                    dtype=H_operator.dtype,
+                ),
+                *species_projectors,
+            ]
+            result = _solve_with_hkpm(
+                args=args,
+                field=field,
+                matter=matter,
+                H_operator=H_operator,
+                projector=projector,
+                projector_names=["photon", *species_names],
+                field_gpu=field_gpu,
+            )
 
-    result = _record_peak_rss(result)
+    result = _record_peak_rss(result, peak_mb=rss_monitor.peak_mb)
     result_dict = _result_dictionary(args, result)
     output_path = _write_result(args, result_dict)
     print(f"Wrote {args.method} result to {output_path}")
