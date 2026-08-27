@@ -147,6 +147,15 @@ def parse_args():
         help="Standing-wave x mode index, with kx = index * pi / Lx.",
     )
     parser.add_argument(
+        "--positive-k-components",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help=(
+            "Retain only transverse k-vectors with strictly positive ky and kz "
+            "components. Disabled by default."
+        ),
+    )
+    parser.add_argument(
         "--ignore-V",
         action=argparse.BooleanOptionalAction,
         default=True,
@@ -321,6 +330,13 @@ def _symplectic_rho_channel(args, name, omega, site_weights):
         return _unavailable_rho_channel(name)
 
     total_weight = np.sum(site_weights, axis=1)
+    weight_square_sum = np.sum(site_weights**2, axis=1)
+    participation_ratio = np.divide(
+        total_weight**2,
+        weight_square_sum,
+        out=np.zeros_like(total_weight, dtype=np.float64),
+        where=weight_square_sum > 0.0,
+    )
     pdos_sums = _symplectic_pdos_sums(args, omega, site_weights)
     return {
         "name": name,
@@ -328,6 +344,8 @@ def _symplectic_rho_channel(args, name, omega, site_weights):
         "num_indices": site_weights.shape[1],
         "num_groups": site_weights.shape[1],
         "weight": total_weight,
+        "weight_square_sum": weight_square_sum,
+        "participation_ratio": participation_ratio,
         **pdos_sums,
     }
 
@@ -428,6 +446,10 @@ def _solve_symplectic_ipr(args, matter, field, coupling_strength):
     photon_channel = rho_by_projector["photon"]
     matter_weight = matter_channel["weight"]
     photon_weight = photon_channel["weight"]
+    matter_weight_square_sum = matter_channel["weight_square_sum"]
+    photon_weight_square_sum = photon_channel["weight_square_sum"]
+    matter_participation_ratio = matter_channel["participation_ratio"]
+    photon_participation_ratio = photon_channel["participation_ratio"]
 
     return {
         "rho_by_projector": rho_by_projector,
@@ -436,6 +458,12 @@ def _solve_symplectic_ipr(args, matter, field, coupling_strength):
         "matter_weight": matter_weight,
         "vibrational_weight": matter_weight,
         "photon_weight": photon_weight,
+        "matter_weight_square_sum": matter_weight_square_sum,
+        "vibrational_weight_square_sum": matter_weight_square_sum,
+        "photon_weight_square_sum": photon_weight_square_sum,
+        "matter_participation_ratio": matter_participation_ratio,
+        "vibrational_participation_ratio": matter_participation_ratio,
+        "photon_participation_ratio": photon_participation_ratio,
         "vibrational_dos": {
             "omega": result["omega"],
             "omega_cm": CONST.to_cm(result["omega"]),
