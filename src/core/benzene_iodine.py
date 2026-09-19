@@ -216,6 +216,8 @@ class EnsembleBenzeneIodine:
         self.sites = np.zeros((self.N_molecule, 3), dtype=self.real_dtype)
         self.rotation_matrices = np.tile(np.eye(3, dtype=self.real_dtype), (self.N_molecule, 1, 1))
         if randomize:
+            # sampling randomly the molecules' position
+            # along with a rotation matrix 
             self.sites[:] = self.rng.uniform(size=self.sites.shape) * self.dimensions
             for i in range(self.N_molecule):
                 q, r = np.linalg.qr(self.rng.normal(size=(3, 3)))
@@ -229,6 +231,8 @@ class EnsembleBenzeneIodine:
             self.sites[:, 0] = self.x_coordinate
         self.scaled_molecule_positions = (self.sites - self._position_ref) * self._position_scale
         self._scaled_R = self.scaled_molecule_positions[self.oscillator_molecule]
+
+        # retrieving dipole vectors data, and rotate it with the random rotation matrix as above
         self.dipole_vectors = self.get_all_sites_active_modes_property('dipole_moment')
         self.dipole_moments = np.linalg.norm(self.dipole_vectors, axis=1)
         self.u = np.divide(self.dipole_vectors, self.dipole_moments[:, None],
