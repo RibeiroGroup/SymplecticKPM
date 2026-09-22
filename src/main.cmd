@@ -35,19 +35,21 @@ print(f"CuPy {cp.__version__}; GPU: {cp.cuda.runtime.getDeviceProperties(0)['nam
 print(f"cuFINUFFT {getattr(cufinufft, '__version__', 'unknown')}")
 PY
 
-seed=1
+seed=2
 max_freq=10000
 kpm_moments=5000
 nvecs=16
 nvecs_ipr=8
 eps="1e-3"
 
-output_path="$OUTPUT_ROOT/cluster_pkljar_wco6/main_order_result"
+output_path="$OUTPUT_ROOT/cluster_pkljar_wco6/main_order_result2"
 mkdir -p "$output_path"
 
 g=100
-#cavity_freq_list=(1920 1930 1940 1950 1960 1970 1980 1990 2000)
-cavity_freq_list=(1925 1935 1945 1955 1965 1975 1985 1995)
+
+cavity_freq_list=(1920 1925 1930 1935 1940 1945 1950 1955 1960 1965 1970 1975 1980 1985 1990 1995 2000)
+#cavity_freq_list=(1925 1935 1945 1955 1965 1975 1985 1995)
+
 cutoff_freq=4000
 nyz=300
 disorder=0
