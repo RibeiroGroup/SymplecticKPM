@@ -434,7 +434,9 @@ class BaseHessian(LinearOperator):
         self.photon_half_indices = np.arange(self.N_phonon, self.N)
 
         self.q_f = get_qf(matter=phonon, field=field)
-        self.dse = get_self_dse_diagonal(self.q_f, self.g)
+        self.photon_omega_squared = np.asarray(
+            _field_frequencies(field) ** 2, dtype=self.real_dtype
+        )
 
         super().__init__(shape=(2 * self.N, 2 * self.N), dtype=dtype)
 
@@ -458,8 +460,6 @@ class BaseHessian(LinearOperator):
         field_result = self._field_hessian.matmat(np.vstack([q_photon, p_photon]))
 
         result[: self.N_phonon, :] = phonon_result[: self.N_phonon, :]
-
-        result[: self.N_phonon, :] += self.dse[:, None] * q_phonon
 
         result[self.N : self.N + self.N_phonon, :] = phonon_result[self.N_phonon :, :]
         result[self.N_phonon : self.N, :] = field_result[: self.N_photon, :]
@@ -490,7 +490,11 @@ class BaseHessian(LinearOperator):
         q_photon_from_phonon, p_photon_from_phonon = self._phonon_to_photon(q_phonon)
         result[self.N_phonon : self.N, :] += q_photon_from_phonon
         result[self.N + self.N_phonon :, :] += p_photon_from_phonon
-        result[: self.N_phonon, :] += self._photon_to_phonon(q_photon, p_photon)
+        # Add Dq = B.T @ (Bq / omega**2) + C.T @ Cq using the same return pass.
+        result[: self.N_phonon, :] += self._photon_to_phonon(
+            q_photon + q_photon_from_phonon / self.photon_omega_squared[:, None],
+            p_photon + p_photon_from_phonon,
+        )
 
         return result
 
@@ -650,8 +654,8 @@ class HessianNUFFTCouplingMixin:
 
         self.phonon_half_indices = self.xp.arange(self.N_phonon)
         self.photon_half_indices = self.xp.arange(self.N_phonon, self.N)
-        self.dse = self.xp.asarray(
-            get_self_dse_diagonal_from_system(phonon, field, g),
+        self.photon_omega_squared = self.xp.asarray(
+            _field_frequencies(field) ** 2,
             dtype=self.real_dtype,
         )
 
@@ -677,7 +681,6 @@ class HessianNUFFTCouplingMixin:
         )
 
         result[: self.N_phonon, :] = phonon_result[: self.N_phonon, :]
-        result[: self.N_phonon, :] += self.dse[:, None] * q_phonon
         result[self.N : self.N + self.N_phonon, :] = phonon_result[self.N_phonon :, :]
         result[self.N_phonon : self.N, :] = field_result[: self.N_photon, :]
         result[self.N + self.N_phonon :, :] = field_result[self.N_photon :, :]
@@ -825,7 +828,12 @@ class HessianNUFFTCouplingMixin:
         q_photon_from_phonon, p_photon_from_phonon = self._phonon_to_photon(q_phonon)
         result[self.N_phonon : self.N, :] += q_photon_from_phonon
         result[self.N + self.N_phonon :, :] += p_photon_from_phonon
-        result[: self.N_phonon, :] += self._photon_to_phonon(q_photon, p_photon)
+        # Reuse Bq and Cq for the full DSE, with no additional NUFFT calls:
+        # B.T @ Q + C.T @ P + Dq = B.T @ (Q + Bq / omega**2) + C.T @ (P + Cq).
+        result[: self.N_phonon, :] += self._photon_to_phonon(
+            q_photon + q_photon_from_phonon / self.photon_omega_squared[:, None],
+            p_photon + p_photon_from_phonon,
+        )
 
         return result.astype(self.dtype, copy=False)
 
@@ -912,7 +920,7 @@ def HessianNUFFTCoupling(
         dtype=np.complex128,
         backend="numpy",
         ):
-    """Construct a NUFFT Hessian from microscopic coupling ``g`` in a.u."""
+    """Construct a NUFFT Hessian with full DSE and microscopic ``g`` in a.u."""
     if backend == "numpy":
         return HessianNUFFTCouplingCPU(
             phonon=phonon,
@@ -973,9 +981,9 @@ def generate_hessian_matrix(
     imaginary mode-function projection multiplied by ``omega_k * g`` and
     ``I_q_pi`` contains the real mode-function projection multiplied by ``g``.
 
-    The self-only dipole self-energy is added to the phonon coordinate block
-    as ``H[q_phonon, q_phonon] += diag(g_i**2 * sum_k |u_i . f_k(R_i)|**2)``.
-    Cross-dipole terms are not included.
+    The full dipole self-energy is added to the phonon coordinate block:
+    ``D = Re(G).T @ Re(G) + Im(G).T @ Im(G)``, where ``G = q_f * g``.
+    This includes both intra- and intermolecular cross terms.
     """
     N_phonon = len(phonon)
     N_photon = _n_photon(field)
@@ -1012,11 +1020,12 @@ def generate_hessian_matrix(
     p_phonon = slice(N, N + N_phonon)
     p_photon = slice(N + N_phonon, 2 * N)
 
-    # just the self-dipole term, no cross-dipole interaction terms here
-    dse_diagonal = get_self_dse_diagonal(q_f, g)
+    # Explicit full DSE serves as a reference for the matrix-free implementation.
+    G = q_f * g
+    dse = G.real.T @ G.real + G.imag.T @ G.imag
 
     hessian[q_phonon, q_phonon] = phonon_hessian[:N_phonon, :N_phonon]
-    hessian[q_phonon, q_phonon] += np.diag(dse_diagonal)
+    hessian[q_phonon, q_phonon] += dse
 
     hessian[p_phonon, p_phonon] = phonon_hessian[N_phonon:, N_phonon:]
 
