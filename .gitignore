@@ -3,6 +3,9 @@ src/runpod_pkljar/*
 src/runpod_pkljar/**/*.pkl
 src/__cluster_pkljar_wco6/*
 datadump/*
+datadump_runpod/*
+datadump_cluster/*
+datadump_convergence/*
 src/pickle_jar/*
 tests/pickle_jar/*
 src/experiment/pickle_jar/*
