@@ -1264,7 +1264,11 @@ def construct_approximator(
 
 def jackson_kernel(M: int) -> np.ndarray:
     """
-    
+    Return Jackson damping for M Chebyshev moments indexed 0 through M - 1.
+
+    With theta = pi / M, the coefficients are
+    g_m = ((M - m) cos(m theta) + sin(m theta) cot(theta)) / M.
+    Thus g_0 = 1 and, for M > 1, g_{M-1} = 0 up to roundoff.
     """
     if M <= 0:
         raise ValueError("M must be positive")
@@ -1272,9 +1276,9 @@ def jackson_kernel(M: int) -> np.ndarray:
         return np.ones(1)
 
     m = np.arange(M)
-    N = M - 1
-    g = ((N - m + 1) * np.cos(np.pi * m / (N + 1)) +
-         np.sin(np.pi * (m + 1) / (N + 1)) / np.tan(np.pi / (N + 1))) / (N + 1)
+    theta = np.pi / M
+    g = ((M - m) * np.cos(m * theta) +
+         np.sin(m * theta) / np.tan(theta)) / M
     return g
 
 

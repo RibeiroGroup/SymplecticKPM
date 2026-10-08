@@ -1,0 +1,47 @@
+{
+  "config": {
+    "Lx": 48943.77454246051,
+    "Lyz": 8931339.868708087,
+    "N_yz": 328,
+    "backend": "cupy",
+    "batch_size": 500000,
+    "cavity_freq_cutoff": 5000.0,
+    "composition": [
+      50000,
+      50000
+    ],
+    "coupling_strength_cm": 100.0,
+    "dipole_moment": 1.0,
+    "field_freq": 1930.0,
+    "frequency_disorder_std_cm": 0.0,
+    "grid_size": 5000,
+    "ignore_V": true,
+    "kx_index": 1,
+    "max_field_freq": 10000.0,
+    "method": "lanczos-fft",
+    "moments": 7000,
+    "n_kyz": 149401,
+    "nufft_eps": 0.001,
+    "nvecs": 8,
+    "observable": "ipr",
+    "positive_k_components": false,
+    "precision": "double",
+    "schema_version": 1,
+    "seed": 20,
+    "source": {
+      "commit": null,
+      "python_sha256": "bfa69268f64a656745c955e51171f4e90e8e53baf8f8acc5a8e5ca7f9ac5bba4"
+    },
+    "sqrt_lanczos_process": "batch",
+    "system": "wco6",
+    "x_coordinate": 24471.887271230255
+  },
+  "created_at": "2026-10-07T18:29:51.060043+00:00",
+  "file": "wco6-ipr-lanczos-fft-M7000-R8-9fbdd44dc334514d88e05bdc817b802a9fae02cfd45a5bc0a3ca5e5feaa6932a.pkl",
+  "format": "wco6-catalog",
+  "id": "9fbdd44dc334514d88e05bdc817b802a9fae02cfd45a5bc0a3ca5e5feaa6932a",
+  "label": null,
+  "schema_version": 1,
+  "size_bytes": 8099150,
+  "study": null
+}

@@ -6,7 +6,7 @@ import numpy as np
 from core.precision import resolve_precision
 import matplotlib.pyplot as plt
 from scipy.linalg import sqrtm, block_diag, polar, schur,\
-    inv as invm, eig
+    inv as invm, eig, cholesky
 
 from scipy.sparse.linalg import LinearOperator
 try:
@@ -248,6 +248,67 @@ def full_williamson(hessian):
     S = Mm12 @ Ktt @ sqrtm(Db)
 
     return Db, invm(S).T
+
+def full_williamson_optimized(hessian):
+    """Return dense ``D, S`` with ``S @ D @ S.T == hessian``.
+
+    For a real, symmetric positive-definite Hessian in xxpp ordering, use
+    its Cholesky factor rather than an inverse matrix square root. Only
+    vectors are used for permutations and diagonal scaling. The input is
+    never modified; float32 and float64 precision are preserved.
+
+    Frequencies are repeated in the two halves of D. Their ordering and
+    the basis within degenerate modes may differ from ``full_williamson``.
+    Dense outputs and Schur workspaces still require O(N**2) memory.
+    """
+    H = np.asarray(hessian)
+    if H.ndim != 2 or H.shape[0] != H.shape[1] or H.shape[0] % 2 or not H.shape[0]:
+        raise ValueError("hessian must be a nonempty even-dimensional square matrix")
+    if np.iscomplexobj(H):
+        raise ValueError("hessian must be real")
+    if H.dtype not in (np.dtype(np.float32), np.dtype(np.float64)):
+        H = np.asarray(H, dtype=np.float64)
+
+    # Check in strips so validation does not allocate an N x N boolean array.
+    tolerance = 100 * np.finfo(H.dtype).eps
+    for start in range(0, H.shape[0], 64):
+        rows = H[start:start + 64]
+        if not np.isfinite(rows).all():
+            raise ValueError("hessian must contain only finite values")
+        if not np.allclose(rows, H[:, start:start + 64].T,
+                           rtol=tolerance, atol=tolerance):
+            raise ValueError("hessian must be symmetric")
+
+    L = cholesky(H, lower=True, check_finite=False)
+    n = H.shape[0] // 2
+    # A = L.T J L, with J applied by copying and negating row blocks.
+    JL = np.empty_like(L)
+    JL[:n] = L[n:]
+    np.negative(L[:n], out=JL[n:])
+    A = L.T @ JL
+    del JL
+    T, K = schur(A, output="real", overwrite_a=True, check_finite=False)
+    del A
+
+    # Orient each Schur pair so its upper off-diagonal entry is positive,
+    # then gather all x columns followed by all p columns in one copy.
+    pairs = np.arange(2 * n).reshape(n, 2)
+    upper = T[2 * np.arange(n), 2 * np.arange(n) + 1]
+    frequencies = np.abs(upper)
+    if not np.all(frequencies > 0):
+        raise np.linalg.LinAlgError("Schur decomposition produced a zero symplectic frequency")
+    flip = upper < 0
+    pairs[flip] = pairs[flip, ::-1]
+    del T, upper
+    ordered_K = K[:, pairs.T.reshape(-1)]
+    del K
+    S = L @ ordered_K
+    del L, ordered_K
+    diagonal = np.tile(frequencies, 2)
+    S /= np.sqrt(diagonal)[None, :]
+    D = np.diag(diagonal)
+    return D, S
+
 
 def getWZ(hessian, dtype=None):
     """

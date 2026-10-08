@@ -1,6 +1,5 @@
 import argparse
 import importlib.util
-import pickle
 import sys
 import time
 from pathlib import Path
@@ -39,11 +38,14 @@ RUN = _load_run_module()
 def parse_args():
     parser = argparse.ArgumentParser(description="Run W(CO)6 cavity IPR calculations.")
 
-    parser.add_argument("--output", "-O", type=str, default="")
+    parser.add_argument("--output", "-O", type=str, default="",
+                        help="Output directory, or .pkl filename prefix (a configuration hash is appended).")
+    parser.add_argument("--study", help="Searchable study label; does not affect configuration identity.")
+    parser.add_argument("--label", help="Searchable run label, e.g. control or high_nvecs.")
     parser.add_argument(
         "--force", "-F",
         action="store_true",
-        help="Overwrite an existing matching entry in the output pickle.",
+        help="Replace the result for this exact configuration only.",
     )
 
     parser.add_argument(
@@ -201,60 +203,8 @@ def parse_args():
     return parser.parse_args()
 
 
-def _result_key(args):
-    return RUN._result_key(args)
-
-
-def _result_keys(args):
-    """Compatibility name for callers; returns the simplified flat key."""
-    return _result_key(args)
-
-
-def _result_dictionary(args, result):
-    return {_result_key(args): result}
-
-
-def _output_path(args):
-    backend_suffix = "-gpu" if args.backend == "cupy" else ""
-    output_name = f"wco6-{args.method}-ipr{backend_suffix}.pkl"
-    output = args.output or str(DEFAULT_OUTPUT_DIR)
-    output_path = Path(output)
-    if output_path.is_dir():
-        output_path = output_path / output_name
-    elif output_path.suffix == "":
-        output_path.mkdir(parents=True, exist_ok=True)
-        output_path = output_path / output_name
-
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    return output_path
-
-
-def _write_result(args, result_dict):
-    output_path = _output_path(args)
-    if output_path.exists():
-        with output_path.open("rb") as handle:
-            existing_result = pickle.load(handle)
-    else:
-        existing_result = {}
-
-    result = RUN._update_existing_result(existing_result, result_dict)
-
-    with output_path.open("wb") as handle:
-        pickle.dump(result, handle)
-
-    return output_path
-
-
-def _result_exists(args):
-    output_path = _output_path(args)
-    if not output_path.exists():
-        return False, output_path
-
-    with output_path.open("rb") as handle:
-        existing_result = pickle.load(handle)
-
-    exists = _result_key(args) in existing_result
-    return exists, output_path
+def _catalog_entry(args):
+    return RUN._catalog_entry(args, observable="ipr")
 
 
 def _construct_system(args):
@@ -694,7 +644,8 @@ if __name__ == "__main__":
     if args.backend == "cupy" and args.method != "lanczos-fft":
         raise ValueError("--backend cupy is only supported for --method lanczos-fft")
 
-    exists, output_path = _result_exists(args)
+    entry = _catalog_entry(args)
+    exists, output_path = entry.exists(), entry.path
     if exists and not args.force:
         print(f"Skip existing {args.method} IPR result in {output_path}")
         sys.exit(0)
@@ -719,6 +670,5 @@ if __name__ == "__main__":
         )
 
     result = RUN._record_peak_rss(result)
-    result_dict = _result_dictionary(args, result)
-    output_path = _write_result(args, result_dict)
+    output_path = entry.save(result, force=args.force)
     print(f"Wrote {args.method} IPR result to {output_path}")

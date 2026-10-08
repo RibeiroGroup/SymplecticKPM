@@ -1,5 +1,4 @@
 import argparse
-import pickle
 import platform
 import resource
 import sys
@@ -14,6 +13,8 @@ DEFAULT_NUFFT_EPS = 1e-5
 
 import numpy as np
 
+from catalog import ResultEntry, source_identity
+
 import core.constant as CONST
 
 from core.field2D import FabryPerotCavity
@@ -22,25 +23,28 @@ from core.hkpm import LanczosHKPM
 from core.molecules import EnsembleYzWCO6
 from core.projector import IndicesProjector, OperatorProjector
 from core.precision import resolve_precision
-from core.symplectic import full_williamson, get_mode_content, symplecticJ
+from core.symplectic import full_williamson_optimized, get_mode_content, symplecticJ
 
 
 """
 Script for running W(CO)6 / W(13CO)6 cavity projected density-of-states
 calculations.  By default, output pickles are written to
-``<repo parent>/datadump`` with names like ``wco6-lanczos-fft.pkl``.
-Passing ``--output`` can select either a directory or a full pickle path.
+``<repo>/datadump`` with a readable prefix and configuration hash.
+``--output`` selects a directory; a .pkl path supplies a filename prefix.
 """
 
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Run W(CO)6 cavity DOS calculations.")
 
-    parser.add_argument("--output", "-O", type=str, default="")
+    parser.add_argument("--output", "-O", type=str, default="",
+                        help="Output directory, or .pkl filename prefix (a configuration hash is appended).")
+    parser.add_argument("--study", help="Searchable study label; does not affect configuration identity.")
+    parser.add_argument("--label", help="Searchable run label, e.g. control or high_nvecs.")
     parser.add_argument(
         "--force", "-F",
         action="store_true",
-        help="Overwrite an existing matching entry in the output pickle.",
+        help="Replace the result for this exact configuration only.",
     )
 
     parser.add_argument(
@@ -356,84 +360,40 @@ def _composition_from_kvectors(args):
     return (n_each, n_each)
 
 
-def _result_key(args):
+def _result_config(args, observable="ldos"):
+    """Resolve defaults before hashing; keep output locations and labels out of identity."""
     layout = _field_layout(args)
-    frequency_disorder_std_cm = getattr(args, "frequency_disorder_std_cm", 0.0)
-    key = (
-        "wco6",
-        args.method,
-        args.backend,
-        getattr(args, "precision", "double"),
-        _composition_tuple(args),
-        args.seed,
-        layout["N_yz"],
-        layout["positive_k_components"],
-        layout["n_kyz"],
-        layout["cavity_freq_cutoff"],
-        args.field_freq,
-        args.max_field_freq,
-        args.coupling_strength_cm,
+    config = {
+        key: value for key, value in vars(args).items()
+        if key not in {"output", "force", "study", "label"}
+    }
+    config.update({
+        "schema_version": 1,
+        "system": "wco6",
+        "observable": observable,
+        "composition": list(_composition_tuple(args)),
+        "cavity_freq_cutoff": float(layout["cavity_freq_cutoff"]),
+        "x_coordinate": float(layout["Lx"] / 2 if args.x_coordinate is None else args.x_coordinate),
+        "Lx": float(layout["Lx"]),
+        "Lyz": float(layout["Lyz"]),
+        "n_kyz": int(layout["n_kyz"]),
+        "source": source_identity(REPO_ROOT),
+    })
+    # The ratio only determines the population when --composition is omitted.
+    config.pop("dipole_kvec_ratio", None)
+    config["moments"] = config.pop("kpm_moments")
+    if observable == "ipr":
+        max_moment = config.pop("max_moment")
+        if max_moment is not None:
+            config["moments"] = max_moment
+    return config
+
+
+def _catalog_entry(args, observable="ldos"):
+    return ResultEntry(
+        args.output or DEFAULT_OUTPUT_DIR, _result_config(args, observable),
+        study=getattr(args, "study", None), label=getattr(args, "label", None),
     )
-    if not np.isclose(frequency_disorder_std_cm, 0.0):
-        key = (*key, frequency_disorder_std_cm)
-    return key
-
-
-def _result_keys(args):
-    """Compatibility name for callers; returns the simplified flat key."""
-    return _result_key(args)
-
-
-def _result_dictionary(args, result):
-    return {_result_key(args): result}
-
-
-def _update_existing_result(exist_result, result_dict):
-    exist_result.update(result_dict)
-    return exist_result
-
-
-def _output_path(args):
-    backend_suffix = "-gpu" if args.backend == "cupy" else ""
-    output_name = f"wco6-{args.method}{backend_suffix}.pkl"
-    output = args.output or str(DEFAULT_OUTPUT_DIR)
-    output_path = Path(output)
-    if output_path.is_dir():
-        output_path = output_path / output_name
-    elif output_path.suffix == "":
-        output_path.mkdir(parents=True, exist_ok=True)
-        output_path = output_path / output_name
-
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    return output_path
-
-
-def _write_result(args, result_dict):
-    output_path = _output_path(args)
-    if output_path.exists():
-        with output_path.open("rb") as handle:
-            existing_result = pickle.load(handle)
-    else:
-        existing_result = {}
-
-    result = _update_existing_result(existing_result, result_dict)
-
-    with output_path.open("wb") as handle:
-        pickle.dump(result, handle)
-
-    return output_path
-
-
-def _result_exists(args):
-    output_path = _output_path(args)
-    if not output_path.exists():
-        return False, output_path
-
-    with output_path.open("rb") as handle:
-        existing_result = pickle.load(handle)
-
-    exists = _result_key(args) in existing_result
-    return exists, output_path
 
 
 def _process_field_parameters(args):
@@ -798,7 +758,7 @@ def _solve_with_symplectic(
         )
 
     start = time.time()
-    D, S = full_williamson(H_dense)
+    D, S = full_williamson_optimized(H_dense)
     runtime = {"diag": time.time() - start}
 
     N_modes = H_operator.shape[0] // 2
@@ -824,7 +784,8 @@ if __name__ == "__main__":
     if args.backend == "cupy" and args.method != "lanczos-fft":
         raise ValueError("--backend cupy is only supported for --method lanczos-fft")
 
-    exists, output_path = _result_exists(args)
+    entry = _catalog_entry(args)
+    exists, output_path = entry.exists(), entry.path
     if exists and not args.force:
         print(f"Skip existing {args.method} result in {output_path}")
         sys.exit(0)
@@ -884,6 +845,5 @@ if __name__ == "__main__":
             )
 
     result = _record_peak_rss(result, peak_mb=rss_monitor.peak_mb)
-    result_dict = _result_dictionary(args, result)
-    output_path = _write_result(args, result_dict)
+    output_path = entry.save(result, force=args.force)
     print(f"Wrote {args.method} result to {output_path}")

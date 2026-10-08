@@ -6,7 +6,13 @@ This package contains three components: the symplectic diagonalization, the Hopf
 
 ## Usage
 
-Required shared argument: 
+For `src/run_wco6/run.py` and `src/run_wco6/run_ipr.py`, see the
+[WCO6 result catalog](src/catalog/README.md). These runners now save one
+configuration per hashed file, support `--study` / `--label`, and provide parameter
+lookup via `PYTHONPATH=src python -m catalog`. An explicit `.pkl` output is a filename
+prefix for these runners, rather than a shared result dictionary.
+
+Required shared argument:
 - `--backend`: backend to be used. Must be `numpy` or CPU and `cupy` for GPU calculation.
 - `--method, -m`: method to used. Must be either `symplectic` or `lanczos-dense, lanczos-fft`. 
 - `--optic-type, -o`: optical system to be used. Must be `waveguide` for optical waveguide or `cavity` for Fabry-Perot optical cavity.
@@ -26,5 +32,4 @@ If `.pkl` file path is provided, write to that path.
 Command Lines Interface scripts:
 1. Calculating phonon spectrum:
 `python -O -m `
-
 

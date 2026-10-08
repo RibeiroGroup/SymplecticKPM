@@ -37,11 +37,11 @@ PY
 
 seed=2
 max_freq=10000
-kpm_moments=10000
+kpm_moments=5000
 
 g=100
 base_freq=2000
-nyz=400
+nyz=300
 disorder_list=(0 5)
 output_dir="$OUTPUT_ROOT/cluster_pkljar_wco6/convergence"
 
@@ -52,16 +52,16 @@ output_dir="$OUTPUT_ROOT/cluster_pkljar_wco6/convergence"
 mkdir -p "$output_dir"
 
 output_path="$output_dir/control_ipr.pkl"
-nvecs=16
+nvecs=8
 eps="1e-3"
-cutoff_freq=3000
+cutoff_freq=4000
 
 for disorder in "${disorder_list[@]}"; do
 		python -u run_wco6/run_ipr.py -O "$output_path" -m lanczos-fft --backend cupy --field-freq "$base_freq" \
 					--max-field-freq "$max_freq" --cavity-freq-cutoff "$cutoff_freq" \
 					-N "$nyz" -s "$seed" -g "$g" --kpm-moments "$kpm_moments" --nvecs "$nvecs" \
-					--sqrt-lanczos-process single --nufft-eps "$eps" --batch-size 100000 \
-					--frequency-disorder-std-cm "$disorder"
+					--sqrt-lanczos-process single --nufft-eps "$eps" --batch-size 150_000 \
+					--frequency-disorder-std-cm "$disorder" --force
 done
 
 ##############################################################################################
@@ -69,16 +69,16 @@ done
 ##############################################################################################
 
 output_path="$output_dir/high_nufft_eps_ipr.pkl"
-nvecs=16
+nvecs=8
 eps="1e-5"
-cutoff_freq=3000
+cutoff_freq=4000
 
 for disorder in "${disorder_list[@]}"; do
 		python -u run_wco6/run_ipr.py -O "$output_path" -m lanczos-fft --backend cupy --field-freq "$base_freq" \
 					--max-field-freq "$max_freq" --cavity-freq-cutoff "$cutoff_freq" \
 					-N "$nyz" -s "$seed" -g "$g" --kpm-moments "$kpm_moments" --nvecs "$nvecs" \
-					--sqrt-lanczos-process single --nufft-eps "$eps" --batch-size 100000 \
-					--frequency-disorder-std-cm "$disorder"
+					--sqrt-lanczos-process single --nufft-eps "$eps" --batch-size 150_000 \
+					--frequency-disorder-std-cm "$disorder" --force
 done
 
 ##############################################################################################
@@ -86,35 +86,16 @@ done
 ##############################################################################################
 
 output_path="$output_dir/high_nvecs_ipr.pkl"
-nvecs=32
-eps="1e-3"
-cutoff_freq=3000
-
-for disorder in "${disorder_list[@]}"; do
-		python -u run_wco6/run_ipr.py -O "$output_path" -m lanczos-fft --backend cupy --field-freq "$base_freq" \
-					--max-field-freq "$max_freq" --cavity-freq-cutoff "$cutoff_freq" \
-					-N "$nyz" -s "$seed" -g "$g" --kpm-moments "$kpm_moments" --nvecs "$nvecs" \
-					--sqrt-lanczos-process single --nufft-eps "$eps" --batch-size 100000 \
-					--frequency-disorder-std-cm "$disorder"
-done
-
-
-##############################################################################################
-##############################################################################################
-##############################################################################################
-
-output_path="$output_dir/high_cutoff_ipr.pkl"
 nvecs=16
 eps="1e-3"
-cutoff_freq=3500
+cutoff_freq=4000
 
 for disorder in "${disorder_list[@]}"; do
 		python -u run_wco6/run_ipr.py -O "$output_path" -m lanczos-fft --backend cupy --field-freq "$base_freq" \
 					--max-field-freq "$max_freq" --cavity-freq-cutoff "$cutoff_freq" \
 					-N "$nyz" -s "$seed" -g "$g" --kpm-moments "$kpm_moments" --nvecs "$nvecs" \
-					--sqrt-lanczos-process single --nufft-eps "$eps" --batch-size 100000 \
+					--sqrt-lanczos-process single --nufft-eps "$eps" --batch-size 150_000 \
 					--frequency-disorder-std-cm "$disorder"
 done
-
 
 

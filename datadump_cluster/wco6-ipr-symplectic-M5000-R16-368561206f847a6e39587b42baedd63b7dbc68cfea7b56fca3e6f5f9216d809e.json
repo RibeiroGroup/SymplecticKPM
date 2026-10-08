@@ -1,0 +1,47 @@
+{
+  "config": {
+    "Lx": 47230.7424334744,
+    "Lyz": 2863211.595089195,
+    "N_yz": 105,
+    "backend": "numpy",
+    "batch_size": 100000,
+    "cavity_freq_cutoff": 4000.0,
+    "composition": [
+      706,
+      706
+    ],
+    "coupling_strength_cm": 100.0,
+    "dipole_moment": 1.0,
+    "field_freq": 2000.0,
+    "frequency_disorder_std_cm": 0.0,
+    "grid_size": 5000,
+    "ignore_V": true,
+    "kx_index": 1,
+    "max_field_freq": 10000.0,
+    "method": "symplectic",
+    "moments": 5000,
+    "n_kyz": 2119,
+    "nufft_eps": 1e-05,
+    "nvecs": 16,
+    "observable": "ipr",
+    "positive_k_components": true,
+    "precision": "double",
+    "schema_version": 1,
+    "seed": 20,
+    "source": {
+      "commit": null,
+      "python_sha256": "869fc969d7fec56049b63907148dce1ad1f8276ead940f85e1703db438466641"
+    },
+    "sqrt_lanczos_process": "batch",
+    "system": "wco6",
+    "x_coordinate": 23615.3712167372
+  },
+  "created_at": "2026-10-06T21:32:06.128298+00:00",
+  "file": "wco6-ipr-symplectic-M5000-R16-368561206f847a6e39587b42baedd63b7dbc68cfea7b56fca3e6f5f9216d809e.pkl",
+  "format": "wco6-catalog",
+  "id": "368561206f847a6e39587b42baedd63b7dbc68cfea7b56fca3e6f5f9216d809e",
+  "label": null,
+  "schema_version": 1,
+  "size_bytes": 1750628,
+  "study": null
+}
