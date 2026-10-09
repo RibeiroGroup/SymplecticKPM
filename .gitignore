@@ -7,6 +7,7 @@ datadump_runpod/*
 datadump_cluster/*
 datadump_convergence/*
 datadump_large/*
+datadump_test/*
 src/pickle_jar/*
 tests/pickle_jar/*
 src/experiment/pickle_jar/*
