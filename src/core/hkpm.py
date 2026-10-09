@@ -752,7 +752,8 @@ class LanczosHKPM(BaseHKPM):
             eps_max = 0.999999,
             group_size = 1,
             projector_names = None,
-            calculate_ipr = True):
+            calculate_ipr = True,
+            group_partition = None):
         r"""
         Compute Inverse Participation Ratio (IPR) from batched local DOS.
 
@@ -778,6 +779,10 @@ class LanczosHKPM(BaseHKPM):
             indices. For molecules with three adjacent dipole oscillators, use
             ``group_size=3`` to reconstruct one local DOS per molecule. A list
             supplies one group size per projector.
+        group_partition : tuple[int, int] | None
+            Optional (worker rank, worker count) partition of unique groups.
+            Workers must share probes and Hw_scalar; add their DOS sums before
+            deriving IPR. Channel counts describe only the assigned groups.
         projector_names : str | list of str | None
             Names used for multiple-projector result channels.
 
@@ -921,7 +926,26 @@ class LanczosHKPM(BaseHKPM):
                 "available": bool(ids),
             })
 
-        num_unique_groups = len(unique_groups)
+        if group_partition is None:
+            partition_rank, partition_count = 0, 1
+        else:
+            partition_rank, partition_count = group_partition
+            if (not isinstance(partition_rank, int)
+                    or not isinstance(partition_count, int)
+                    or partition_count <= 0
+                    or not 0 <= partition_rank < partition_count):
+                raise ValueError("group_partition must be (rank, count), with 0 <= rank < count")
+        # Partition unique groups before reconstructing them so overlapping
+        # channels always assign the same group to the same worker.
+        selected_ids = list(range(partition_rank, len(unique_groups), partition_count))
+        selected_id_set = set(selected_ids)
+        for metadata, ids in zip(channel_metadata, channel_group_ids):
+            local_ids = [i for i in ids if i in selected_id_set]
+            metadata["num_groups"] = len(local_ids)
+            metadata["num_indices"] = sum(len(unique_groups[i]) for i in local_ids)
+            metadata["available"] = bool(local_ids)
+        total_unique_groups = len(unique_groups)
+        num_unique_groups = len(selected_ids)
         group_channel_ids = [[] for _ in unique_groups]
         for channel_index, group_ids in enumerate(channel_group_ids):
             for group_id in group_ids:
@@ -994,7 +1018,8 @@ class LanczosHKPM(BaseHKPM):
         for batch_start in tqdm.tqdm(range(0, num_unique_groups, batch_size)):
             # generate all indices in one batch of unique groups
             batch_stop = min(batch_start + batch_size, num_unique_groups)
-            batch_groups = unique_groups[batch_start:batch_stop]
+            batch_ids = selected_ids[batch_start:batch_stop]
+            batch_groups = [unique_groups[i] for i in batch_ids]
             batch_width = len(batch_groups)
 
             group_offsets_host = []
@@ -1068,7 +1093,7 @@ class LanczosHKPM(BaseHKPM):
 
             # since the batch is over the unique_groups, the index of the batch
             # also corresponding to the unique ID of the group
-            for position, group_id in enumerate(range(batch_start, batch_stop)):
+            for position, group_id in enumerate(batch_ids):
                 # group_channel_ids: group index -> channel (projector, named with index)
                 for channel_index in group_channel_ids[group_id]:
                     # iterate over the channel index that contain certain group
@@ -1141,6 +1166,8 @@ class LanczosHKPM(BaseHKPM):
                 "batch_size" : batch_size,
                 "grid_size" : grid_size,
                 "num_unique_groups": num_unique_groups,
+                "total_unique_groups": total_unique_groups,
+                "group_partition": (partition_rank, partition_count),
                 "channels": {
                     metadata["name"]: metadata
                     for metadata in channel_metadata

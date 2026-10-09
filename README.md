@@ -33,3 +33,25 @@ Command Lines Interface scripts:
 1. Calculating phonon spectrum:
 `python -O -m `
 
+
+## Multi-GPU WCO6 IPR
+
+On a RunPod instance with two A100s, append
+`--backend cupy --gpu-devices 0 1` to your existing
+`python src/run_wco6/run_ipr.py --method lanczos-fft ...` command.
+IDs refer to devices visible through `CUDA_VISIBLE_DEVICES`.
+
+The runner spawns one process per GPU. Each builds a full operator and full
+probe vectors, but reconstructs only its share of unique molecular/photon
+groups. Overlapping species and matter channels share the same assignments.
+Workers use the same stochastic probes and a common spectral scale, then the
+parent adds `rho_sum` and `rho2_sum` for each channel. Derive IPR from the merged
+sums as `rho2_sum / rho_sum**2`, as with the single-GPU output.
+
+`--batch-size` applies **per GPU**. To attempt one batch per worker, set it at
+least as large as that worker's assigned group count (approximately half the
+total on two GPUs). Keep a smaller value if this exceeds device memory. VRAM
+is not pooled; the full operator and recurrence vectors must fit on each GPU.
+`--sqrt-lanczos-process single` reduces probe transformation memory.
+No NVLink is required. Omitting `--gpu-devices` preserves single-device execution.
+GPU assignments and worker runtimes are saved in result metadata.

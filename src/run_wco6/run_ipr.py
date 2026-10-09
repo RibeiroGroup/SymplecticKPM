@@ -61,6 +61,10 @@ def parse_args():
         help="Execution backend for Lanczos HKPM recurrence. GPU support is only for lanczos-fft.",
     )
     parser.add_argument(
+        "--gpu-devices", type=int, nargs="+", default=None,
+        help="GPU IDs (relative to CUDA_VISIBLE_DEVICES). Two or more launch one spawned worker per GPU; requires cupy/lanczos-fft.",
+    )
+    parser.add_argument(
         "--precision",
         choices=["single", "double"],
         default="double",
@@ -186,7 +190,7 @@ def parse_args():
         "--batch-size",
         type=int,
         required=True,
-        help="Number of local matter or photon projectors reconstructed in memory at a time for HKPM IPR.",
+        help="Number of local matter or photon groups reconstructed at a time per GPU for HKPM IPR.",
     )
     parser.add_argument(
         "--grid-size",
@@ -516,7 +520,8 @@ def _ipr_moment_count(args):
     return args.max_moment if args.max_moment is not None else args.kpm_moments
 
 
-def _solve_hkpm_ipr(args, matter, field, field_gpu, coupling_strength):
+def _solve_hkpm_ipr(args, matter, field, field_gpu, coupling_strength,
+                    group_partition=None, scale_connection=None):
     H_operator = RUN._construct_hessian_operator(
         args,
         matter=matter,
@@ -550,6 +555,10 @@ def _solve_hkpm_ipr(args, matter, field, field_gpu, coupling_strength):
         **hkpm_params,
     )
 
+    if scale_connection is not None:
+        scale_connection.send(("scale", float(np.real(lanczos_hkpm.Hw_scalar))))
+        lanczos_hkpm.Hw_scalar = scale_connection.recv() + 0j
+
     start = time.time()
     projector_names = list(projectors)
     ipr_result = lanczos_hkpm.compute_ipr(
@@ -562,6 +571,7 @@ def _solve_hkpm_ipr(args, matter, field, field_gpu, coupling_strength):
         grid_size=args.grid_size,
         group_size=[projectors[name][1] for name in projector_names],
         calculate_ipr=False,
+        group_partition=group_partition,
     )
     ipr_result = _as_numpy_ipr_result(ipr_result)
     real_dtype = precision.real_dtype
@@ -618,6 +628,7 @@ def _solve_hkpm_ipr(args, matter, field, field_gpu, coupling_strength):
             },
             "grid_size": args.grid_size,
             "batch_size": args.batch_size,
+            "group_partition": group_partition,
             "molecule_group_size": MOLECULE_IPR_GROUP_SIZE,
             "photon_group_size": PHOTON_IPR_GROUP_SIZE,
             "max_moment": args.max_moment,
@@ -638,11 +649,137 @@ def _solve_hkpm_ipr(args, matter, field, field_gpu, coupling_strength):
     }
 
 
+def _gpu_ipr_worker(args, device_id, rank, count, connection):
+    """Build GPU resources only inside a fresh spawned process."""
+    import traceback
+    try:
+        import cupy as cp
+        with cp.cuda.Device(device_id):
+            matter, field, field_gpu = _construct_system(args)
+            coupling = RUN._resolve_coupling_strength(matter, args.coupling_strength_cm)
+            result = _solve_hkpm_ipr(
+                args, matter, field, field_gpu, coupling,
+                group_partition=(rank, count), scale_connection=connection,
+            )
+            result = RUN._record_peak_rss(result)
+            result["metadata"]["gpu_device"] = device_id
+            connection.send(("result", result))
+    except BaseException:
+        connection.send(("error", traceback.format_exc()))
+    finally:
+        connection.close()
+
+
+def _receive_workers(workers, expected):
+    from multiprocessing.connection import wait
+    pending = {connection: process for process, connection in workers}
+    messages = {}
+    while pending:
+        ready = wait(list(pending) + [p.sentinel for p in pending.values()])
+        for connection, process in list(pending.items()):
+            if connection in ready:
+                try:
+                    kind, value = connection.recv()
+                except EOFError as exc:
+                    raise RuntimeError(f"GPU worker {process.name} exited without a result") from exc
+                if kind == "error":
+                    raise RuntimeError(f"GPU worker {process.name} failed:\n{value}")
+                if kind != expected:
+                    raise RuntimeError(f"Expected {expected}, got {kind} from {process.name}")
+                messages[connection] = value
+                del pending[connection]
+            elif process.sentinel in ready:
+                raise RuntimeError(f"GPU worker {process.name} exited with code {process.exitcode}")
+    return [messages[connection] for _, connection in workers]
+
+
+def _merge_gpu_ipr_results(results, device_ids):
+    """Add sufficient statistics, never worker IPRs."""
+    import copy
+    merged = copy.deepcopy(results[0])
+    for name, channel in merged["rho_by_projector"].items():
+        parts = [result["rho_by_projector"][name] for result in results]
+        for part in parts:
+            np.testing.assert_array_equal(part["E"], channel["E"])
+            if part["group_size"] != channel["group_size"]:
+                raise ValueError("GPU workers returned inconsistent group sizes")
+        for key in ("rho_sum", "rho2_sum"):
+            channel[key] = np.sum([part[key] for part in parts], axis=0)
+        for key in ("num_groups", "num_indices"):
+            channel[key] = sum(part[key] for part in parts)
+        channel["available"] = any(part["available"] for part in parts)
+    reconstruction = merged["metadata"]["rho_reconstruction"]
+    reconstruction["group_partition"] = None
+    reconstruction["num_unique_groups"] = sum(
+        result["metadata"]["rho_reconstruction"]["num_unique_groups"]
+        for result in results
+    )
+    for name, channel in merged["rho_by_projector"].items():
+        reconstruction["channels"][name].update({
+            key: channel[key] for key in ("available", "num_indices", "num_groups")
+        })
+    merged["metadata"].pop("gpu_device", None)
+    merged["metadata"]["gpu_devices"] = list(device_ids)
+    merged["metadata"]["worker_peak_rss_mb"] = [
+        result["metadata"].get("peak_rss_mb") for result in results
+    ]
+    merged["runtime"] = {
+        key: max(result["runtime"][key] for result in results)
+        for key in results[0]["runtime"]
+    }
+    merged["runtime"]["workers"] = [result["runtime"] for result in results]
+    return merged
+
+
+def _solve_multi_gpu_ipr(args):
+    import multiprocessing as mp
+    context = mp.get_context("spawn")
+    workers = []
+    start = time.time()
+    try:
+        for rank, device_id in enumerate(args.gpu_devices):
+            parent, child = context.Pipe()
+            process = context.Process(
+                target=_gpu_ipr_worker,
+                args=(args, device_id, rank, len(args.gpu_devices), child),
+                name=f"ipr-gpu-{device_id}",
+            )
+            process.start()
+            child.close()
+            workers.append((process, parent))
+        scales = _receive_workers(workers, "scale")
+        # Use the largest frequency estimate (smallest inverse scale) from
+        # the workers, and broadcast exactly the same float to every worker.
+        common_scale = min(scales)
+        if not np.isfinite(common_scale) or common_scale <= 0:
+            raise ValueError("GPU workers returned an invalid spectral scale")
+        print(f"IPR workers on GPUs {args.gpu_devices}; shared inverse spectral scale {common_scale}", flush=True)
+        for _, connection in workers:
+            connection.send(common_scale)
+        results = _receive_workers(workers, "result")
+        merged = _merge_gpu_ipr_results(results, args.gpu_devices)
+        merged["metadata"]["shared_Hw_scalar"] = common_scale
+        merged["runtime"]["multi_gpu_total"] = time.time() - start
+        return merged
+    finally:
+        for process, connection in workers:
+            connection.close()
+            if process.is_alive():
+                process.terminate()
+            process.join()
+
+
 if __name__ == "__main__":
     args = parse_args()
 
     if args.backend == "cupy" and args.method != "lanczos-fft":
         raise ValueError("--backend cupy is only supported for --method lanczos-fft")
+
+    if args.gpu_devices is not None:
+        if args.backend != "cupy" or args.method != "lanczos-fft":
+            raise ValueError("--gpu-devices requires --backend cupy --method lanczos-fft")
+        if any(i < 0 for i in args.gpu_devices) or len(set(args.gpu_devices)) != len(args.gpu_devices):
+            raise ValueError("--gpu-devices must contain distinct nonnegative GPU IDs")
 
     entry = _catalog_entry(args)
     exists, output_path = entry.exists(), entry.path
@@ -652,22 +789,28 @@ if __name__ == "__main__":
     if exists and args.force:
         print(f"Force rewriting existing {args.method} IPR result in {output_path}")
 
-    matter, field, field_gpu = _construct_system(args)
-    coupling_strength = RUN._resolve_coupling_strength(
-        matter,
-        args.coupling_strength_cm,
-    )
-
-    if args.method == "symplectic":
-        result = _solve_symplectic_ipr(args, matter, field, coupling_strength)
+    if args.gpu_devices and len(args.gpu_devices) > 1:
+        result = _solve_multi_gpu_ipr(args)
     else:
-        result = _solve_hkpm_ipr(
-            args,
+        if args.gpu_devices:
+            import cupy as cp
+            cp.cuda.Device(args.gpu_devices[0]).use()
+        matter, field, field_gpu = _construct_system(args)
+        coupling_strength = RUN._resolve_coupling_strength(
             matter,
-            field,
-            field_gpu,
-            coupling_strength,
+            args.coupling_strength_cm,
         )
+
+        if args.method == "symplectic":
+            result = _solve_symplectic_ipr(args, matter, field, coupling_strength)
+        else:
+            result = _solve_hkpm_ipr(
+                args,
+                matter,
+                field,
+                field_gpu,
+                coupling_strength,
+            )
 
     result = RUN._record_peak_rss(result)
     output_path = entry.save(result, force=args.force)
