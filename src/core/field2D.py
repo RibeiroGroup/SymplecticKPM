@@ -259,7 +259,10 @@ class BaseField:
             "isign": +1,
             "dtype": self.complex_dtype.name,
         }
-        if not self._is_gpu_backend() and self.nufft_nthreads is not None:
+        if self._is_gpu_backend():
+            # cuFINUFFT defaults to device 0 independently of CuPy's device.
+            options["gpu_device_id"] = int(cp.cuda.runtime.getDevice())
+        elif self.nufft_nthreads is not None:
             options["nthreads"] = self.nufft_nthreads
         return options
 

@@ -681,7 +681,11 @@ def _receive_workers(workers, expected):
                 try:
                     kind, value = connection.recv()
                 except EOFError as exc:
-                    raise RuntimeError(f"GPU worker {process.name} exited without a result") from exc
+                    process.join()
+                    raise RuntimeError(
+                        f"GPU worker {process.name} exited with code {process.exitcode} "
+                        f"while waiting for {expected}; check the worker's stderr for the CUDA error"
+                    ) from exc
                 if kind == "error":
                     raise RuntimeError(f"GPU worker {process.name} failed:\n{value}")
                 if kind != expected:
@@ -689,7 +693,11 @@ def _receive_workers(workers, expected):
                 messages[connection] = value
                 del pending[connection]
             elif process.sentinel in ready:
-                raise RuntimeError(f"GPU worker {process.name} exited with code {process.exitcode}")
+                process.join()
+                raise RuntimeError(
+                    f"GPU worker {process.name} exited with code {process.exitcode} "
+                    f"while waiting for {expected}; check the worker's stderr for the CUDA error"
+                )
     return [messages[connection] for _, connection in workers]
 
 

@@ -1,8 +1,10 @@
 import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import numpy as np
 
-from core.field2D import FabryPerotCavity
+from core.field2D import BaseField, FabryPerotCavity
 from core.molecules import EnsembleYzWCO6
 from core.precision import resolve_precision
 from core.projector import IndicesProjector
@@ -10,6 +12,30 @@ from core.symplectic import getWZ, symplecticJ
 
 
 class PrecisionPolicyTests(unittest.TestCase):
+    def test_gpu_nufft_plan_uses_active_device(self):
+        field = object.__new__(BaseField)
+        field.nufft_eps = 1e-5
+        field.complex_dtype = np.dtype(np.complex128)
+        field._is_gpu_backend = lambda: True
+        cuda = SimpleNamespace(runtime=SimpleNamespace(getDevice=lambda: 1))
+        planner = Mock()
+        with patch("core.field2D.cp", SimpleNamespace(cuda=cuda)), patch(
+            "core.field2D.cufinufft", SimpleNamespace(Plan=planner)
+        ):
+            field._new_nufft_plan(3)
+        self.assertEqual(planner.call_args.kwargs["gpu_device_id"], 1)
+        self.assertEqual(planner.call_args.kwargs["n_trans"], 3)
+
+    def test_cpu_nufft_plan_omits_gpu_device(self):
+        field = object.__new__(BaseField)
+        field.nufft_eps = 1e-5
+        field.complex_dtype = np.dtype(np.complex128)
+        field.nufft_nthreads = 2
+        field._is_gpu_backend = lambda: False
+        options = field._nufft_plan_options(1)
+        self.assertNotIn("gpu_device_id", options)
+        self.assertEqual(options["nthreads"], 2)
+
     def test_resolve_precision(self):
         single = resolve_precision("single")
         double = resolve_precision("double")
