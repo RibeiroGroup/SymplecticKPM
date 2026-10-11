@@ -4,6 +4,7 @@ src/runpod_pkljar/**/*.pkl
 src/__cluster_pkljar_wco6/*
 datadump/*
 datadump_runpod/*
+datadump_runpod_runtime/*
 datadump_cluster/*
 datadump_convergence/*
 datadump_large/*
