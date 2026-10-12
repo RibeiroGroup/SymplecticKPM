@@ -21,8 +21,8 @@ conda create -y \
     python=3.12 \
     numpy scipy matplotlib tqdm \
     cupy finufft cufinufft \
-    cuda-version=12.8
-
+    cuda-version=12.8 nvidia-ml-py
+    
 source /opt/miniforge3/etc/profile.d/conda.sh && conda activate /opt/conda-envs/kpm
 
 ### Save the environment before migration

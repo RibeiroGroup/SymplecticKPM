@@ -3,9 +3,12 @@ import importlib.util
 import sys
 import time
 from pathlib import Path
+from contextlib import nullcontext
+
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
+from run_wco6.gpu_memory import PeakGPUMemoryMonitor
 DEFAULT_OUTPUT_DIR = REPO_ROOT.parent / "datadump"
 MOLECULE_IPR_GROUP_SIZE = 3
 PHOTON_IPR_GROUP_SIZE = 2
@@ -655,12 +658,14 @@ def _gpu_ipr_worker(args, device_id, rank, count, connection):
     try:
         import cupy as cp
         with cp.cuda.Device(device_id):
-            matter, field, field_gpu = _construct_system(args)
-            coupling = RUN._resolve_coupling_strength(matter, args.coupling_strength_cm)
-            result = _solve_hkpm_ipr(
-                args, matter, field, field_gpu, coupling,
-                group_partition=(rank, count), scale_connection=connection,
-            )
+            with PeakGPUMemoryMonitor(cp) as gpu_memory:
+                matter, field, field_gpu = _construct_system(args)
+                coupling = RUN._resolve_coupling_strength(matter, args.coupling_strength_cm)
+                result = _solve_hkpm_ipr(
+                    args, matter, field, field_gpu, coupling,
+                    group_partition=(rank, count), scale_connection=connection,
+                )
+            gpu_memory.record(result)
             result = RUN._record_peak_rss(result)
             result["metadata"]["gpu_device"] = device_id
             connection.send(("result", result))
@@ -731,6 +736,12 @@ def _merge_gpu_ipr_results(results, device_ids):
     merged["metadata"]["worker_peak_rss_mb"] = [
         result["metadata"].get("peak_rss_mb") for result in results
     ]
+    for key in ("peak_gpu_memory_mb", "peak_gpu_pool_used_mb",
+                "peak_gpu_pool_reserved_mb", "gpu_memory_measurement"):
+        merged["metadata"]["worker_" + key] = [
+            result["metadata"].get(key) for result in results
+        ]
+        merged["metadata"].pop(key, None)
     merged["runtime"] = {
         key: max(result["runtime"][key] for result in results)
         for key in results[0]["runtime"]
@@ -803,22 +814,30 @@ if __name__ == "__main__":
         if args.gpu_devices:
             import cupy as cp
             cp.cuda.Device(args.gpu_devices[0]).use()
-        matter, field, field_gpu = _construct_system(args)
-        coupling_strength = RUN._resolve_coupling_strength(
-            matter,
-            args.coupling_strength_cm,
-        )
-
-        if args.method == "symplectic":
-            result = _solve_symplectic_ipr(args, matter, field, coupling_strength)
-        else:
-            result = _solve_hkpm_ipr(
-                args,
+        monitor = nullcontext()
+        if args.backend == "cupy":
+            import cupy as cp
+            monitor = PeakGPUMemoryMonitor(cp)
+        with monitor as gpu_memory:
+            matter, field, field_gpu = _construct_system(args)
+            coupling_strength = RUN._resolve_coupling_strength(
                 matter,
-                field,
-                field_gpu,
-                coupling_strength,
+                args.coupling_strength_cm,
             )
+
+            if args.method == "symplectic":
+                result = _solve_symplectic_ipr(args, matter, field, coupling_strength)
+            else:
+                result = _solve_hkpm_ipr(
+                    args,
+                    matter,
+                    field,
+                    field_gpu,
+                    coupling_strength,
+                )
+
+        if gpu_memory is not None:
+            gpu_memory.record(result)
 
     result = RUN._record_peak_rss(result)
     output_path = entry.save(result, force=args.force)

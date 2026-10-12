@@ -5,9 +5,11 @@ import sys
 import threading
 import time
 from pathlib import Path
+from contextlib import nullcontext
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
+from run_wco6.gpu_memory import PeakGPUMemoryMonitor
 DEFAULT_OUTPUT_DIR = REPO_ROOT.parent / "datadump"
 DEFAULT_NUFFT_EPS = 1e-5
 
@@ -792,57 +794,65 @@ if __name__ == "__main__":
     if exists and args.force:
         print(f"Force rewriting existing {args.method} result in {output_path}")
 
-    matter, field, field_gpu = _construct_system(args)
-    g = _resolve_coupling_strength(matter, args.coupling_strength_cm)
+    monitor = nullcontext()
+    if args.backend == "cupy":
+        import cupy as cp
+        monitor = PeakGPUMemoryMonitor(cp)
+    with monitor as gpu_memory:
+        matter, field, field_gpu = _construct_system(args)
+        g = _resolve_coupling_strength(matter, args.coupling_strength_cm)
 
-    if args.method == "symplectic":
-        symplectic_dtype = resolve_precision(args.precision).complex_dtype
-        H_operator, H_dense = _construct_dense_symplectic_hessian(
-            matter, field, g, dtype=symplectic_dtype
-        )
-        with PeakRSSMonitor() as rss_monitor:
-            result = _solve_with_symplectic(
-                matter,
-                field,
-                g,
-                full_mode_content=args.full_mode_content,
-                dtype=symplectic_dtype,
-                H_operator=H_operator,
-                H_dense=H_dense,
+        if args.method == "symplectic":
+            symplectic_dtype = resolve_precision(args.precision).complex_dtype
+            H_operator, H_dense = _construct_dense_symplectic_hessian(
+                matter, field, g, dtype=symplectic_dtype
             )
-        result["metadata"] = _symplectic_metadata(args, matter, field)
-    else:
-        H_operator = _construct_hessian_operator(
-            args,
-            matter=matter,
-            field=field,
-            field_gpu=field_gpu,
-            coupling_strength=g,
-        )
-        with PeakRSSMonitor() as rss_monitor:
-            species_projectors, species_names = _species_projectors(
-                matter,
-                H_operator,
-                backend=args.backend,
-            )
-            projector = [
-                OperatorProjector(
-                    operator=H_operator,
-                    projection="photon",
-                    backend=args.backend,
-                    dtype=H_operator.dtype,
-                ),
-                *species_projectors,
-            ]
-            result = _solve_with_hkpm(
-                args=args,
-                field=field,
+            with PeakRSSMonitor() as rss_monitor:
+                result = _solve_with_symplectic(
+                    matter,
+                    field,
+                    g,
+                    full_mode_content=args.full_mode_content,
+                    dtype=symplectic_dtype,
+                    H_operator=H_operator,
+                    H_dense=H_dense,
+                )
+            result["metadata"] = _symplectic_metadata(args, matter, field)
+        else:
+            H_operator = _construct_hessian_operator(
+                args,
                 matter=matter,
-                H_operator=H_operator,
-                projector=projector,
-                projector_names=["photon", *species_names],
+                field=field,
                 field_gpu=field_gpu,
+                coupling_strength=g,
             )
+            with PeakRSSMonitor() as rss_monitor:
+                species_projectors, species_names = _species_projectors(
+                    matter,
+                    H_operator,
+                    backend=args.backend,
+                )
+                projector = [
+                    OperatorProjector(
+                        operator=H_operator,
+                        projection="photon",
+                        backend=args.backend,
+                        dtype=H_operator.dtype,
+                    ),
+                    *species_projectors,
+                ]
+                result = _solve_with_hkpm(
+                    args=args,
+                    field=field,
+                    matter=matter,
+                    H_operator=H_operator,
+                    projector=projector,
+                    projector_names=["photon", *species_names],
+                    field_gpu=field_gpu,
+                )
+
+    if gpu_memory is not None:
+        gpu_memory.record(result)
 
     result = _record_peak_rss(result, peak_mb=rss_monitor.peak_mb)
     output_path = entry.save(result, force=args.force)
