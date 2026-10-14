@@ -35,7 +35,7 @@ print(f"CuPy {cp.__version__}; GPU: {cp.cuda.runtime.getDeviceProperties(0)['nam
 print(f"cuFINUFFT {getattr(cufinufft, '__version__', 'unknown')}")
 PY
 
-seed=2
+seed=100
 max_freq=10000
 
 kpm_moments=7000
@@ -48,7 +48,8 @@ mkdir -p "$output_path"
 
 g=100
 
-cavity_freq_list=(1920 1930 1940 1950 1960 1970 1980 1990 2000)
+cavity_freq_list=(1940 1950 1960 1970 1980 1990 2000)
+#1920 1930 
 
 Nm=100000
 
