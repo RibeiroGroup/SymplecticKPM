@@ -6,6 +6,7 @@ datadump/*
 datadump_runpod/*
 datadump_runpod_runtime/*
 datadump_cluster/*
+datadump_cluster2/*
 datadump_convergence/*
 datadump_large/*
 datadump_test/*
