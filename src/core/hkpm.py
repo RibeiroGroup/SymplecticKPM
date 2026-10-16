@@ -409,19 +409,16 @@ class NaiveHKPM(BaseHKPM):
 
     Parameters:
     -----------
-    hessian : np.ndarray or scipy.sparse.linalg.LinearOperator
-        Pseudo-Hessian matrix/operator ``K``. Must be or represent a square
-        positive-definite matrix when ``rootK`` is ``"cholesky"`` or
-        ``"exact"``.
+    hessian : np.ndarray
+        Square positive-definite pseudo-Hessian matrix ``K``.
     symplecticJ : scipy.sparse.linalg.LinearOperator
         Symplectic matrix/operator ``J`` used to construct the Hopfield
         operator.
     projector : scipy.sparse.linalg.LinearOperator
         Projection operator ``Pi`` selecting the photon or phonon subspace.
-    rootK : {"cholesky", "exact"}, optional
-        Method used to construct ``sqrt(K)``. ``"cholesky"`` uses
-        :func:`numpy.linalg.cholesky`; ``"exact"`` uses an eigendecomposition
-        and checks that all eigenvalues are positive.
+    rootK : {"exact"}, optional
+        Construct ``sqrt(K)`` by eigendecomposition and check that all
+        eigenvalues are positive.
     pad : float, optional
         Padding factor used by :class:`BaseHKPM` when rescaling by the largest
         symplectic eigen-frequency.
@@ -442,8 +439,7 @@ class NaiveHKPM(BaseHKPM):
     Raises:
     -------
     Exception
-        If ``rootK`` is not supported, or if ``rootK="exact"`` is requested
-        for a Hessian with non-positive eigenvalues.
+        If ``rootK`` is not supported or the Hessian has non-positive eigenvalues.
 
     Notes:
     ------
@@ -489,7 +485,7 @@ class NaiveHKPM(BaseHKPM):
             symplecticJ,
             projector,
             projector_names,
-            rootK = 'cholesky',
+            rootK = 'exact',
             pad = 1.1,
             power_iteration_param = {"max_iter" : 1000, "tol" : 1e-5}
             ):
@@ -508,20 +504,17 @@ class NaiveHKPM(BaseHKPM):
 
         start = time.time()
 
-        if rootK == 'cholesky':
-            self.rootK = np.linalg.cholesky(hessian)
-
-        elif rootK == 'exact':
+        if rootK == 'exact':
             D, U = np.linalg.eigh(hessian)
 
             if not np.all(D > 0):
                 raise Exception("The Hessian is not positive-definite!")
 
-            self.rootK = U @ np.diag(np.sqrt(D)) @ U.T   
+            self.rootK = U @ np.diag(np.sqrt(D)) @ U.conj().T
 
         else:
             raise Exception(
-                "Unrecognized method for calculating Root of K. Supported methods are 'cholesky' and 'exact'"
+                "Unrecognized method for calculating Root of K. Only 'exact' is supported"
                 )
         
         print("Finish calculating root of Hessian, take: ", time.time() - start, "s")

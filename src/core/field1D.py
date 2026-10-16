@@ -528,10 +528,10 @@ class WaveGuide(BaseField):
             )
 
     @staticmethod
-    def _as_rxy_matrix(Rxy):
+    def _as_rxy_matrix(Rxy, dtype=np.float64):
         if cp is not None and isinstance(Rxy, cp.ndarray):
             Rxy = cp.asnumpy(Rxy)
-        Rxy = np.asarray(Rxy, dtype=self.real_dtype)
+        Rxy = np.asarray(Rxy, dtype=dtype)
         if Rxy.ndim == 1:
             if len(Rxy) != 2:
                 raise ValueError("Rxy must have shape (2,) or (n_chains, 2)")
@@ -564,7 +564,7 @@ class WaveGuide(BaseField):
         multiple times.
         """
         xp = self.xp
-        Rxy = self._as_rxy_matrix(Rxy)
+        Rxy = self._as_rxy_matrix(Rxy, dtype=self.real_dtype)
         Rxy_backend = self._as_backend_array(Rxy)
 
         n_blocks = len(self.kxy)
@@ -620,7 +620,7 @@ class WaveGuide(BaseField):
         }
 
     def _check_precomputed_sum_block(self, Rxy, block, precomputed_block):
-        Rxy = self._as_rxy_matrix(Rxy)
+        Rxy = self._as_rxy_matrix(Rxy, dtype=self.real_dtype)
 
         if precomputed_block is None:
             precomputed_block = self._coupling_sum_precompute(Rxy, block)
@@ -912,7 +912,7 @@ class FabryPerotCavity(BaseField):
 
     def _coupling_sum_precompute(self, Rxy, block):
         xp = self.xp
-        Rxy = WaveGuide._as_rxy_matrix(Rxy)
+        Rxy = WaveGuide._as_rxy_matrix(Rxy, dtype=self.real_dtype)
         Rxy_backend = self._as_backend_array(Rxy)
 
         n_kz = len(self.kz)
@@ -974,7 +974,7 @@ class FabryPerotCavity(BaseField):
                 "vector must have shape (2 * len(self.k), nvecs)"
             )
 
-        Rxy = WaveGuide._as_rxy_matrix(Rxy)
+        Rxy = WaveGuide._as_rxy_matrix(Rxy, dtype=self.real_dtype)
 
         if precomputed_data is None:
             precomputed_data = self._coupling_sum_precompute(Rxy, block)
@@ -1048,7 +1048,7 @@ class FabryPerotCavity(BaseField):
         if Rz.ndim != 1:
             raise ValueError("Rz must be one-dimensional")
 
-        Rxy = WaveGuide._as_rxy_matrix(Rxy)
+        Rxy = WaveGuide._as_rxy_matrix(Rxy, dtype=self.real_dtype)
 
         if precomputed_data is None:
             precomputed_data = self._coupling_sum_precompute(Rxy, block)
