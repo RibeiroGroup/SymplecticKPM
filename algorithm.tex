@@ -1,0 +1,66 @@
+% Requires algorithm and algpseudocode in the parent document.
+% Canonical ordering: (q_1,...,q_N,p_1,...,p_N).
+\begin{algorithm*}[t]
+\caption{Matrix-free HKPM for projected LDOS.}
+\label{alg:hkpm}
+\begin{algorithmic}[1]
+\Require Real symmetric positive-definite operator $K$ of dimension $2N$; $J=\left(\begin{smallmatrix}0&I\\-I&0\end{smallmatrix}\right)$; real orthogonal canonical-pair projectors $\{\Pi_P\}$; number of moments $M\geq1$; probes $N_v\geq1$; spectral padding $\eta>1$; positive frequency grid
+\State Estimate the largest symplectic frequency $\widehat{\omega}_{\max}$ by symplectic power iteration; set $\Lambda\gets\eta\widehat{\omega}_{\max}$
+\Comment{Choose padding so that the scaled spectrum lies inside $(-1,1)$.}
+\State Generate Jackson coefficients $g_0,\ldots,g_{M-1}$ for $M$ moments
+\State Sample $V=[v_1,\ldots,v_{N_v}]$ with independent Rademacher entries $\pm1$
+\State $R\gets\operatorname{LanczosSqrtAction}(K,V)\approx K^{1/2}V$
+\Comment{Apply the square root without forming it; see \cite{musco2018stability}.}
+\For{each projector $\Pi_P$}
+    \State $B_P\gets-i\Pi_PJ\Pi_PR$
+\EndFor
+\State Initialize the rolling recurrence with $A_0\gets R$
+\For{$m=0,\ldots,M-1$}
+    \If{$m=1$}
+        \State $A_1\gets iKJA_0/\Lambda$
+    \ElsIf{$m\geq2$}
+        \State $A_m\gets2iKJA_{m-1}/\Lambda-A_{m-2}$
+    \EndIf
+    \For{each projector $\Pi_P$}
+        \State $\displaystyle\mu_m(P)\gets\operatorname{Re}\frac{1}{N_v}\sum_{\ell=1}^{N_v}(B_P)_{:\ell}^{\mathsf T}(A_m)_{:\ell}$
+        \Comment{Ordinary transpose; $R$ is real and $B_P$ includes the minus sign.}
+    \EndFor
+    \State Release recurrence vectors no longer needed, retaining $R$
+\EndFor
+\For{each projector $\Pi_P$ and grid frequency $0<\omega<\Lambda$}
+    \State $x\gets\omega/\Lambda$
+    \State $\displaystyle\rho_A(\omega;P)\gets\frac{g_0\mu_0(P)+2\sum_{m=1}^{M-1}g_m\mu_m(P)T_m(x)}{\Lambda\pi\sqrt{1-x^2}}$
+    \State $\rho(\omega;P)\gets\rho_A(\omega;P)/\omega$
+\EndFor
+\State \Return $\rho(\omega;P)$ for each input projector
+\end{algorithmic}
+\end{algorithm*}
+
+\begin{algorithm*}[t]
+\caption{HKPM for computing GPR on a subset of modes.}
+\label{alg:hkpm_gpr}
+\begin{algorithmic}[1]
+\Require $K,J,M,N_v,\eta$ and positive frequency grid as in Alg.~\ref{alg:hkpm}; a subset of modes $P\subseteq\{1,\ldots,N\}$
+\State Generate the probes, transformed probes $A_0\approx K^{1/2}V$, and rolling Che $\Pi_j$ to retain the canonical coordinates $q_j,p_j$ and set all other components to zero
+\EndFor
+\State Compute $\rho(\omega;\{j\})$ for every $j\in P$ using Alg.~\ref{alg:hkpm} with projectors $\{\Pi_j:j\in P\}$
+\State $\displaystyle\mathrm{GPR}(\omega;P)\gets\frac{\left[\sum_{j\in P}\rho(\omega;\{j\})\right]^2}{\sum_{j\in P}\rho(\omega;\{j\})^2}$ wherever the denominator is nonzero
+\State \Return $\mathrm{GPR}(\omega;P)$
+\end{algorithmic}
+\end{algorithm*}
+
+% T_m is the Chebyshev polynomial of the first kind. For M=1, g_0=1.
+% For M>1, theta=pi/M and
+% g_m=[(M-m)cos(m theta)+sin(m theta)cot(theta)]/M, m=0,...,M-1.
+%
+% Algorithm 2 states the LDOS-based definition of GPR. Implementation details
+% suitable for Supporting Information: the repository uses two independent
+% probe ensembles and cross-products of their local LDOS estimates to remove
+% the variance bias introduced by squaring a single stochastic estimate.
+% With rho_j^(a), rho_j^(b), it accumulates
+% S_1 = sum_j (rho_j^(a)+rho_j^(b))/2 and
+% S_2 = sum_j rho_j^(a) rho_j^(b), and returns IPR = S_2/S_1^2
+% (zero when S_1=0). GPR can be derived as S_1^2/S_2 when S_2 is nonzero.
+% Grouping, batching, and reuse across multiple channels are implementation
+% extensions omitted from the main-text presentation. The ratios remain
+% stochastic estimators.
