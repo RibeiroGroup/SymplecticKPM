@@ -1,57 +1,116 @@
-# Hopfield Kernel Polynomial Method and application for polaritonic Dyson's chain
+# Hopfield Kernel Polynomial Method
 
-## Overall
+Research code for symplectic diagonalization and the Hopfield Kernel Polynomial Method (HKPM), with applications to molecular polaritons and polaritonic Dyson chains. The code constructs matter, optical-cavity, and coupled pseudo-Hessian operators, and computes spectra, local densities of states (LDOS), and participation observables.
 
-This package contains three components: the symplectic diagonalization, the Hopfield Kernel Polynomial Method, and the scripts for contruction of pseudo-Hessian matrices. The last ones has subcomponents for constructing phonon, Waveguide/Fabry-Perot Optical cavity, and polariton systems. 
+The W(CO)₆ notebooks compare HKPM with symplectic diagonalization and study spectral convergence, runtime, memory use, and vibrational energy-transfer (VET) propensity. In these plots, **orientational disorder only** means zero energetic disorder; **orientational + energetic disorder** includes a nonzero molecular-frequency disorder width σ.
 
-## Usage
+## Repository layout
 
-For `src/run_wco6/run.py` and `src/run_wco6/run_ipr.py`, see the
-[WCO6 result catalog](src/catalog/README.md). These runners now save one
-configuration per hashed file, support `--study` / `--label`, and provide parameter
-lookup via `PYTHONPATH=src python -m catalog`. An explicit `.pkl` output is a filename
-prefix for these runners, rather than a shared result dictionary.
+| Path | Contents |
+| --- | --- |
+| [`src/core/`](src/core/) | Matter and cavity models, Hessian operators, symplectic solvers, and HKPM routines. |
+| [`src/run_wco6/`](src/run_wco6/) | W(CO)₆ LDOS and participation calculation runners. |
+| [`src/run_dyson/`](src/run_dyson/) | Dyson-chain and phonon calculation runners. |
+| [`src/catalog/`](src/catalog/) | Configuration-based storage and lookup of W(CO)₆ results. |
+| [`src/notebook_wco6/`](src/notebook_wco6/) | Manuscript and supporting-information plots; see the figure guide below. |
+| [`src/notebook_bi/`](src/notebook_bi/) | Benzene–iodine cavity tutorial and small-system Hessian examples. |
+| [`src/notebook_dyson/`](src/notebook_dyson/), [`src/notebook_seira/`](src/notebook_seira/) | Exploratory notebooks for other systems. |
+| [`src/run_cmd/`](src/run_cmd/) | Example calculation and sweep commands. |
+| [`tests/`](tests/) | Numerical and implementation checks. |
+| `datadump*/` | Calculation inputs for the plotting notebooks: saved results and catalog metadata. |
+| `figure/`, `figure/SI/` | Main-text and supporting-information figure exports. |
 
-Required shared argument:
-- `--backend`: backend to be used. Must be `numpy` or CPU and `cupy` for GPU calculation.
-- `--method, -m`: method to used. Must be either `symplectic` or `lanczos-dense, lanczos-fft`. 
-- `--optic-type, -o`: optical system to be used. Must be `waveguide` for optical waveguide or `cavity` for Fabry-Perot optical cavity.
-- `--N, -N`: for number of phonon atoms on the linear phonon chain.
-- `--seed, -s`: randum seed.
-- `--phonon-type, -t`:
-- 
+## Running calculations
 
-Optional shared arguments:
-- `--N-bundle, --Nb`: for number of bundle of phonon chains. Default to be one.
-- `--output, -O`: output path. Default: `~/datadump`. 
-If folder name is provided, write to `~/<folder-name>/<calculation-specific-name>.pkl`.
-If `.pkl` file path is provided, write to that path.  
-- `--force`: force the requested computation. Use this flag in case the output pickle path has result of the requested computation.
-- `--phonon-freq, -fm`: on-site frequency (or pinning frequency $\kappa$) of phonon atoms. Default to be $500 \text{cm}^{-1}$.
+Run commands from the repository root. Python dependencies depend on the workflow: numerical routines use NumPy and SciPy; notebooks also use Matplotlib, pandas, Jupyter, and, in some notebooks, SymPy and scikit-learn. FFT coupling uses FINUFFT on CPU; GPU calculations require CuPy and the corresponding CUDA/NUFFT dependencies. There is no consolidated dependency lockfile in this repository.
 
-Command Lines Interface scripts:
-1. Calculating phonon spectrum:
-`python -O -m `
+The W(CO)₆ runners are:
 
+- [`src/run_wco6/run.py`](src/run_wco6/run.py): LDOS calculations and saved HKPM moments.
+- [`src/run_wco6/run_ipr.py`](src/run_wco6/run_ipr.py): projected density and participation calculations.
 
-## Multi-GPU WCO6 IPR
+Use `--help` on the relevant runner for its current arguments. Solver choices include `symplectic`, `lanczos-dense`, and `lanczos-fft`; the backend is `numpy` for CPU or `cupy` for GPU.
 
-On a RunPod instance with two A100s, append
-`--backend cupy --gpu-devices 0 1` to your existing
-`python src/run_wco6/run_ipr.py --method lanczos-fft ...` command.
-IDs refer to devices visible through `CUDA_VISIBLE_DEVICES`.
+For example, to generate small HKPM runs:
 
-The runner spawns one process per GPU. Each builds a full operator and full
-probe vectors, but reconstructs only its share of unique molecular/photon
-groups. Overlapping species and matter channels share the same assignments.
-Workers use the same stochastic probes and a common spectral scale, then the
-parent adds `rho_sum` and `rho2_sum` for each channel. Derive IPR from the merged
-sums as `rho2_sum / rho_sum**2`, as with the single-GPU output.
+```bash
+python src/run_wco6/run.py -m lanczos-fft -N 3 -s 2 -g 100 \
+  --kpm-moments 10000 --nvecs 32 -O datadump/example \
+  --study example --label ldos
 
-`--batch-size` applies **per GPU**. To attempt one batch per worker, set it at
-least as large as that worker's assigned group count (approximately half the
-total on two GPUs). Keep a smaller value if this exceeds device memory. VRAM
-is not pooled; the full operator and recurrence vectors must fit on each GPU.
-`--sqrt-lanczos-process single` reduces probe transformation memory.
-No NVLink is required. Omitting `--gpu-devices` preserves single-device execution.
-GPU assignments and worker runtimes are saved in result metadata.
+python src/run_wco6/run_ipr.py -m lanczos-fft -N 3 -s 2 -g 100 \
+  --kpm-moments 10000 --nvecs 32 --batch-size 100 -O datadump/example \
+  --study example --label participation
+
+PYTHONPATH=src python -m catalog list --root datadump/example
+```
+
+These examples demonstrate storage and lookup; they do not generate the full manuscript datasets.
+
+Each catalog result has a hashed `.pkl` payload and matching `.json` metadata sidecar. Keep both files together when copying datasets. Load results with `Catalog.load_one`, because the pickle contains a metadata header before the result object. An explicit `.pkl` output argument supplies a filename prefix rather than a shared result dictionary. See the [catalog documentation](src/catalog/README.md) for filters, configuration identity, reuse, and sidecar rebuilding.
+
+## Reproducing notebook figures
+
+Run W(CO)₆ notebooks with **`src/notebook_wco6` as the working directory**, and execute their setup/data-loading cells before plotting. Their `../../datadump_*` and `../../figure` paths resolve relative to that directory. The catalog folders listed below must be available at the repository root, or their paths must be changed in the notebooks.
+
+Create export directories before running the plotting cells:
+
+```bash
+mkdir -p figure/SI
+cd src/notebook_wco6
+jupyter lab
+```
+
+Figure numbers below follow the current notebook markdown. The comparison notebook identifies S1–S3 collectively; the convergence notebook does not assign explicit manuscript figure numbers.
+
+| Figure / plot | Notebook | Export relative to repository root | Required data folder(s) |
+| --- | --- | --- | --- |
+| Fig. 2: CPU/GPU runtime and peak memory | [`runtime.ipynb`](src/notebook_wco6/runtime.ipynb) | `figure/runtime.jpeg` **if its commented `savefig` line is enabled**; otherwise display only | `datadump_cluster2/` and `datadump_runpod_runtime/` |
+| Fig. 3: representative molecular and photonic LDOS | [`plot_results.ipynb`](src/notebook_wco6/plot_results.ipynb), under “Fig. 3” | `figure/rep_ldos.jpeg` | `datadump_large/` |
+| Fig. 4: representative molecular and photonic GPR | [`plot_results.ipynb`](src/notebook_wco6/plot_results.ipynb), under “Fig. 4” | `figure/rep_gpr.jpeg` | `datadump_large/` |
+| Fig. 5: LDOS and GPR heatmaps | [`plot_results.ipynb`](src/notebook_wco6/plot_results.ipynb), under “Fig. 5” | `figure/main_result.jpeg` | `datadump_large/` |
+| Fig. 6: VET propensity heatmaps and integrated comparison | [`plot_results.ipynb`](src/notebook_wco6/plot_results.ipynb), under “Fig. 6” | `figure/ldos_prod.png`; the following cell exports `figure/ldos_prod_line.jpeg` | `datadump_large/` |
+| Fig. S7: LDOS/GPR heatmaps at σ = 6 cm⁻¹ | [`plot_results.ipynb`](src/notebook_wco6/plot_results.ipynb), under “Fig. S7” | `figure/main_result_disordered.jpeg` | `datadump_large/` |
+| Figs. S1–S3: dispersion, LDOS, and participation comparisons | [`plot_comparison.ipynb`](src/notebook_wco6/plot_comparison.ipynb), three separate plotting cells | `figure/SI/comparison_dispersion.jpeg`, `comparison_ldos.jpeg`, `comparison_gpr.jpeg` | `datadump_cluster2/` |
+| Probe-count and NUFFT-tolerance convergence: photonic LDOS and matter GPR | [`convergence.ipynb`](src/notebook_wco6/convergence.ipynb), `# PLOT CELL 1` | `figure/SI/convergence_photon_ldos.png`, `convergence_matter_gpr.png` | `datadump_convergence/` |
+| Chebyshev-moment convergence: LDOS at 5,000, 7,000, and 10,000 moments | [`convergence.ipynb`](src/notebook_wco6/convergence.ipynb), `# PLOT CELL 2` | `figure/SI/convergence_ldos_moments.jpeg` | `datadump_runpod/` |
+
+The final participation figure in `plot_comparison.ipynb` uses a 2×2 layout: HKPM GPR versus diagonalization GPR in the top row, and HKPM GPR versus diagonalization PR in the bottom row. Columns compare orientational disorder only with orientational + energetic disorder.
+
+### Which datasets are needed?
+
+The directory names identify separate datasets, not interchangeable aliases. A folder with arbitrary saved runs is insufficient: notebook catalog filters must match the stored configurations.
+
+| Folder at repository root | Required content / current selection |
+| --- | --- |
+| `datadump_large/` | Main W(CO)₆ IPR datasets at `N_yz=465`, over cavity frequencies 1920–2000 cm⁻¹ in steps of 10. The main LDOS/GPR comparisons use energetic disorder widths 0 and 5 cm⁻¹; the zero-width selection also filters `batch_size=500000`. The S7 heatmaps require width 6, and the VET comparison additionally requires widths 3 and 6. |
+| `datadump_cluster2/` | CPU timing datasets and the HKPM/symplectic comparison runs. The comparison notebook selects `observable='ipr'`, `N_yz=110`, `nvecs=8`, `field_freq=1930`, and disorder widths 0 and 5 cm⁻¹. Runtime selection uses 7,000 moments, retaining symplectic runs and Lanczos-FFT runs with 8 probes for IPR or 16 for LDOS. |
+| `datadump_runpod_runtime/` | GPU timing and memory datasets, using the same moment/probe selection as the CPU runtime comparison. Memory plots use saved measurement metadata; absent measurements appear as missing values. |
+| `datadump_convergence/` | Lanczos-FFT IPR runs at `N_yz=328`, 7,000 moments, cavity frequency 2000 cm⁻¹, cutoff 5000 cm⁻¹, seed 2, and disorder widths 0 and 5. Required `(nvecs, nufft_eps)` combinations are `(8, 1e-3)`, `(16, 1e-3)`, and `(8, 1e-5)`. |
+| `datadump_runpod/` | For LDOS moment convergence, a unique `observable='ldos'` run with `cavity_freq_cutoff=6000` containing at least 10,000 saved moments. Lower-order curves are reconstructed from that result. |
+| `datadump_cluster/` | Used by the run-summary section of `logistic.ipynb`; not required by the manuscript plotting notebooks above. |
+| `datadump/` | Default output root for new runner results. The figure notebooks above explicitly select other roots; a generic `datadump/` alone does not satisfy their inputs. |
+
+Inspect available configurations before plotting, for example:
+
+```bash
+PYTHONPATH=src python -m catalog find --root datadump_cluster2 \
+  --observable ipr --nvecs 8 --where N_yz=110 --json
+```
+
+`Catalog.load_one` raises if a selection is missing or ambiguous. Narrow the notebook filters when multiple physical or solver settings match; the plotting helpers average matching realizations rather than mixing different settings.
+
+### Other notebooks and legacy inputs
+
+- [`logistic.ipynb`](src/notebook_wco6/logistic.ipynb) estimates system size and summarizes runs from `datadump_large/` and `datadump_cluster/`; it does not export manuscript figures.
+- [`mean_field_theory.ipynb`](src/notebook_wco6/mean_field_theory.ipynb) contains exploratory mean-field LDOS/dispersion plots. Exports include `src/notebook_wco6/LDOS_ie.jpeg`, root-level `mf_ldos.jpeg` and `mf_dispersion.jpeg`, and `figure/mf_dispersion.jpeg`. Its later symplectic section reads legacy files under `src/cluster_pkljar_wco6/sweep_N_/`.
+- [`_plot_results.ipynb`](src/notebook_wco6/_plot_results.ipynb) is an older plotting workflow. It uses legacy files under `src/runpod_pkljar/` and an absolute catalog path that must be edited on other machines. It exports some of the same filenames as `plot_results.ipynb`; use the latter for the current manuscript workflow.
+- [`src/notebook_bi/`](src/notebook_bi/) contains self-contained model-building examples using bundled molecular data. The Dyson and SEIRA notebooks are exploratory; no manuscript figure mapping is declared there.
+
+## Multi-GPU W(CO)₆ participation calculations
+
+For multiple CUDA devices, append `--backend cupy --gpu-devices 0 1` to a `python src/run_wco6/run_ipr.py --method lanczos-fft ...` command. Device IDs refer to those visible through `CUDA_VISIBLE_DEVICES`.
+
+The runner spawns one process per GPU. Each builds a full operator and full probe vectors, but reconstructs only its assigned molecular/photon groups. Workers use the same stochastic probes and a common spectral scale; the parent merges `rho_sum` and `rho2_sum`. Derive IPR from these sums as `rho2_sum / rho_sum**2`.
+
+`--batch-size` applies **per GPU**. Device memory is not pooled: the full operator and recurrence vectors must fit on each GPU. Use a smaller batch if reconstruction exceeds memory; `--sqrt-lanczos-process single` reduces probe-transformation memory. No NVLink is required. Omitting `--gpu-devices` retains single-device execution. GPU assignments and worker runtimes are saved in result metadata.
