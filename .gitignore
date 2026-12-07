@@ -2,6 +2,7 @@ src/cluster_pkljar_wco6/*
 src/runpod_pkljar/*
 src/runpod_pkljar/**/*.pkl
 src/__cluster_pkljar_wco6/*
+hopfield_legacy_figures_3-5/*
 datadump/*
 datadump_runpod/*
 datadump_runpod_runtime/*
