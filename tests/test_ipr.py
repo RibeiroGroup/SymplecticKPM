@@ -4,6 +4,7 @@ import sys
 import unittest
 from argparse import Namespace
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
@@ -13,14 +14,15 @@ SRC_ROOT = REPO_ROOT / "src"
 sys.path.insert(0, str(SRC_ROOT))
 
 from core.projector import IndicesProjector
+from core.hkpm import construct_approximator
 
 
 RUN_IPR = None
 
 """
 
-Run test to compare the LanczosHKPM.compute_ipr with simply use multiple individual atoms projector
-with compute_moment method and the construct_approximator_function.
+Compare LanczosHKPM.compute_ipr with independently reconstructed one-site DOS
+from two probe sets, using the same A/B average and cross-product estimator.
 """
 
 # Test configuration is controlled by environment variables:
@@ -37,7 +39,7 @@ with compute_moment method and the construct_approximator_function.
 # TEST_IPR_MASSES defaults to 1.
 # TEST_IPR_PADDING defaults to 100.
 # TEST_IPR_KPM_MOMENTS defaults to 3000.
-# TEST_IPR_NVECS defaults to 16.
+# TEST_IPR_NVECS defaults to 16 probes per set (32 total).
 # TEST_IPR_GRID_SIZE defaults to 5000.
 # TEST_IPR_REFERENCE_ATOMS defaults to all phonon atoms.
 # TEST_IPR_BATCH_SIZE defaults to 100.
@@ -162,7 +164,7 @@ def _write_plot_pickle(args, phonon_type, payload):
 def _run_ipr():
     global RUN_IPR
     if RUN_IPR is None:
-        import run.run_ipr as run_ipr
+        from run_dyson import run_ipr
 
         RUN_IPR = run_ipr
     return RUN_IPR
@@ -190,6 +192,7 @@ def _args(phonon_type):
         kpm_moments=_env_int("TEST_IPR_KPM_MOMENTS", 3000),
         nvecs=_env_int("TEST_IPR_NVECS", 16),
         grid_size=_env_int("TEST_IPR_GRID_SIZE", 5000),
+        batch_size=_env_int("TEST_IPR_BATCH_SIZE", 100),
         max_moment=None,
         ipr_threshold=1e-1,
         symplectic_threshold=1e-2,
@@ -227,6 +230,8 @@ def _build_hkpm(args, run_ipr, H_operator, J, projector, projector_names):
         projector=projector,
         projector_names=projector_names,
         backend=args.backend,
+        dtype=np.complex128,
+        lanczos_dtype=np.float64,
         skip_pd_check=True,
         **hkpm_params,
     )
@@ -245,6 +250,46 @@ def _compute_ipr(lanczos_hkpm, args, projector, batch_size):
 
 
 class TestIPR(unittest.TestCase):
+    def test_small_compute_ipr_matches_two_set_single_atom_reference(self):
+        settings = {
+            "TEST_IPR_OPTIC_TYPE": "waveguide",
+            "TEST_IPR_METHOD": "lanczos-dense",
+            "TEST_IPR_BACKEND": "numpy",
+            "TEST_IPR_N": "4",
+            "TEST_IPR_SEED": "7",
+            "TEST_IPR_COUPLING_STRENGTH_CM": "10",
+            "TEST_IPR_KPM_MOMENTS": "32",
+            "TEST_IPR_NVECS": "3",
+            "TEST_IPR_GRID_SIZE": "96",
+            "TEST_IPR_REFERENCE_ATOMS": "4",
+            "TEST_IPR_BATCH_SIZE": "2",
+        }
+        with patch.dict(os.environ, settings), patch(
+            __name__ + "._write_plot_pickle"
+        ) as write_output:
+            for phonon_type in ("ordered", "dyson"):
+                with self.subTest(phonon_type=phonon_type):
+                    self._check_phonon_type(phonon_type)
+                    reference = write_output.call_args.args[2]["reference"]
+                    self.assertFalse(np.allclose(
+                        reference["site_rho_a"], reference["site_rho_b"]
+                    ), "The reference must distinguish independent probe sets")
+
+    def test_cross_product_removes_single_set_square_bias(self):
+        # Enumerate all Rademacher probes and all independent A/B pairs.
+        matrix = np.array([[1.0, 0.5], [0.5, 2.0]])
+        probes = np.array([[-1., -1., 1., 1.], [-1., 1., -1., 1.]])
+        local_estimates = probes * (matrix @ probes)
+        exact_squared_density = np.diag(matrix) ** 2
+        np.testing.assert_allclose(
+            np.mean(local_estimates ** 2, axis=1),
+            exact_squared_density + 0.25,
+        )
+        cross_products = local_estimates[:, :, None] * local_estimates[:, None, :]
+        np.testing.assert_allclose(
+            np.mean(cross_products, axis=(1, 2)), exact_squared_density,
+        )
+
     @unittest.skipUnless(_enabled(), "set RUN_FULL_IPR_TESTS=1 to run")
     def test_compute_ipr_matches_sum_of_single_atom_projectors(self):
         for phonon_type in ("ordered", "dyson"):
@@ -294,6 +339,8 @@ class TestIPR(unittest.TestCase):
         rho_sum = np.zeros_like(_as_numpy(batched["rho_sum"]), dtype=np.float64)
         rho2_sum = np.zeros_like(_as_numpy(batched["rho2_sum"]), dtype=np.float64)
         reference_site_rho = []
+        reference_site_rho_a = []
+        reference_site_rho_b = []
 
         reference_projectors = [
             IndicesProjector(
@@ -316,12 +363,17 @@ class TestIPR(unittest.TestCase):
 
         _progress(
             f"{phonon_type}: running reference compute_moment with "
-            f"{len(reference_projectors)} one-atom projectors"
+            f"{len(reference_projectors)} one-atom projectors and two probe sets"
         )
-        reference_result = reference_hkpm.compute_moment(
+        reference_result_a = reference_hkpm.compute_moment(
             M=run_ipr._ipr_moment_count(args),
             nvecs=args.nvecs,
             seed=args.seed,
+        )
+        reference_result_b = reference_hkpm.compute_moment(
+            M=run_ipr._ipr_moment_count(args),
+            nvecs=args.nvecs,
+            seed=args.seed + 1,
         )
 
         _progress(f"{phonon_type}: reconstructing reference DOS columns")
@@ -331,16 +383,27 @@ class TestIPR(unittest.TestCase):
                     f"{phonon_type}: reconstructed "
                     f"{projector_index}/{len(reference_names)} projectors"
                 )
-            dos = run_ipr.construct_approximator(
-                reference_result,
+            dos_a = construct_approximator(
+                reference_result_a,
                 projector_selection=projector_name,
                 max_moment=args.max_moment,
                 grid_size=args.grid_size,
             )
-            rho = _as_real_numpy(dos["rho_ph"])
+            dos_b = construct_approximator(
+                reference_result_b,
+                projector_selection=projector_name,
+                max_moment=args.max_moment,
+                grid_size=args.grid_size,
+            )
+            np.testing.assert_allclose(dos_a["E"], dos_b["E"])
+            rho_a = _as_real_numpy(dos_a["rho_ph"])
+            rho_b = _as_real_numpy(dos_b["rho_ph"])
+            rho = 0.5 * (rho_a + rho_b)
             reference_site_rho.append(rho)
+            reference_site_rho_a.append(rho_a)
+            reference_site_rho_b.append(rho_b)
             rho_sum += rho
-            rho2_sum += rho * rho
+            rho2_sum += rho_a * rho_b
 
         expected_ipr = np.divide(
             rho2_sum,
@@ -365,14 +428,22 @@ class TestIPR(unittest.TestCase):
                     "metadata": batched.get("metadata", {}),
                 },
                 "reference": {
-                    "E": _as_real_numpy(dos["E"]),
+                    "E": _as_real_numpy(dos_a["E"]),
                     "rho_sum": rho_sum,
                     "rho2_sum": rho2_sum,
                     "ipr": expected_ipr,
                     "site_rho": reference_site_rho,
+                    "site_rho_a": np.asarray(reference_site_rho_a),
+                    "site_rho_b": np.asarray(reference_site_rho_b),
                     "projector_names": reference_names,
-                    "runtime": reference_result.runtime,
-                    "Hw_scalar": reference_result.Hw_scalar,
+                    "runtime": {
+                        "A": reference_result_a.runtime,
+                        "B": reference_result_b.runtime,
+                    },
+                    "Hw_scalar": reference_result_a.Hw_scalar,
+                    "probe_seeds": [args.seed, args.seed + 1],
+                    "nvecs_per_set": args.nvecs,
+                    "probe_sets": 2,
                 },
                 "comparison": {
                     "stable_mask": stable,
@@ -394,7 +465,7 @@ class TestIPR(unittest.TestCase):
         )
 
         _progress(f"{phonon_type}: comparing batched IPR with reference")
-        np.testing.assert_allclose(_as_real_numpy(batched["E"]), _as_real_numpy(dos["E"]))
+        np.testing.assert_allclose(_as_real_numpy(batched["E"]), _as_real_numpy(dos_a["E"]))
         _assert_reference_close("rho_sum", batched["rho_sum"], rho_sum)
         _assert_reference_close("rho2_sum", batched["rho2_sum"], rho2_sum)
         self.assertTrue(np.any(stable), "No stable DOS bins available for IPR comparison")

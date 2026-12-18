@@ -1,0 +1,106 @@
+{
+  "definitions": {
+    "relative_l2_percent": "100 * sqrt(sum((higher_M-lower_M)^2) / sum(lower_M^2))",
+    "common_support": "Same finite points for all three orders on the M=5000 grid; no interpolation across gaps.",
+    "interpretation": "Changes relative to the lower-M approximation, including changes in spectral broadening."
+  },
+  "frequency_window_cm": [
+    1850,
+    2050
+  ],
+  "configuration": {
+    "sigma_cm": 0.0,
+    "field_frequency_cm": 2000.0,
+    "cavity_freq_cutoff_cm": 6000.0,
+    "seed": 3,
+    "composition": [
+      251313,
+      251313
+    ],
+    "probes_per_set": 16,
+    "nufft_eps": 0.001
+  },
+  "errors": [
+    {
+      "observable": "WCO6 LDOS",
+      "reference_moments": 5000,
+      "compared_moments": 7000,
+      "relative_l2_percent": 29.7545596072,
+      "common_points": 2000,
+      "native_window_points": 2000,
+      "common_window_coverage_percent": 100.0
+    },
+    {
+      "observable": "WCO6 LDOS",
+      "reference_moments": 7000,
+      "compared_moments": 10000,
+      "relative_l2_percent": 30.5998255779,
+      "common_points": 2000,
+      "native_window_points": 2000,
+      "common_window_coverage_percent": 100.0
+    },
+    {
+      "observable": "WCO6 LDOS",
+      "reference_moments": 5000,
+      "compared_moments": 10000,
+      "relative_l2_percent": 62.8012928354,
+      "common_points": 2000,
+      "native_window_points": 2000,
+      "common_window_coverage_percent": 100.0
+    },
+    {
+      "observable": "W13CO6 LDOS",
+      "reference_moments": 5000,
+      "compared_moments": 7000,
+      "relative_l2_percent": 29.838467037,
+      "common_points": 2000,
+      "native_window_points": 2000,
+      "common_window_coverage_percent": 100.0
+    },
+    {
+      "observable": "W13CO6 LDOS",
+      "reference_moments": 7000,
+      "compared_moments": 10000,
+      "relative_l2_percent": 30.7044272407,
+      "common_points": 2000,
+      "native_window_points": 2000,
+      "common_window_coverage_percent": 100.0
+    },
+    {
+      "observable": "W13CO6 LDOS",
+      "reference_moments": 5000,
+      "compared_moments": 10000,
+      "relative_l2_percent": 63.011424801,
+      "common_points": 2000,
+      "native_window_points": 2000,
+      "common_window_coverage_percent": 100.0
+    },
+    {
+      "observable": "photon LDOS",
+      "reference_moments": 5000,
+      "compared_moments": 7000,
+      "relative_l2_percent": 8.0279846534,
+      "common_points": 2000,
+      "native_window_points": 2000,
+      "common_window_coverage_percent": 100.0
+    },
+    {
+      "observable": "photon LDOS",
+      "reference_moments": 7000,
+      "compared_moments": 10000,
+      "relative_l2_percent": 6.9952492713,
+      "common_points": 2000,
+      "native_window_points": 2000,
+      "common_window_coverage_percent": 100.0
+    },
+    {
+      "observable": "photon LDOS",
+      "reference_moments": 5000,
+      "compared_moments": 10000,
+      "relative_l2_percent": 14.8765880749,
+      "common_points": 2000,
+      "native_window_points": 2000,
+      "common_window_coverage_percent": 100.0
+    }
+  ]
+}

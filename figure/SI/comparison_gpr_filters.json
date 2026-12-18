@@ -1,0 +1,562 @@
+[
+  {
+    "run_id": "6c81580b320caa8a19cd14d38b7788d2159534719507df8fe32439b273970eec",
+    "method": "lanczos-fft",
+    "sigma": 0.0,
+    "seed": 10,
+    "matter_threshold": 5e-06,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.6724890829694323,
+    "nonpositive_supported_bins": 17
+  },
+  {
+    "run_id": "6c81580b320caa8a19cd14d38b7788d2159534719507df8fe32439b273970eec",
+    "method": "lanczos-fft",
+    "sigma": 0.0,
+    "seed": 10,
+    "matter_threshold": 1e-05,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.6724890829694323,
+    "nonpositive_supported_bins": 17
+  },
+  {
+    "run_id": "6c81580b320caa8a19cd14d38b7788d2159534719507df8fe32439b273970eec",
+    "method": "lanczos-fft",
+    "sigma": 0.0,
+    "seed": 10,
+    "matter_threshold": 5e-05,
+    "photon_threshold": 5e-05,
+    "retained_fraction": 0.6506550218340611,
+    "nonpositive_supported_bins": 17
+  },
+  {
+    "run_id": "6c81580b320caa8a19cd14d38b7788d2159534719507df8fe32439b273970eec",
+    "method": "lanczos-fft",
+    "sigma": 0.0,
+    "seed": 10,
+    "matter_threshold": 0.0001,
+    "photon_threshold": 0.0001,
+    "retained_fraction": 0.6375545851528385,
+    "nonpositive_supported_bins": 17
+  },
+  {
+    "run_id": "90225d88018d9aa3fc991ac015ceb491dacc0f04e8af68d2957694d00c82c5ca",
+    "method": "lanczos-fft",
+    "sigma": 0.0,
+    "seed": 20,
+    "matter_threshold": 5e-06,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.7391304347826086,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "90225d88018d9aa3fc991ac015ceb491dacc0f04e8af68d2957694d00c82c5ca",
+    "method": "lanczos-fft",
+    "sigma": 0.0,
+    "seed": 20,
+    "matter_threshold": 1e-05,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.7391304347826086,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "90225d88018d9aa3fc991ac015ceb491dacc0f04e8af68d2957694d00c82c5ca",
+    "method": "lanczos-fft",
+    "sigma": 0.0,
+    "seed": 20,
+    "matter_threshold": 5e-05,
+    "photon_threshold": 5e-05,
+    "retained_fraction": 0.7217391304347827,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "90225d88018d9aa3fc991ac015ceb491dacc0f04e8af68d2957694d00c82c5ca",
+    "method": "lanczos-fft",
+    "sigma": 0.0,
+    "seed": 20,
+    "matter_threshold": 0.0001,
+    "photon_threshold": 0.0001,
+    "retained_fraction": 0.7,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "78dcb6590c0b209c178fd46822dacc6526f8c97b506550a66b16a64fe23079cf",
+    "method": "lanczos-fft",
+    "sigma": 0.0,
+    "seed": 30,
+    "matter_threshold": 5e-06,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.6347826086956522,
+    "nonpositive_supported_bins": 25
+  },
+  {
+    "run_id": "78dcb6590c0b209c178fd46822dacc6526f8c97b506550a66b16a64fe23079cf",
+    "method": "lanczos-fft",
+    "sigma": 0.0,
+    "seed": 30,
+    "matter_threshold": 1e-05,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.6347826086956522,
+    "nonpositive_supported_bins": 25
+  },
+  {
+    "run_id": "78dcb6590c0b209c178fd46822dacc6526f8c97b506550a66b16a64fe23079cf",
+    "method": "lanczos-fft",
+    "sigma": 0.0,
+    "seed": 30,
+    "matter_threshold": 5e-05,
+    "photon_threshold": 5e-05,
+    "retained_fraction": 0.6173913043478261,
+    "nonpositive_supported_bins": 23
+  },
+  {
+    "run_id": "78dcb6590c0b209c178fd46822dacc6526f8c97b506550a66b16a64fe23079cf",
+    "method": "lanczos-fft",
+    "sigma": 0.0,
+    "seed": 30,
+    "matter_threshold": 0.0001,
+    "photon_threshold": 0.0001,
+    "retained_fraction": 0.6086956521739131,
+    "nonpositive_supported_bins": 22
+  },
+  {
+    "run_id": "b6266d916e691bdbc2c34c024deb280f6036c5a4c786a375aeb4d89118ab8ed2",
+    "method": "lanczos-fft",
+    "sigma": 0.0,
+    "seed": 40,
+    "matter_threshold": 5e-06,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.7086956521739131,
+    "nonpositive_supported_bins": 6
+  },
+  {
+    "run_id": "b6266d916e691bdbc2c34c024deb280f6036c5a4c786a375aeb4d89118ab8ed2",
+    "method": "lanczos-fft",
+    "sigma": 0.0,
+    "seed": 40,
+    "matter_threshold": 1e-05,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.7086956521739131,
+    "nonpositive_supported_bins": 6
+  },
+  {
+    "run_id": "b6266d916e691bdbc2c34c024deb280f6036c5a4c786a375aeb4d89118ab8ed2",
+    "method": "lanczos-fft",
+    "sigma": 0.0,
+    "seed": 40,
+    "matter_threshold": 5e-05,
+    "photon_threshold": 5e-05,
+    "retained_fraction": 0.691304347826087,
+    "nonpositive_supported_bins": 6
+  },
+  {
+    "run_id": "b6266d916e691bdbc2c34c024deb280f6036c5a4c786a375aeb4d89118ab8ed2",
+    "method": "lanczos-fft",
+    "sigma": 0.0,
+    "seed": 40,
+    "matter_threshold": 0.0001,
+    "photon_threshold": 0.0001,
+    "retained_fraction": 0.6695652173913044,
+    "nonpositive_supported_bins": 6
+  },
+  {
+    "run_id": "bb3ead89d7d0797899b65583aa9e21bae0d5cc4022750429be22dc163eb431b3",
+    "method": "symplectic",
+    "sigma": 0.0,
+    "seed": 10,
+    "matter_threshold": 5e-06,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.7444933920704846,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "bb3ead89d7d0797899b65583aa9e21bae0d5cc4022750429be22dc163eb431b3",
+    "method": "symplectic",
+    "sigma": 0.0,
+    "seed": 10,
+    "matter_threshold": 1e-05,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.7444933920704846,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "bb3ead89d7d0797899b65583aa9e21bae0d5cc4022750429be22dc163eb431b3",
+    "method": "symplectic",
+    "sigma": 0.0,
+    "seed": 10,
+    "matter_threshold": 5e-05,
+    "photon_threshold": 5e-05,
+    "retained_fraction": 0.7224669603524229,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "bb3ead89d7d0797899b65583aa9e21bae0d5cc4022750429be22dc163eb431b3",
+    "method": "symplectic",
+    "sigma": 0.0,
+    "seed": 10,
+    "matter_threshold": 0.0001,
+    "photon_threshold": 0.0001,
+    "retained_fraction": 0.7092511013215859,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "dbd86cf6f7a8c84948f286133882e0e2d68f646751ed52379352dd4e68e9d550",
+    "method": "symplectic",
+    "sigma": 0.0,
+    "seed": 20,
+    "matter_threshold": 5e-06,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.7444933920704846,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "dbd86cf6f7a8c84948f286133882e0e2d68f646751ed52379352dd4e68e9d550",
+    "method": "symplectic",
+    "sigma": 0.0,
+    "seed": 20,
+    "matter_threshold": 1e-05,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.7444933920704846,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "dbd86cf6f7a8c84948f286133882e0e2d68f646751ed52379352dd4e68e9d550",
+    "method": "symplectic",
+    "sigma": 0.0,
+    "seed": 20,
+    "matter_threshold": 5e-05,
+    "photon_threshold": 5e-05,
+    "retained_fraction": 0.7224669603524229,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "dbd86cf6f7a8c84948f286133882e0e2d68f646751ed52379352dd4e68e9d550",
+    "method": "symplectic",
+    "sigma": 0.0,
+    "seed": 20,
+    "matter_threshold": 0.0001,
+    "photon_threshold": 0.0001,
+    "retained_fraction": 0.7136563876651982,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "d5cc313580cfa4c59503c1023611b71638167e836aa3ee8148c9aaf9dcea1cc9",
+    "method": "symplectic",
+    "sigma": 0.0,
+    "seed": 30,
+    "matter_threshold": 5e-06,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.7400881057268722,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "d5cc313580cfa4c59503c1023611b71638167e836aa3ee8148c9aaf9dcea1cc9",
+    "method": "symplectic",
+    "sigma": 0.0,
+    "seed": 30,
+    "matter_threshold": 1e-05,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.7400881057268722,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "d5cc313580cfa4c59503c1023611b71638167e836aa3ee8148c9aaf9dcea1cc9",
+    "method": "symplectic",
+    "sigma": 0.0,
+    "seed": 30,
+    "matter_threshold": 5e-05,
+    "photon_threshold": 5e-05,
+    "retained_fraction": 0.7180616740088106,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "d5cc313580cfa4c59503c1023611b71638167e836aa3ee8148c9aaf9dcea1cc9",
+    "method": "symplectic",
+    "sigma": 0.0,
+    "seed": 30,
+    "matter_threshold": 0.0001,
+    "photon_threshold": 0.0001,
+    "retained_fraction": 0.7092511013215859,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "6ebb57201803677ccb911c751e080886d652b169fa73e82bfba110c5d05860a0",
+    "method": "symplectic",
+    "sigma": 0.0,
+    "seed": 40,
+    "matter_threshold": 5e-06,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.73568281938326,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "6ebb57201803677ccb911c751e080886d652b169fa73e82bfba110c5d05860a0",
+    "method": "symplectic",
+    "sigma": 0.0,
+    "seed": 40,
+    "matter_threshold": 1e-05,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.73568281938326,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "6ebb57201803677ccb911c751e080886d652b169fa73e82bfba110c5d05860a0",
+    "method": "symplectic",
+    "sigma": 0.0,
+    "seed": 40,
+    "matter_threshold": 5e-05,
+    "photon_threshold": 5e-05,
+    "retained_fraction": 0.7224669603524229,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "6ebb57201803677ccb911c751e080886d652b169fa73e82bfba110c5d05860a0",
+    "method": "symplectic",
+    "sigma": 0.0,
+    "seed": 40,
+    "matter_threshold": 0.0001,
+    "photon_threshold": 0.0001,
+    "retained_fraction": 0.7092511013215859,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "9b8aaca8fd864b7d2db365b220aa8049e99cf75715b5fa8bf0df32fac41dd4fd",
+    "method": "lanczos-fft",
+    "sigma": 5.0,
+    "seed": 10,
+    "matter_threshold": 5e-06,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.6695652173913044,
+    "nonpositive_supported_bins": 3
+  },
+  {
+    "run_id": "9b8aaca8fd864b7d2db365b220aa8049e99cf75715b5fa8bf0df32fac41dd4fd",
+    "method": "lanczos-fft",
+    "sigma": 5.0,
+    "seed": 10,
+    "matter_threshold": 1e-05,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.6695652173913044,
+    "nonpositive_supported_bins": 3
+  },
+  {
+    "run_id": "9b8aaca8fd864b7d2db365b220aa8049e99cf75715b5fa8bf0df32fac41dd4fd",
+    "method": "lanczos-fft",
+    "sigma": 5.0,
+    "seed": 10,
+    "matter_threshold": 5e-05,
+    "photon_threshold": 5e-05,
+    "retained_fraction": 0.6608695652173913,
+    "nonpositive_supported_bins": 3
+  },
+  {
+    "run_id": "9b8aaca8fd864b7d2db365b220aa8049e99cf75715b5fa8bf0df32fac41dd4fd",
+    "method": "lanczos-fft",
+    "sigma": 5.0,
+    "seed": 10,
+    "matter_threshold": 0.0001,
+    "photon_threshold": 0.0001,
+    "retained_fraction": 0.6391304347826087,
+    "nonpositive_supported_bins": 3
+  },
+  {
+    "run_id": "dde7520ff850da4141c4613587dfdff6ae4ae230d5c7f345f7310b4ba30cf58e",
+    "method": "lanczos-fft",
+    "sigma": 5.0,
+    "seed": 20,
+    "matter_threshold": 5e-06,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.6244541484716157,
+    "nonpositive_supported_bins": 13
+  },
+  {
+    "run_id": "dde7520ff850da4141c4613587dfdff6ae4ae230d5c7f345f7310b4ba30cf58e",
+    "method": "lanczos-fft",
+    "sigma": 5.0,
+    "seed": 20,
+    "matter_threshold": 1e-05,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.6244541484716157,
+    "nonpositive_supported_bins": 13
+  },
+  {
+    "run_id": "dde7520ff850da4141c4613587dfdff6ae4ae230d5c7f345f7310b4ba30cf58e",
+    "method": "lanczos-fft",
+    "sigma": 5.0,
+    "seed": 20,
+    "matter_threshold": 5e-05,
+    "photon_threshold": 5e-05,
+    "retained_fraction": 0.6157205240174672,
+    "nonpositive_supported_bins": 13
+  },
+  {
+    "run_id": "dde7520ff850da4141c4613587dfdff6ae4ae230d5c7f345f7310b4ba30cf58e",
+    "method": "lanczos-fft",
+    "sigma": 5.0,
+    "seed": 20,
+    "matter_threshold": 0.0001,
+    "photon_threshold": 0.0001,
+    "retained_fraction": 0.5982532751091703,
+    "nonpositive_supported_bins": 10
+  },
+  {
+    "run_id": "323b1c8d452ba067accba36cab232f855dc75d4ae2314eecd5b3d2df4bb98d6b",
+    "method": "lanczos-fft",
+    "sigma": 5.0,
+    "seed": 30,
+    "matter_threshold": 5e-06,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.5869565217391305,
+    "nonpositive_supported_bins": 22
+  },
+  {
+    "run_id": "323b1c8d452ba067accba36cab232f855dc75d4ae2314eecd5b3d2df4bb98d6b",
+    "method": "lanczos-fft",
+    "sigma": 5.0,
+    "seed": 30,
+    "matter_threshold": 1e-05,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.5869565217391305,
+    "nonpositive_supported_bins": 22
+  },
+  {
+    "run_id": "323b1c8d452ba067accba36cab232f855dc75d4ae2314eecd5b3d2df4bb98d6b",
+    "method": "lanczos-fft",
+    "sigma": 5.0,
+    "seed": 30,
+    "matter_threshold": 5e-05,
+    "photon_threshold": 5e-05,
+    "retained_fraction": 0.5782608695652174,
+    "nonpositive_supported_bins": 22
+  },
+  {
+    "run_id": "323b1c8d452ba067accba36cab232f855dc75d4ae2314eecd5b3d2df4bb98d6b",
+    "method": "lanczos-fft",
+    "sigma": 5.0,
+    "seed": 30,
+    "matter_threshold": 0.0001,
+    "photon_threshold": 0.0001,
+    "retained_fraction": 0.5565217391304348,
+    "nonpositive_supported_bins": 18
+  },
+  {
+    "run_id": "05025abc8054094a8e58d77728a523db73732a5751b667a077003638a5908803",
+    "method": "symplectic",
+    "sigma": 5.0,
+    "seed": 10,
+    "matter_threshold": 5e-06,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.6784140969162996,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "05025abc8054094a8e58d77728a523db73732a5751b667a077003638a5908803",
+    "method": "symplectic",
+    "sigma": 5.0,
+    "seed": 10,
+    "matter_threshold": 1e-05,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.6784140969162996,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "05025abc8054094a8e58d77728a523db73732a5751b667a077003638a5908803",
+    "method": "symplectic",
+    "sigma": 5.0,
+    "seed": 10,
+    "matter_threshold": 5e-05,
+    "photon_threshold": 5e-05,
+    "retained_fraction": 0.6696035242290749,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "05025abc8054094a8e58d77728a523db73732a5751b667a077003638a5908803",
+    "method": "symplectic",
+    "sigma": 5.0,
+    "seed": 10,
+    "matter_threshold": 0.0001,
+    "photon_threshold": 0.0001,
+    "retained_fraction": 0.6519823788546255,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "2e7f28f6fc10aaea83221db3881c8e67dfd7be7a9a2717bd499800d0da8431b0",
+    "method": "symplectic",
+    "sigma": 5.0,
+    "seed": 20,
+    "matter_threshold": 5e-06,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.6784140969162996,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "2e7f28f6fc10aaea83221db3881c8e67dfd7be7a9a2717bd499800d0da8431b0",
+    "method": "symplectic",
+    "sigma": 5.0,
+    "seed": 20,
+    "matter_threshold": 1e-05,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.6784140969162996,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "2e7f28f6fc10aaea83221db3881c8e67dfd7be7a9a2717bd499800d0da8431b0",
+    "method": "symplectic",
+    "sigma": 5.0,
+    "seed": 20,
+    "matter_threshold": 5e-05,
+    "photon_threshold": 5e-05,
+    "retained_fraction": 0.6740088105726872,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "2e7f28f6fc10aaea83221db3881c8e67dfd7be7a9a2717bd499800d0da8431b0",
+    "method": "symplectic",
+    "sigma": 5.0,
+    "seed": 20,
+    "matter_threshold": 0.0001,
+    "photon_threshold": 0.0001,
+    "retained_fraction": 0.6563876651982379,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "76fe3aaa98784ac1d1705d16aae450b64f3baedac00dfea11e8c8db5de477388",
+    "method": "symplectic",
+    "sigma": 5.0,
+    "seed": 30,
+    "matter_threshold": 5e-06,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.6784140969162996,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "76fe3aaa98784ac1d1705d16aae450b64f3baedac00dfea11e8c8db5de477388",
+    "method": "symplectic",
+    "sigma": 5.0,
+    "seed": 30,
+    "matter_threshold": 1e-05,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.6784140969162996,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "76fe3aaa98784ac1d1705d16aae450b64f3baedac00dfea11e8c8db5de477388",
+    "method": "symplectic",
+    "sigma": 5.0,
+    "seed": 30,
+    "matter_threshold": 5e-05,
+    "photon_threshold": 5e-05,
+    "retained_fraction": 0.6740088105726872,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "76fe3aaa98784ac1d1705d16aae450b64f3baedac00dfea11e8c8db5de477388",
+    "method": "symplectic",
+    "sigma": 5.0,
+    "seed": 30,
+    "matter_threshold": 0.0001,
+    "photon_threshold": 0.0001,
+    "retained_fraction": 0.6519823788546255,
+    "nonpositive_supported_bins": 0
+  }
+]

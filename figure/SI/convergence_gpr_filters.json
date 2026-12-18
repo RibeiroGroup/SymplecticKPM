@@ -1,0 +1,242 @@
+[
+  {
+    "run_id": "5543443880feda20d6c62a543ca02ba25b02d4bad58c09ef45496c62b5dae565",
+    "sigma": 0,
+    "probes_per_set": 8,
+    "nufft_eps": 0.001,
+    "matter_threshold": 5e-06,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.4108527131782946,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "5543443880feda20d6c62a543ca02ba25b02d4bad58c09ef45496c62b5dae565",
+    "sigma": 0,
+    "probes_per_set": 8,
+    "nufft_eps": 0.001,
+    "matter_threshold": 1e-05,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.40310077519379844,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "5543443880feda20d6c62a543ca02ba25b02d4bad58c09ef45496c62b5dae565",
+    "sigma": 0,
+    "probes_per_set": 8,
+    "nufft_eps": 0.001,
+    "matter_threshold": 5e-05,
+    "photon_threshold": 5e-05,
+    "retained_fraction": 0.37209302325581395,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "5543443880feda20d6c62a543ca02ba25b02d4bad58c09ef45496c62b5dae565",
+    "sigma": 0,
+    "probes_per_set": 8,
+    "nufft_eps": 0.001,
+    "matter_threshold": 0.0001,
+    "photon_threshold": 0.0001,
+    "retained_fraction": 0.3333333333333333,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "62c544b83ea4ad1c7175a057823d2df444731bf7241a2c0a56b248d2b795efcc",
+    "sigma": 0,
+    "probes_per_set": 16,
+    "nufft_eps": 0.001,
+    "matter_threshold": 5e-06,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.4108527131782946,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "62c544b83ea4ad1c7175a057823d2df444731bf7241a2c0a56b248d2b795efcc",
+    "sigma": 0,
+    "probes_per_set": 16,
+    "nufft_eps": 0.001,
+    "matter_threshold": 1e-05,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.4108527131782946,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "62c544b83ea4ad1c7175a057823d2df444731bf7241a2c0a56b248d2b795efcc",
+    "sigma": 0,
+    "probes_per_set": 16,
+    "nufft_eps": 0.001,
+    "matter_threshold": 5e-05,
+    "photon_threshold": 5e-05,
+    "retained_fraction": 0.37209302325581395,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "62c544b83ea4ad1c7175a057823d2df444731bf7241a2c0a56b248d2b795efcc",
+    "sigma": 0,
+    "probes_per_set": 16,
+    "nufft_eps": 0.001,
+    "matter_threshold": 0.0001,
+    "photon_threshold": 0.0001,
+    "retained_fraction": 0.34108527131782945,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "6f845ec7b07260de5a4f293bbc40470b0a9198f75d5e71d2b5dee3381af19d7b",
+    "sigma": 0,
+    "probes_per_set": 8,
+    "nufft_eps": 1e-05,
+    "matter_threshold": 5e-06,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.4108527131782946,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "6f845ec7b07260de5a4f293bbc40470b0a9198f75d5e71d2b5dee3381af19d7b",
+    "sigma": 0,
+    "probes_per_set": 8,
+    "nufft_eps": 1e-05,
+    "matter_threshold": 1e-05,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.40310077519379844,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "6f845ec7b07260de5a4f293bbc40470b0a9198f75d5e71d2b5dee3381af19d7b",
+    "sigma": 0,
+    "probes_per_set": 8,
+    "nufft_eps": 1e-05,
+    "matter_threshold": 5e-05,
+    "photon_threshold": 5e-05,
+    "retained_fraction": 0.3643410852713178,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "6f845ec7b07260de5a4f293bbc40470b0a9198f75d5e71d2b5dee3381af19d7b",
+    "sigma": 0,
+    "probes_per_set": 8,
+    "nufft_eps": 1e-05,
+    "matter_threshold": 0.0001,
+    "photon_threshold": 0.0001,
+    "retained_fraction": 0.3333333333333333,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "f10ee80b45638646282017cdd25e6fc2ade4d6d16dc800716a080dcf00ff65bc",
+    "sigma": 5,
+    "probes_per_set": 8,
+    "nufft_eps": 0.001,
+    "matter_threshold": 5e-06,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.3984375,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "f10ee80b45638646282017cdd25e6fc2ade4d6d16dc800716a080dcf00ff65bc",
+    "sigma": 5,
+    "probes_per_set": 8,
+    "nufft_eps": 0.001,
+    "matter_threshold": 1e-05,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.3984375,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "f10ee80b45638646282017cdd25e6fc2ade4d6d16dc800716a080dcf00ff65bc",
+    "sigma": 5,
+    "probes_per_set": 8,
+    "nufft_eps": 0.001,
+    "matter_threshold": 5e-05,
+    "photon_threshold": 5e-05,
+    "retained_fraction": 0.3203125,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "f10ee80b45638646282017cdd25e6fc2ade4d6d16dc800716a080dcf00ff65bc",
+    "sigma": 5,
+    "probes_per_set": 8,
+    "nufft_eps": 0.001,
+    "matter_threshold": 0.0001,
+    "photon_threshold": 0.0001,
+    "retained_fraction": 0.28125,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "9a07e78fd40b63fb85ab48ba3ab1816383d8054db16ed0abc4b13537dfb636f4",
+    "sigma": 5,
+    "probes_per_set": 16,
+    "nufft_eps": 0.001,
+    "matter_threshold": 5e-06,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.40310077519379844,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "9a07e78fd40b63fb85ab48ba3ab1816383d8054db16ed0abc4b13537dfb636f4",
+    "sigma": 5,
+    "probes_per_set": 16,
+    "nufft_eps": 0.001,
+    "matter_threshold": 1e-05,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.40310077519379844,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "9a07e78fd40b63fb85ab48ba3ab1816383d8054db16ed0abc4b13537dfb636f4",
+    "sigma": 5,
+    "probes_per_set": 16,
+    "nufft_eps": 0.001,
+    "matter_threshold": 5e-05,
+    "photon_threshold": 5e-05,
+    "retained_fraction": 0.32558139534883723,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "9a07e78fd40b63fb85ab48ba3ab1816383d8054db16ed0abc4b13537dfb636f4",
+    "sigma": 5,
+    "probes_per_set": 16,
+    "nufft_eps": 0.001,
+    "matter_threshold": 0.0001,
+    "photon_threshold": 0.0001,
+    "retained_fraction": 0.29457364341085274,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "f8ec93d4b16cee7a8d3df5b36650f451c565769471e3e1c73d6178156aa2dfdb",
+    "sigma": 5,
+    "probes_per_set": 8,
+    "nufft_eps": 1e-05,
+    "matter_threshold": 5e-06,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.4108527131782946,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "f8ec93d4b16cee7a8d3df5b36650f451c565769471e3e1c73d6178156aa2dfdb",
+    "sigma": 5,
+    "probes_per_set": 8,
+    "nufft_eps": 1e-05,
+    "matter_threshold": 1e-05,
+    "photon_threshold": 1e-05,
+    "retained_fraction": 0.4108527131782946,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "f8ec93d4b16cee7a8d3df5b36650f451c565769471e3e1c73d6178156aa2dfdb",
+    "sigma": 5,
+    "probes_per_set": 8,
+    "nufft_eps": 1e-05,
+    "matter_threshold": 5e-05,
+    "photon_threshold": 5e-05,
+    "retained_fraction": 0.32558139534883723,
+    "nonpositive_supported_bins": 0
+  },
+  {
+    "run_id": "f8ec93d4b16cee7a8d3df5b36650f451c565769471e3e1c73d6178156aa2dfdb",
+    "sigma": 5,
+    "probes_per_set": 8,
+    "nufft_eps": 1e-05,
+    "matter_threshold": 0.0001,
+    "photon_threshold": 0.0001,
+    "retained_fraction": 0.29457364341085274,
+    "nonpositive_supported_bins": 0
+  }
+]

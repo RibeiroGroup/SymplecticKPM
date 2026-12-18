@@ -12,6 +12,7 @@ datadump_convergence/*
 datadump_large/*
 datadump_test/*
 src/pickle_jar/*
+SI/*
 tests/pickle_jar/*
 src/experiment/pickle_jar/*
 *.swp
