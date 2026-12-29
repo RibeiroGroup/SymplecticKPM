@@ -43,7 +43,7 @@ nvecs=16
 nvecs_ipr=8
 eps="1e-3"
 
-output_path="$OUTPUT_ROOT/SYM_KPM_PRODUCTION_DATA/datadump_large"
+output_path="$OUTPUT_ROOT/SYMP_KPM_PRODUCTION_DATA/datadump_large"
 mkdir -p "$output_path"
 
 g=100

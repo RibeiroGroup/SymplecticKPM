@@ -11,17 +11,17 @@ From the repository root:
 
 ```bash
 python src/run_wco6/run.py -m lanczos-fft -N 3 -s 2 -g 100 \
-  --kpm-moments 10000 --nvecs 32 -O SYM_KPM_PRODUCTION_DATA/datadump/convergence \
+  --kpm-moments 10000 --nvecs 32 -O SYMP_KPM_PRODUCTION_DATA/datadump/convergence \
   --study convergence --label high_nvecs
 
 python src/run_wco6/run_ipr.py -m lanczos-fft -N 3 -s 2 -g 100 \
-  --kpm-moments 10000 --nvecs 32 --batch-size 100 -O SYM_KPM_PRODUCTION_DATA/datadump/convergence \
+  --kpm-moments 10000 --nvecs 32 --batch-size 100 -O SYMP_KPM_PRODUCTION_DATA/datadump/convergence \
   --study convergence --label high_nvecs
 
-PYTHONPATH=src python -m catalog list --root SYM_KPM_PRODUCTION_DATA/datadump --study convergence
-PYTHONPATH=src python -m catalog find --root SYM_KPM_PRODUCTION_DATA/datadump --observable ipr \
+PYTHONPATH=src python -m catalog list --root SYMP_KPM_PRODUCTION_DATA/datadump --study convergence
+PYTHONPATH=src python -m catalog find --root SYMP_KPM_PRODUCTION_DATA/datadump --observable ipr \
   --moments 10000 --nvecs 32 --seed 2
-PYTHONPATH=src python -m catalog find --root SYM_KPM_PRODUCTION_DATA/datadump \
+PYTHONPATH=src python -m catalog find --root SYMP_KPM_PRODUCTION_DATA/datadump \
   --where precision=double --where ignore_V=true --where 'composition=[2,2]' --json
 ```
 
@@ -33,7 +33,7 @@ top-level configuration field. Float filters are exact, not approximate.
 `-O path/control.pkl` supplies the directory and a readable `control` prefix;
 it now produces `path/control-<observable>-<method>-M…-R…-<hash>.pkl`.
 It never overwrites the old `control.pkl`. The runners print the actual path.
-Default output is the repository's `SYM_KPM_PRODUCTION_DATA/datadump` directory.
+Default output is the repository's `SYMP_KPM_PRODUCTION_DATA/datadump` directory.
 
 ## Python lookup
 
@@ -42,7 +42,7 @@ With `src` on `PYTHONPATH`:
 ```python
 from catalog import Catalog
 
-catalog = Catalog("SYM_KPM_PRODUCTION_DATA/datadump")
+catalog = Catalog("SYMP_KPM_PRODUCTION_DATA/datadump")
 runs = catalog.find(study="convergence", observable="ipr", nvecs=32)
 for run in runs:
     print(run["path"], run["config"])
@@ -105,7 +105,7 @@ If a job stops after publishing the pickle but before its sidecar, rerunning the
 same command repairs the sidecar. You can also rebuild all sidecars:
 
 ```bash
-PYTHONPATH=src python -m catalog rebuild --root SYM_KPM_PRODUCTION_DATA/datadump
+PYTHONPATH=src python -m catalog rebuild --root SYMP_KPM_PRODUCTION_DATA/datadump
 ```
 
 Rebuild reads the small embedded headers and reports legacy/invalid files as skipped.

@@ -9,7 +9,7 @@ from . import Catalog
 def main():
     parser = argparse.ArgumentParser(description="Find WCO6 results by saved configuration.")
     parser.add_argument("command", choices=("list", "find", "rebuild"))
-    parser.add_argument("--root", default="SYM_KPM_PRODUCTION_DATA/datadump", help="Result directory (searched recursively).")
+    parser.add_argument("--root", default="SYMP_KPM_PRODUCTION_DATA/datadump", help="Result directory (searched recursively).")
     parser.add_argument("--study")
     parser.add_argument("--label")
     parser.add_argument("--observable", choices=("ldos", "ipr"))

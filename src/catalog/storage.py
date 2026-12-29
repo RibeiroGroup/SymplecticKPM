@@ -4,15 +4,15 @@ Pickles contain two objects: a metadata header followed by the result payload.
 Only load/rebuild catalogs of trusted files (pickle can execute Python code).
 
 # List all catalog results recursively
-PYTHONPATH=src python3 -m catalog list --root SYM_KPM_PRODUCTION_DATA/datadump
+PYTHONPATH=src python3 -m catalog list --root SYMP_KPM_PRODUCTION_DATA/datadump
 
 # Filter by method and parameters
-PYTHONPATH=src python3 -m catalog find --root SYM_KPM_PRODUCTION_DATA/datadump \
+PYTHONPATH=src python3 -m catalog find --root SYMP_KPM_PRODUCTION_DATA/datadump \
   --observable ldos --method lanczos-fft --seed 2 \
   --where N_yz=3 --where coupling_strength_cm=100
 
 # Include the complete configuration and ID
-PYTHONPATH=src python3 -m catalog find --root SYM_KPM_PRODUCTION_DATA/datadump --json
+PYTHONPATH=src python3 -m catalog find --root SYMP_KPM_PRODUCTION_DATA/datadump --json
 
 # Use your actual output folder for --root. 
 # Other filters include --study, --label, --moments, and --nvecs.
@@ -24,7 +24,7 @@ sys.path.insert(0, "/Users/macbook/code/symplectic_MQED/src")
 
 from catalog import Catalog
 
-catalog = Catalog("SYM_KPM_PRODUCTION_DATA/datadump")
+catalog = Catalog("SYMP_KPM_PRODUCTION_DATA/datadump")
 runs = catalog.find(observable="ldos", method="lanczos-fft", seed=2)
 
 for run in runs:

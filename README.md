@@ -15,8 +15,8 @@ The W(CO)₆ notebooks compare Symp-KPM with symplectic diagonalization and stud
 | [`src/notebook_wco6/`](src/notebook_wco6/) | Manuscript and supporting-information plots; see the figure guide below. |
 | [`scripts/`](scripts/README.md) | Remote calculation recipes, grouped into Runpod and Emory Fire launchers. |
 | [`tests/`](tests/) | Numerical and implementation checks. |
-| `SYM_KPM_PRODUCTION_DATA/datadump*/` | Calculation inputs for the plotting notebooks: saved results and catalog metadata. |
-| `SYM_KPM_PRODUCTION_DATA/hopfield_legacy_figures_3-5/` | Figure reproduction bundle, including the 32 + 32 probe inputs used for Figures 3 and 4. |
+| `SYMP_KPM_PRODUCTION_DATA/datadump*/` | Calculation inputs for the plotting notebooks: saved results and catalog metadata. |
+| `SYMP_KPM_PRODUCTION_DATA/hopfield_legacy_figures_3-5/` | Figure reproduction bundle, including the 32 + 32 probe inputs used for Figures 3 and 4. |
 | `cluster_pkljar_wco6/` | Legacy dictionary pickles used by the mean-field notebook. |
 | `figure/`, `figure/SI/` | Main-text and supporting-information figure exports. |
 
@@ -38,28 +38,28 @@ For example, to generate small Symp-KPM runs:
 
 ```bash
 python src/run_wco6/run.py -m lanczos-fft -N 3 -s 2 -g 100 \
-  --kpm-moments 10000 --nvecs 32 -O SYM_KPM_PRODUCTION_DATA/datadump/example \
+  --kpm-moments 10000 --nvecs 32 -O SYMP_KPM_PRODUCTION_DATA/datadump/example \
   --study example --label ldos
 
 python src/run_wco6/run_ipr.py -m lanczos-fft -N 3 -s 2 -g 100 \
-  --kpm-moments 10000 --nvecs 32 --batch-size 100 -O SYM_KPM_PRODUCTION_DATA/datadump/example \
+  --kpm-moments 10000 --nvecs 32 --batch-size 100 -O SYMP_KPM_PRODUCTION_DATA/datadump/example \
   --study example --label participation
 
-PYTHONPATH=src python -m catalog list --root SYM_KPM_PRODUCTION_DATA/datadump/example
+PYTHONPATH=src python -m catalog list --root SYMP_KPM_PRODUCTION_DATA/datadump/example
 ```
 
 These examples demonstrate storage and lookup; they do not generate the full manuscript datasets.
 
-The runners default to `SYM_KPM_PRODUCTION_DATA/datadump/` under the repository
+The runners default to `SYMP_KPM_PRODUCTION_DATA/datadump/` under the repository
 root. Here `$OUTPUT_ROOT` means the repository base; catalog datasets live under
-`$OUTPUT_ROOT/SYM_KPM_PRODUCTION_DATA/`. The legacy `cluster_pkljar_wco6/` remains
+`$OUTPUT_ROOT/SYMP_KPM_PRODUCTION_DATA/`. The legacy `cluster_pkljar_wco6/` remains
 directly under that base because its dictionary pickles use a different format.
 
 Each catalog result has a hashed `.pkl` payload and matching `.json` metadata sidecar. Keep both files together when copying datasets. Load results with `Catalog.load_one`, because the pickle contains a metadata header before the result object. An explicit `.pkl` output argument supplies a filename prefix rather than a shared result dictionary. See the [catalog documentation](src/catalog/README.md) for filters, configuration identity, reuse, and sidecar rebuilding.
 
 ## Reproducing notebook figures
 
-Run W(CO)₆ notebooks with **`src/notebook_wco6` as the working directory**, and execute their setup/data-loading cells before plotting. Their `../../SYM_KPM_PRODUCTION_DATA/datadump_*` and `../../figure` paths resolve relative to that directory. The catalog folders listed below must be available under `SYM_KPM_PRODUCTION_DATA/` at the repository root, or their paths must be changed in the notebooks.
+Run W(CO)₆ notebooks with **`src/notebook_wco6` as the working directory**, and execute their setup/data-loading cells before plotting. Their `../../SYMP_KPM_PRODUCTION_DATA/datadump_*` and `../../figure` paths resolve relative to that directory. The catalog folders listed below must be available under `SYMP_KPM_PRODUCTION_DATA/` at the repository root, or their paths must be changed in the notebooks.
 
 Create export directories before running the plotting cells:
 
@@ -71,7 +71,7 @@ jupyter lab
 
 Figure numbers below follow the current notebook markdown. The comparison notebook identifies S1–S3 collectively; the convergence notebook does not assign explicit manuscript figure numbers.
 
-Dataset folder names in the figure table are relative to `SYM_KPM_PRODUCTION_DATA/`.
+Dataset folder names in the figure table are relative to `SYMP_KPM_PRODUCTION_DATA/`.
 
 | Figure / plot | Notebook | Export relative to repository root | Required data folder(s) |
 | --- | --- | --- | --- |
@@ -91,7 +91,7 @@ The final participation figure in `plot_comparison.ipynb` uses a 2×2 layout: Sy
 
 The directory names identify separate datasets, not interchangeable aliases. A folder with arbitrary saved runs is insufficient: notebook catalog filters must match the stored configurations.
 
-| Folder under `SYM_KPM_PRODUCTION_DATA/` | Required content / current selection |
+| Folder under `SYMP_KPM_PRODUCTION_DATA/` | Required content / current selection |
 | --- | --- |
 | `datadump_large/` | Main W(CO)₆ IPR datasets at `N_yz=465`, over cavity frequencies 1920–2000 cm⁻¹ in steps of 10. The main LDOS/GPR comparisons use energetic disorder widths 0 and 5 cm⁻¹; the zero-width selection also filters `batch_size=500000`. The S7 heatmaps require width 6, and the VET comparison additionally requires widths 3 and 6. |
 | `datadump_cluster2/` | CPU timing datasets and the Symp-KPM/symplectic comparison runs. The comparison notebook selects `observable='ipr'`, `N_yz=110`, `nvecs=8`, `field_freq=1930`, and disorder widths 0 and 5 cm⁻¹. Runtime selection uses 7,000 moments, retaining symplectic runs and Lanczos-FFT runs with 8 probes for IPR or 16 for LDOS. |
@@ -105,7 +105,7 @@ The directory names identify separate datasets, not interchangeable aliases. A f
 Inspect available configurations before plotting, for example:
 
 ```bash
-PYTHONPATH=src python -m catalog find --root SYM_KPM_PRODUCTION_DATA/datadump_cluster2 \
+PYTHONPATH=src python -m catalog find --root SYMP_KPM_PRODUCTION_DATA/datadump_cluster2 \
   --observable ipr --nvecs 8 --where N_yz=110 --json
 ```
 
@@ -114,7 +114,7 @@ PYTHONPATH=src python -m catalog find --root SYM_KPM_PRODUCTION_DATA/datadump_cl
 ### Other notebooks and legacy inputs
 
 - [`logistic.ipynb`](src/notebook_wco6/logistic.ipynb) estimates system size and summarizes runs from `datadump_large/` and `datadump_cluster/`; it does not export manuscript figures.
-- [`mean_field_theory.ipynb`](src/notebook_wco6/mean_field_theory.ipynb) contains exploratory mean-field LDOS/dispersion plots. Exports include `src/notebook_wco6/LDOS_ie.jpeg`, root-level `mf_ldos.jpeg` and `mf_dispersion.jpeg`, and `figure/mf_dispersion.jpeg`. Its later symplectic section reads legacy dictionary pickles under `$OUTPUT_ROOT/cluster_pkljar_wco6/sweep_N_/`. For this notebook, `OUTPUT_ROOT` defaults to the repository root; export it before starting Jupyter to use another base. These files remain separate from the catalog-format `SYM_KPM_PRODUCTION_DATA/datadump_cluster/` results.
+- [`mean_field_theory.ipynb`](src/notebook_wco6/mean_field_theory.ipynb) contains exploratory mean-field LDOS/dispersion plots. Exports include `src/notebook_wco6/LDOS_ie.jpeg`, root-level `mf_ldos.jpeg` and `mf_dispersion.jpeg`, and `figure/mf_dispersion.jpeg`. Its later symplectic section reads legacy dictionary pickles under `$OUTPUT_ROOT/cluster_pkljar_wco6/sweep_N_/`. For this notebook, `OUTPUT_ROOT` defaults to the repository root; export it before starting Jupyter to use another base. These files remain separate from the catalog-format `SYMP_KPM_PRODUCTION_DATA/datadump_cluster/` results.
 - The older `_plot_results.ipynb` workflow has been removed; use [`plot_results.ipynb`](src/notebook_wco6/plot_results.ipynb) for the current manuscript figures. See the [cleanup inventory](PUBLICATION_CLEANUP.md) for the removal record.
 - The benzene–iodine, Dyson, and SEIRA notebooks have been removed from this repository; those workflows will have dedicated repositories.
 

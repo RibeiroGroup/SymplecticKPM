@@ -10,7 +10,7 @@ The audit checked tracked Python imports and symbol references, notebook **sourc
 cells** (not saved outputs), shell launch targets, tests, and documentation. It
 excluded bytecode and notebook checkpoints when deciding whether code is used.
 The local, ignored `SI/` and `hopfield_legacy_figures_3-5/` (now under
-`SYM_KPM_PRODUCTION_DATA/`) Python/notebook sources
+`SYMP_KPM_PRODUCTION_DATA/`) Python/notebook sources
 were also checked for references to the unused helpers listed below. Absence of
 repository references does not establish absence of external users or old pickle
 dependencies. Removal of the first two groups was explicitly authorized; older
@@ -59,9 +59,18 @@ removal; its earlier results are recorded below.
 
 ## Dataset directories: relocated and consolidated
 
+The production data directory is named `SYMP_KPM_PRODUCTION_DATA/`, consistent
+with Symp-KPM. Its name, notebook paths, runner/catalog defaults, remote launcher
+paths, documentation, and ignore rule were updated together. The rename
+preserved all 3,687 data files without copying or rewriting their contents.
+After the rename, 22 affected catalog/runner tests passed, all 12 notebook data
+paths resolved, the default catalog CLI found its 18 records, and all 17 remote
+launchers passed shell syntax checks. No stale directory-name references remain
+in repository text outside Git history and generated caches.
+
 On 2026-12-29, `$OUTPUT_ROOT` was clarified to mean the **repository base**.
 All eight root-level `datadump*` folders were consolidated under
-`SYM_KPM_PRODUCTION_DATA/`: `datadump`, `datadump_cluster`, `datadump_cluster2`,
+`SYMP_KPM_PRODUCTION_DATA/`: `datadump`, `datadump_cluster`, `datadump_cluster2`,
 `datadump_convergence`, `datadump_large`, `datadump_large_convergence`,
 `datadump_runpod`, and `datadump_runpod_runtime`.
 
@@ -83,7 +92,7 @@ Default W(CO)6 runner and catalog CLI paths, relevant remote launcher outputs,
 README examples, and ignore rules were updated to match the new layout.
 
 The `hopfield_legacy_figures_3-5/` reproduction bundle is also under
-`SYM_KPM_PRODUCTION_DATA/`. It was already present there and absent from the
+`SYMP_KPM_PRODUCTION_DATA/`. It was already present there and absent from the
 repository root when this follow-up began. The remaining old path in
 `plot_results.ipynb` was updated, together with its ignore rule and README
 entries. This bundle supplies the six 32 + 32 probe realizations used by the
@@ -156,7 +165,7 @@ before dropping them. Add ignore rules for `.ipynb_checkpoints/`, `__pycache__/`
 `*.py[cod]`, `.DS_Store`, and `.pytest_cache/` during that cleanup. Adding ignore
 rules alone will not untrack existing files.
 
-The two tracked `.lock` files now under `SYM_KPM_PRODUCTION_DATA/datadump_large_convergence/` are runtime
+The two tracked `.lock` files now under `SYMP_KPM_PRODUCTION_DATA/datadump_large_convergence/` are runtime
 coordination artifacts. Untrack them only when no calculation is using them;
 retain the `.json`/`.pkl` result pairs. Do not blanket-ignore or remove this
 convergence dataset as part of a code cleanup.

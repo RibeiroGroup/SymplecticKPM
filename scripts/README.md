@@ -67,10 +67,10 @@ The `sweep_sym.cmd` legacy result directory now lives under
 `$OUTPUT_ROOT/cluster_pkljar_wco6/`; `OUTPUT_ROOT` defaults to
 the repository base for that Fire recipe. Its active Python command explicitly
 receives that output directory. Other Fire recipes use the Python runner's
-default `SYM_KPM_PRODUCTION_DATA/datadump/` destination. Runpod recipes using `cluster_pkljar_wco6` already
+default `SYMP_KPM_PRODUCTION_DATA/datadump/` destination. Runpod recipes using `cluster_pkljar_wco6` already
 place it beneath their configured `OUTPUT_ROOT` (normally `/workspace/results`).
 The two large Runpod recipes (`main.cmd` and `main_disorder_2.cmd`) now write to
-`$OUTPUT_ROOT/SYM_KPM_PRODUCTION_DATA/datadump_large/`. Set `OUTPUT_ROOT` to your
+`$OUTPUT_ROOT/SYMP_KPM_PRODUCTION_DATA/datadump_large/`. Set `OUTPUT_ROOT` to your
 repository base to use the same layout locally; the remote default remains
 `/workspace/results`.
 
