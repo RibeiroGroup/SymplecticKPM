@@ -295,10 +295,6 @@ class EnsembleYzWCO6:
         raise ValueError(f"Unsupported Hessian form: {form}")
 
 
-class EnsembleWCO6(EnsembleYzWCO6):
-    """Backward-compatible name for the W(CO)6 yz-plane ensemble."""
-
-
 def generate_hessian_matrix(frequencies, masses, dtype=np.complex64):
     frequencies = np.asarray(frequencies)
     masses = np.asarray(masses)

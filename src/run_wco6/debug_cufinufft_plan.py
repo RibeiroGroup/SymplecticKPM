@@ -1,3 +1,5 @@
+# LEGACY-CANDIDATE: standalone development diagnostic; consider moving to tools
+# or omitting from the publication bundle. See PUBLICATION_CLEANUP.md.
 import argparse
 
 

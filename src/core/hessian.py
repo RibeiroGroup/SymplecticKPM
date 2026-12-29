@@ -242,15 +242,6 @@ def get_qf(matter, field):
     return q_f
 
 
-def get_self_dse_diagonal(q_f, coupling_strength):
-    """
-    Return the self-dipole, mode-summed DSE diagonal, given by:
-        DSE(i) = g_i**2 SUM_k |u_i . f_k(R_i)|**2
-    For index i of the dipole
-    """
-    return (coupling_strength ** 2) * np.sum(np.abs(q_f) ** 2, axis=0)
-
-
 def get_self_dse_diagonal_from_system(
     matter,
     field,

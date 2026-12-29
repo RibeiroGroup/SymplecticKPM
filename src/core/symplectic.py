@@ -1,12 +1,9 @@
-import copy
 from copy import deepcopy
-from dataclasses import dataclass
 
 import numpy as np
 from core.precision import resolve_precision
-import matplotlib.pyplot as plt
-from scipy.linalg import sqrtm, block_diag, polar, schur,\
-    inv as invm, eig, cholesky
+from scipy.linalg import sqrtm, block_diag, schur,\
+    inv as invm, cholesky
 
 from scipy.sparse.linalg import LinearOperator
 try:
@@ -142,31 +139,6 @@ def exact_williamson(hessian):
     assert omega.shape[0] == int(hessian.shape[0] / 2)
 
     return omega
-
-def xxpp_to_xpxp(S):
-    """Permutes the entries of the input from xxpp ordering to xpxp ordering.
-
-    Args:
-        S (array): input even dimensional square matrix or array
-
-    Returns:
-        (array): permuted matrix or array
-    """
-    shape = S.shape
-    n = shape[0]
-
-    if n % 2 != 0:
-        raise ValueError("The input array is not even-dimensional")
-
-    n = n // 2
-    ind = np.arange(2 * n).reshape(2, -1).T.flatten()
-
-    if len(shape) == 2:
-        if shape[0] != shape[1]:
-            raise ValueError("The input matrix is not square")
-        return S[:, ind][ind]
-
-    return S[ind]
 
 def xpxp_to_xxpp(S):
     """Permutes the entries of the input from xpxp ordering to xxpp ordering.

@@ -9,7 +9,7 @@ from contextlib import nullcontext
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 from run_wco6.gpu_memory import PeakGPUMemoryMonitor
-DEFAULT_OUTPUT_DIR = REPO_ROOT.parent / "datadump"
+DEFAULT_OUTPUT_DIR = REPO_ROOT.parent / "SYM_KPM_PRODUCTION_DATA" / "datadump"
 MOLECULE_IPR_GROUP_SIZE = 3
 PHOTON_IPR_GROUP_SIZE = 2
 

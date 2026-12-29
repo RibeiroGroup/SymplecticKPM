@@ -10,7 +10,7 @@ from contextlib import nullcontext
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 from run_wco6.gpu_memory import PeakGPUMemoryMonitor
-DEFAULT_OUTPUT_DIR = REPO_ROOT.parent / "datadump"
+DEFAULT_OUTPUT_DIR = REPO_ROOT.parent / "SYM_KPM_PRODUCTION_DATA" / "datadump"
 DEFAULT_NUFFT_EPS = 1e-5
 
 import numpy as np
@@ -31,7 +31,7 @@ from core.symplectic import full_williamson_optimized, get_mode_content, symplec
 """
 Script for running W(CO)6 / W(13CO)6 cavity projected density-of-states
 calculations.  By default, output pickles are written to
-``<repo>/datadump`` with a readable prefix and configuration hash.
+``<repo>/SYM_KPM_PRODUCTION_DATA/datadump`` with a readable prefix and configuration hash.
 ``--output`` selects a directory; a .pkl path supplies a filename prefix.
 """
 
