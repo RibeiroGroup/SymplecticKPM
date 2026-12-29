@@ -363,8 +363,8 @@ def get_interaction_matrices(
     
     Parameters:
     -----------
-    matter : EnsembleYzWCO6 or BasePhonon
-        Instances of object that represent molecular ensemble or Dyson phonon chain
+    matter : EnsembleYzWCO6 or compatible molecular ensemble
+        Object representing a molecular ensemble
     field : BaseField
         Instances of any field
     coupling_strength : float

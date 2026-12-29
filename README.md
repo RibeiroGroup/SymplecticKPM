@@ -1,6 +1,6 @@
 # Symplectic Kernel Polynomial Method
 
-Research code for symplectic diagonalization and the Symplectic Kernel Polynomial Method (Symp-KPM), with applications to molecular polaritons and polaritonic Dyson chains. The code constructs matter, optical-cavity, and coupled pseudo-Hessian operators, and computes spectra, local densities of states (LDOS), and participation observables.
+Research code for symplectic diagonalization and the Symplectic Kernel Polynomial Method (Symp-KPM), with applications to molecular polaritons. The code constructs matter, optical-cavity, and coupled pseudo-Hessian operators, and computes spectra, local densities of states (LDOS), and participation observables.
 
 The W(CO)₆ notebooks compare Symp-KPM with symplectic diagonalization and study spectral convergence, runtime, memory use, and vibrational energy-transfer (VET) propensity. In these plots, **orientational disorder only** means zero energetic disorder; **orientational + energetic disorder** includes a nonzero molecular-frequency disorder width σ.
 
@@ -10,7 +10,6 @@ The W(CO)₆ notebooks compare Symp-KPM with symplectic diagonalization and stud
 | --- | --- |
 | [`src/core/`](src/core/) | Matter and cavity models, Hessian operators, symplectic solvers, and Symp-KPM routines. |
 | [`src/run_wco6/`](src/run_wco6/) | W(CO)₆ LDOS and participation calculation runners. |
-| [`src/run_dyson/`](src/run_dyson/) | Dyson-chain and phonon calculation runners. |
 | [`src/catalog/`](src/catalog/) | Configuration-based storage and lookup of W(CO)₆ results. |
 | [`src/notebook_wco6/`](src/notebook_wco6/) | Manuscript and supporting-information plots; see the figure guide below. |
 | [`scripts/`](scripts/README.md) | Remote calculation recipes, grouped into Runpod and Emory Fire launchers. |

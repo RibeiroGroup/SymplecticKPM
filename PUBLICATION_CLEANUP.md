@@ -23,7 +23,7 @@ external imports and pickles referring to the removed names may need migration.
 | --- | --- | --- |
 | `src/core/__deprec__/` | Superseded KPM, NUFFT, field, and polariton-Hessian implementations. No current tracked runner, test, or non-archived notebook imported this directory. Current implementations are `hkpm.py`, `matrix_func_approx.py`, `field1D.py`, `field2D.py`, and `hessian.py`. | **Removed**, including the `.bak` source and directory notice. |
 | `src/core/archive/electromagnetic_.py` | Older field implementation with no current tracked callers. Current field models live in `field1D.py` and `field2D.py`. | **Removed**, together with the enclosing archive directory and notice. |
-| `src/__archive__/` | Historical simulations, prototypes, Gaussian extraction scripts, exploratory notebooks, and original Gaussian inputs; no current tracked workflow imported this directory. | **Removed**, including nested checkpoints/cache files and the directory notice. Active molecular inputs in `src/core/data/benzene_iodine/` are retained. |
+| `src/__archive__/` | Historical simulations, prototypes, Gaussian extraction scripts, exploratory notebooks, and original Gaussian inputs; no current tracked workflow imported this directory. | **Removed**, including nested checkpoints/cache files and the directory notice. The separately bundled benzene-iodine inputs were retained at that step and later removed with their model, as recorded below. |
 | `src/notebook_wco6/_plot_results.ipynb` | Older plotting workflow using legacy pickle paths and an absolute catalog path; exported filenames overlapped the current notebook. | **Removed**. Use `plot_results.ipynb`; README links updated. |
 | `log.md` | Described absent `simulation_config`, `sim1.py`, `sim2.py`, and `sim3.py` paths. | **Removed**. README remains the current instructions. |
 
@@ -45,6 +45,35 @@ These had no callers in the current tracked workflows and have now been removed.
 from `utils.py`. Intentional re-exports in `core/__init__.py` and
 `catalog/__init__.py` remain unchanged.
 
+## Additional model code: removed
+
+At the user's request, the following were removed on 2026-12-29 because their
+BI/Dyson/phonon workflows are moving to dedicated repositories:
+
+| Path | Status |
+| --- | --- |
+| `src/core/linear_phonon.py` | **Removed**; the W(CO)6 production code does not import it. |
+| `src/core/benzene_iodine.py` | **Removed**; its remaining caller was its dedicated test. |
+| `src/core/phonon.py` | **Removed**; its remaining caller was its dedicated test. |
+| `tests/test_linear_phonon_compatibility.py`, `tests/test_benzene_iodine.py`, `tests/test_phonon.py` | **Removed** with the corresponding models. |
+| `src/core/data/benzene_iodine/` | **Removed**; its three Gaussian outputs and README were used only by the removed benzene-iodine model/tests. |
+
+`tests/test_ipr.py` also contained three tests and helper code tied to the
+already-removed `run_dyson` runners. Those obsolete runner checks were removed;
+the independent cross-product estimator test was retained unchanged. Core
+participation coverage also remains in `test_hkpm_multi_projector_ipr.py`.
+
+`src/core/molecules.py`, `general_molecules.py`, `field1D.py`, `field2D.py`, and
+the shared Hessian, solver, and participation code remain. README no longer
+advertises the removed Dyson runner, and the Hessian docstring no longer names
+the removed `BasePhonon` type. No active code, tests, or notebooks import the
+three removed modules.
+
+**Validation passed:** the full remaining suite ran **54 tests with no skips or
+failures**. All **29 core imports** in the retained W(CO)6 notebooks resolve,
+and `git diff --check` passes. The independent estimator test retains its
+original implementation; numerical W(CO)6 model/solver code was not changed.
+
 ## Notebooks moving to dedicated repositories: removed
 
 | Path | Reason | Status |
@@ -54,8 +83,9 @@ from `utils.py`. Intentional re-exports in `core/__init__.py` and
 | `src/notebook_seira/` | SEIRA workflows will have a dedicated repository. | **Removed on 2026-12-29**, including the exploratory notebook. |
 
 These notebook directories were removed at the user's request. README links were
-updated. Their Python models, runners, bundled molecular data, and tests remain
-in this repository. The numerical suite was not rerun for this notebook-only
+updated. Model code and tests initially remained after the notebook removal;
+the three models and their dedicated tests/data were subsequently removed as
+recorded above. The numerical suite was not rerun for this notebook-only
 removal; its earlier results are recorded below.
 
 ## Dataset directories: relocated and consolidated
@@ -180,11 +210,10 @@ Numerical tests are not rerun for this Git-index and ignore-rule cleanup.
 
 ## Keep in the supported tree
 
-- `src/core/linear_phonon.py`, `phonon.py`, and `field1D.py`: used by Dyson
-  runners and tests; `field2D.py` also imports implementation classes
-  from `field1D.py`.
-- `src/core/benzene_iodine.py`, `general_molecules.py`, and
-  `src/core/data/benzene_iodine/`: retained with their tests; removing the notebooks does not remove these models or inputs.
+- `src/core/molecules.py`: required by the W(CO)6 runners, convergence and
+  mean-field notebooks, shared molecular models, and tests.
+- `src/core/field1D.py`: `field2D.py` imports its implementation classes.
+- `src/core/general_molecules.py`: retained with its shared-model tests.
 - `src/participation.py`, `src/catalog/`, and `src/run_wco6/gpu_memory.py`: used by
   manuscript analysis or calculation runners, including imports loaded by path.
 - Both Williamson solvers, both HKPM variants, projector factories, and GPU/CPU
@@ -198,7 +227,23 @@ Numerical tests are not rerun for this Git-index and ignore-rule cleanup.
   preserve for reproducibility; an unused-code audit does not establish which
   scientific outputs can be discarded.
 
-## Verification for the removal pass
+## Verification history
+
+### Current model-removal validation
+
+After removing the three models and their dedicated checks, the complete
+remaining suite passed: **54 tests, zero failures, zero skips**. All 29 core
+imports in retained notebook source cells resolve. Validation used
+`PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src`, the temporary Matplotlib configuration
+directory, and one CPU thread for OpenMP/BLAS, with:
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+Full plotting cells and CUDA numerical execution were not rerun.
+
+### Earlier cleanup validation
 
 Validation on 2026-12-29 used Python 3.12.2, NumPy/SciPy and FINUFFT on CPU.
 The existing tests all use `unittest`; pytest is not installed in this environment.
@@ -211,10 +256,11 @@ The existing tests all use `unittest`; pytest is not installed in this environme
 | Runner CLI smoke checks (`--help`) | **Passed** for `run_wco6/run.py`, `run_wco6/run_ipr.py`, `run_dyson/run.py`, and `run_dyson/run_ipr.py`. Two pre-existing bare-phonon failures are described below. |
 | Whitespace check, `git diff --check` | **Passed**. |
 
-The full suite ran with `PYTHONDONTWRITEBYTECODE=1`, `PYTHONPATH=src`,
+That earlier full suite ran with `PYTHONDONTWRITEBYTECODE=1`, `PYTHONPATH=src`,
 `MPLCONFIGDIR=/private/tmp/symplectic-mqed-mpl`, and `OMP_NUM_THREADS=1`,
 `OPENBLAS_NUM_THREADS=1`, `MKL_NUM_THREADS=1`. To reproduce the additional
-opt-in test, use those settings with:
+opt-in test at that stage, the command below was used. Those Dyson-specific
+tests and helpers have since been removed, so this is a historical record:
 
 ```bash
 PYTHONPATH=src:tests RUN_FULL_IPR_TESTS=1 TEST_IPR_N=8 \
@@ -223,12 +269,13 @@ PYTHONPATH=src:tests RUN_FULL_IPR_TESTS=1 TEST_IPR_N=8 \
   python -m unittest test_ipr.TestIPR.test_compute_ipr_matches_sum_of_single_atom_projectors -v
 ```
 
-**Existing issue discovered:** `src/run_dyson/run_phonon.py` imports
+**Historical issue discovered:** `src/run_dyson/run_phonon.py` imported
 `BundleLinearPhononChain2D` from `core.linear_phonon`, but that class is absent.
 `src/run_dyson/run_phonon_ipr.py` loads that runner and fails for the same reason.
-Both therefore fail even at `--help`. All three affected files match Git HEAD;
-the missing class predates these removals. These runners need a separate repair
-before they can be considered working publication examples.
+Both failed even at `--help` during the original audit; the missing class
+predated the cleanup. The Dyson runners were subsequently removed from this
+repository, and the unused phonon modules and their tests have now been removed
+as recorded above. This is not a current production-runner issue.
 
 At the original code-removal pass, all 70 discovered tests passed across the
 default suite and explicit integration run. This does not validate the default large integration problem
