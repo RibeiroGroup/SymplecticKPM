@@ -3,8 +3,9 @@
 The archived code and unused symbols in the first two sections were **removed
 on 2026-12-29**. Their table entries record what was deleted and what replaces it.
 Remote calculation launchers are retained and organized under `scripts/`, as
-described below. The standalone development diagnostic and generated files
-outside the removed directories remain candidates for a separate cleanup.
+described below. The standalone development diagnostic remains a cleanup
+candidate; generated files have been removed from version control as recorded
+below.
 
 The audit checked tracked Python imports and symbol references, notebook **source
 cells** (not saved outputs), shell launch targets, tests, and documentation. It
@@ -155,20 +156,27 @@ These checks submitted no remote jobs and ran no scientific calculations.
 | --- | --- |
 | `src/run_wco6/debug_cufinufft_plan.py` | Standalone cuFINUFFT diagnostic, not imported by calculation runners. May move to developer tools or be omitted from the publication bundle; keep if GPU troubleshooting is supported. |
 
-## Tracked generated files: remove from version control
+## Generated files: removed from version control
 
-At the original audit, Git tracked **33 files under `.ipynb_checkpoints/`**,
-**100 `.pyc` files**, and **8 `.DS_Store` files**. Files within `src/__archive__/`
-and `src/notebook_dyson/` were removed with those directories; generated files elsewhere remain candidates
-for a separate cleanup. Checkpoints can contain unique unsaved work, so recover anything needed
-before dropping them. Add ignore rules for `.ipynb_checkpoints/`, `__pycache__/`,
-`*.py[cod]`, `.DS_Store`, and `.pytest_cache/` during that cleanup. Adding ignore
-rules alone will not untrack existing files.
+On 2026-12-29, all **166 remaining tracked generated files** were removed from
+Git's index with `git rm --cached`:
 
-The two tracked `.lock` files now under `SYMP_KPM_PRODUCTION_DATA/datadump_large_convergence/` are runtime
-coordination artifacts. Untrack them only when no calculation is using them;
-retain the `.json`/`.pkl` result pairs. Do not blanket-ignore or remove this
-convergence dataset as part of a code cleanup.
+| Category | Files untracked | Local copies |
+| --- | --- | --- |
+| Notebook checkpoints under `.ipynb_checkpoints/` | 20 | Retained. |
+| Python bytecode / `__pycache__/` files | 140 | Retained. |
+| macOS `.DS_Store` metadata | 6 | Retained. |
+
+Added ignore rules for `.ipynb_checkpoints/`, `__pycache__/`, `*.py[cod]`,
+`.DS_Store`, and `.pytest_cache/`. The entire `SYMP_KPM_PRODUCTION_DATA/` directory
+remains ignored. No tracked pytest cache files or runtime `.lock` files remained
+at this cleanup step; runtime locks and result payloads were not deleted.
+
+These removals are staged for the next commit. All local copies were preserved,
+and the remaining tracked source, notebooks, figures, and tests were left in
+the index. Verification checks that no generated files remain tracked, all 166
+paths are ignored, and their local contents retain their original checksums.
+Numerical tests are not rerun for this Git-index and ignore-rule cleanup.
 
 ## Keep in the supported tree
 

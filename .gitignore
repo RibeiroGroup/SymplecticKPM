@@ -8,3 +8,10 @@ SI/*
 tests/pickle_jar/*
 src/experiment/pickle_jar/*
 *.swp
+
+# Generated local files
+.ipynb_checkpoints/
+__pycache__/
+*.py[cod]
+.DS_Store
+.pytest_cache/
